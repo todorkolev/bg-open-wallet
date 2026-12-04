@@ -45,11 +45,19 @@ import bg.openwallet.wallet.gateway.WalletFlowGateway
 import bg.openwallet.wallet.net.*
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
 import bg.openwallet.wallet.zkp.LongfellowAndroidProver
+import java.time.Instant
 
 internal const val SYNTHETIC_UI = true
 internal const val BUILD_QUALIFICATION = "SYNTHETIC TEST / NOT CERTIFIED"
 
-internal class WalletGatewayFactory(private val application: Application, private val prompt: PlatformSigningPrompt) {
+internal class WalletGatewayFactory(
+    private val application: Application,
+    private val prompt: PlatformSigningPrompt,
+    private val trustedTimeClientProvider: () -> WalletTrustedTime? = {
+        WalletTrustedTime.fromRelease(BuildConfig.TRUSTED_TIME_PINS, android.os.SystemClock::elapsedRealtime)
+    },
+    private val trustedTimeNowProvider: (() -> Instant?)? = null,
+) {
     private val deferredMembership by lazy {
         LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
     }
@@ -80,7 +88,10 @@ internal class WalletGatewayFactory(private val application: Application, privat
                 "live-pid-oauth-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}", "bgow.wallet.pid-oauth.v1")
         }
         val pidSigningHistory = bg.openwallet.wallet.net.PidSigningHistory.fromRelease(BuildConfig.PID_SIGNING_HISTORY)
-        val runPlannedTeardown = settings.plannedTeardown ?: pidSigningHistory?.plannedTeardown
+        val trustedTimeClient = trustedTimeClientProvider()
+        val trustOrigin = java.net.URI("https://trust." + "bg-open-wallet.test")
+        val trustedTimeReader: () -> Instant? = trustedTimeNowProvider ?: { trustedTimeClient?.now() }
+        val runPlannedTeardown = settings.plannedTeardown ?: pidSigningHistory?.plannedTeardown ?: trustedTimeClient?.plannedTeardown
         val authorization = LiveCredentialWiring.authorization(credentialKeys, settings, transport, pidOAuth = pidOAuth)
         val membership = configuration {
             LiveCredentialWiring.fullMembership(
@@ -98,7 +109,7 @@ internal class WalletGatewayFactory(private val application: Application, privat
                 BuildConfig.POA_ISSUER_ROOTS,
                 BuildConfig.PID_SIGNING_HISTORY,
                 BuildConfig.POA_DOCUMENT_CRL,
-                java.net.URI("https://trust." + "bg-open-wallet.test"),
+                trustOrigin,
                 BuildConfig.POA_STATUS_SIGNER_SPKI,
                 plannedTeardown = runPlannedTeardown,
                 crlStore = bg.openwallet.wallet.net.EncryptedPoaCrlStore {
@@ -123,6 +134,9 @@ internal class WalletGatewayFactory(private val application: Application, privat
                 ),
                 settings.bases[bg.openwallet.wallet.net.LiveService.PID].orEmpty(),
             ),
+            trustedTime = trustedTimeReader,
+            trustedTimeClient = trustedTimeClient,
+            trustedTimeOrigin = trustOrigin,
         )
     }
 

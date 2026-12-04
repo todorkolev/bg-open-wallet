@@ -1,4 +1,6 @@
-{{- range $serviceName, $svc := .Values.services }}
+{{- $services := dict -}}
+{{- $_ := include "bg-open-wallet.collectServices" (dict "root" . "out" $services) -}}
+{{- range $serviceName, $svc := $services }}
 {{- if and $svc.enabled (not $svc.statefulSet) $svc.hpa $svc.hpa.enabled }}
 ---
 apiVersion: autoscaling/v2

@@ -22,6 +22,8 @@
 # Terraform-derived values that MUST be supplied (terraform-outputs.yaml):
 #   global.postgres.host                    <- postgres_endpoint (hostname only, no ":5432")
 #   global.persistence.storageClass.kmsKeyId <- kubernetes_pv_kms_key_arn
+#   global.trustArchiveStorage.fileSystemId <- trust_archive_efs_id
+#   global.trustArchiveStorage.kmsKeyId     <- kubernetes_pv_kms_key_arn
 #   global.hsm.endpoints                    <- hsm_pkcs11_endpoints
 #   global.hsm.witness.endpoints            <- witness_hsm_pkcs11_endpoints
 #   global.hsm.witness.podSecurityGroupId <- witness_pod_security_group_id
@@ -58,6 +60,15 @@ global:
     storageClass:
       create: true
       kmsKeyId: ""
+  trustArchiveStorageClass: bgow-efs-encrypted
+  trustArchiveStorage:
+    create: true
+    provisioner: efs.csi.aws.com
+    fileSystemId: ""
+    basePath: /trust-archive
+    directoryPerms: "0550"
+    kmsKeyId: ""
+    tlsInTransit: true
   postgres:
     host: ""
     port: 5432
@@ -338,9 +349,32 @@ services:
     persistence:
       size: 20Gi
 
-  # Independent witness OPS-KEYS broker on the witness HSM cluster (3 witness domains:
-  # release-operator, independent-review, audit; paired P-256 ES256 + Ed25519 C2SP keys).
-  ops-keys-witness:
+  # Three independent witness OPS-KEYS brokers on the NON_FIPS hsm2m.medium witness HSM cluster
+  # (release-operator, independent-review, audit; each with its own SPIFFE SA, CU PIN, and
+  # paired P-256 ES256 + Ed25519 C2SP keys).
+  ops-keys-witness-release-operator:
+    enabled: false
+    replicaCount: 1
+    image:
+      repository: ops-keys
+      digest: ''
+    hpa:
+      enabled: false
+    persistence:
+      size: 20Gi
+
+  ops-keys-witness-independent-review:
+    enabled: false
+    replicaCount: 1
+    image:
+      repository: ops-keys
+      digest: ''
+    hpa:
+      enabled: false
+    persistence:
+      size: 20Gi
+
+  ops-keys-witness-audit:
     enabled: false
     replicaCount: 1
     image:

@@ -9,12 +9,14 @@ import yaml
 
 from verify_deploy import (
     CANONICAL_OPERATOR_AUTHORITIES,
+    CANONICAL_OPERATOR_MODULES,
     CHART,
     CHART_README,
     CI_FIXTURE,
     EBS_CSI_IAM_KMS_PROFILE,
     Findings,
     HSM_SLOTS,
+    HSM_WITNESS_BROKER_SERVICES,
     HclEvaluator,
     HclFailure,
     HclUnknown,
@@ -22,6 +24,7 @@ from verify_deploy import (
     PRODUCTION_VALUES,
     TERRAFORM,
     VALUES,
+    _check_nginx_controller_data,
     _declared_ingress_failures,
     _range_analysis,
     _rendered_ingress_failures,
@@ -36,6 +39,7 @@ from verify_deploy import (
     helm_suffixed_name,
     helm_template,
     helm_template_source_failures,
+    hsm_manifest_failures,
     iam_role_failures,
     infrastructure_failures,
     is_internal_ip_block,
@@ -1009,29 +1013,42 @@ class DeploymentConvergenceTests(unittest.TestCase):
         ok, output = helm_template(self.helm, [])
         self.assertTrue(ok, output)
         staging_docs = [doc for doc in yaml.safe_load_all(output) if doc]
-        # Production disables public operator-portal Ingress while preserving isolated .test origin.
+        staging_values = load_yaml(VALUES)
+        # Production disables operator-portal completely (zero Deployments, Services, or routes).
         self.assertFalse(any(
-            doc["kind"] in {"Ingress", "HTTPRoute"}
-            and (doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == "operator-portal"
+            str((doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") or "").startswith("operator-portal")
             for doc in self.documents
         ))
-        staging_ingress = self.component(staging_docs, "Ingress", "operator-portal")
-        self.assertEqual(staging_ingress["spec"]["rules"][0]["host"], "operator.bg-open-wallet.test")
-        for docs in (self.documents, staging_docs):
-            pod = self.component(docs, "Deployment", "operator-portal")["spec"]["template"]["spec"]
-            self.assertIn({"name": "OPERATOR_ORIGIN", "value": "https://operator.bg-open-wallet.test"}, pod["containers"][0]["env"])
+        # Staging/FULL renders 5 isolated per-module Deployments, Services, and Ingresses matching the 5 canonical authorities.
+        routed_services: dict[str, str] = {}
+        for mod_key, (exp_mod, exp_host, exp_writes) in CANONICAL_OPERATOR_MODULES.items():
+            comp = f"operator-portal-{mod_key}"
+            ing = self.component(staging_docs, "Ingress", comp)
+            rule = ing["spec"]["rules"][0]
+            self.assertEqual(rule["host"], exp_host)
+            routed_services[exp_host] = rule["http"]["paths"][0]["backend"]["service"]["name"]
+            pod = self.component(staging_docs, "Deployment", comp)["spec"]["template"]["spec"]
+            self.assertIn({"name": "OPERATOR_MODULE", "value": exp_mod}, pod["containers"][0]["env"])
+            self.assertIn({"name": "OPERATOR_ORIGIN", "value": f"https://{exp_host}"}, pod["containers"][0]["env"])
+            self.assertIn({"name": "OPERATOR_BACKEND_WRITES", "value": exp_writes}, pod["containers"][0]["env"])
             self.assertIn("--serve-static=true", pod["containers"][0].get("args") or [])
             self.assertIn("--tls=true", pod["containers"][0].get("args") or [])
-        docs = copy.deepcopy(self.documents)
-        pod = self.component(docs, "Deployment", "operator-portal")["spec"]["template"]["spec"]
+        self.assertEqual(set(routed_services), CANONICAL_OPERATOR_AUTHORITIES)
+        self.assertEqual(len(set(routed_services.values())), 5)
+        self.assertEqual(rendered_deployment_failures(staging_docs, staging_values), [])
+
+        docs = copy.deepcopy(staging_docs)
+        pod = self.component(docs, "Deployment", "operator-portal-audit")["spec"]["template"]["spec"]
         next(entry for entry in pod["containers"][0]["env"] if entry["name"] == "OPERATOR_ORIGIN")["value"] = "https://ops.staging.wallet.egov.bg"
-        self.assert_rejects(docs, "OPERATOR_ORIGIN must match the isolated synthetic .test HTTPS ingress host")
-        netpol = self.component(docs, "NetworkPolicy", "operator-portal")["spec"]
+        failures = rendered_deployment_failures(docs, staging_values)
+        self.assertTrue(any("OPERATOR_ORIGIN must match the isolated synthetic .test HTTPS ingress host" in f for f in failures), failures)
+        netpol = self.component(docs, "NetworkPolicy", "operator-portal-audit")["spec"]
         rule = next(rule for rule in netpol["egress"] if any(
             peer.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "keycloak" for peer in rule["to"]
         ))
         rule["to"][0].pop("namespaceSelector")
-        self.assert_rejects(docs, "needs Keycloak HTTPS egress on TCP 8443")
+        failures = rendered_deployment_failures(docs, staging_values)
+        self.assertTrue(any("needs Keycloak HTTPS egress on TCP 8443" in f for f in failures), failures)
 
     def test_https_ingress_rejects_unverified_wrong_name_or_missing_client_identity(self):
         for service in ("trust-publication", "rp-registry"):
@@ -1055,21 +1072,32 @@ class DeploymentConvergenceTests(unittest.TestCase):
         self.assertTrue(ok, output)
         docs = [doc for doc in yaml.safe_load_all(output) if doc]
         self.assertEqual(docs, [doc for doc in self.documents if doc["kind"] == "StorageClass"])
-        storage_class, = docs
-        self.assertEqual(storage_class["metadata"]["name"], "bgow-encrypted-gp3")
-        self.assertEqual(storage_class["volumeBindingMode"], "WaitForFirstConsumer")
+        by_name = {doc["metadata"]["name"]: doc for doc in docs}
+        self.assertEqual(set(by_name), {"bgow-encrypted-gp3", "bgow-efs-encrypted"})
+        self.assertEqual(by_name["bgow-encrypted-gp3"]["provisioner"], "ebs.csi.aws.com")
+        self.assertEqual(by_name["bgow-encrypted-gp3"]["volumeBindingMode"], "WaitForFirstConsumer")
+        self.assertEqual(by_name["bgow-efs-encrypted"]["provisioner"], "efs.csi.aws.com")
+        self.assertIn("tls", by_name["bgow-efs-encrypted"].get("mountOptions") or [])
         damaged = copy.deepcopy(self.documents)
-        target = next(doc for doc in damaged if doc["kind"] == "StorageClass")
+        target = next(doc for doc in damaged if doc["kind"] == "StorageClass" and doc["metadata"]["name"] == "bgow-encrypted-gp3")
         del target["metadata"]["annotations"]["meta.helm.sh/release-name"]
         self.assert_rejects(damaged, "must be ready for volume bootstrap and Helm adoption")
 
     def test_rendered_policy_requires_declared_caller_on_listener_port(self):
+        # Production disables operator-portal; verify absence in production and exercise caller drift
+        # on an active production edge (rp-registry -> trust-publication) plus on the staging/FULL fixture
+        # (operator-portal-rp-registrar -> rp-registry).
+        self.assertFalse(any(
+            doc["kind"] == "Deployment"
+            and str((doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") or "").startswith("operator-portal")
+            for doc in self.documents
+        ))
         for mutate in ("missing", "wrong port", "wrong namespace", "caller drift", "egress only"):
-            with self.subTest(mutate=mutate):
+            with self.subTest(env="production", mutate=mutate):
                 docs = copy.deepcopy(self.documents)
-                policy = self.component(docs, "NetworkPolicy", "rp-registry")["spec"]
+                policy = self.component(docs, "NetworkPolicy", "trust-publication")["spec"]
                 rule = next(rule for rule in policy["ingress"] if any(
-                    peer["podSelector"]["matchLabels"].get("app.kubernetes.io/component") == "operator-portal"
+                    peer["podSelector"]["matchLabels"].get("app.kubernetes.io/component") == "rp-registry"
                     for peer in rule["from"]
                 ))
                 if mutate == "missing":
@@ -1079,11 +1107,23 @@ class DeploymentConvergenceTests(unittest.TestCase):
                 elif mutate == "wrong namespace":
                     rule["from"][0]["namespaceSelector"] = {"matchLabels": {"kubernetes.io/metadata.name": "other"}}
                 elif mutate == "caller drift":
-                    caller = self.component(docs, "Deployment", "operator-portal")
+                    caller = self.component(docs, "StatefulSet", "rp-registry")
                     caller["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/instance"] = "other"
                 else:
                     policy["policyTypes"] = ["Egress"]
-                self.assert_rejects(docs, "rp-registry: rendered NetworkPolicy must admit operator-portal ingress on TCP 8080")
+                self.assert_rejects(docs, "trust-publication: rendered NetworkPolicy must admit rp-registry ingress on TCP 8080")
+        ok, output = helm_template(self.helm, [])
+        self.assertTrue(ok, output)
+        staging_docs = [doc for doc in yaml.safe_load_all(output) if doc]
+        staging_values = load_yaml(VALUES)
+        caller_drift = copy.deepcopy(staging_docs)
+        op_caller = self.component(caller_drift, "Deployment", "operator-portal-rp-registrar")
+        op_caller["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/instance"] = "other"
+        failures = rendered_deployment_failures(caller_drift, staging_values)
+        self.assertTrue(
+            any("rp-registry: rendered NetworkPolicy must admit operator-portal-rp-registrar ingress on TCP 8080" in f for f in failures),
+            failures,
+        )
 
 
 class RenderedDeploymentChecksTests(unittest.TestCase):
@@ -2460,13 +2500,14 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         witness = next(doc for doc in docs if doc["kind"] == "StatefulSet")
         policy = next(doc for doc in docs if doc["metadata"]["name"] == "bgow-witness-service-netpol")
         labels = witness["spec"]["template"]["metadata"]["labels"]
+        labels["app.kubernetes.io/name"] = "bg-open-wallet"
         labels["app.kubernetes.io/instance"] = "bgow"
         selector = policy["spec"]["podSelector"]["matchLabels"]
         selector["app.kubernetes.io/instance"] = "bgow"
-        other_labels = {**labels, "app.kubernetes.io/component": "operator-portal"}
+        other_labels = {**labels, "app.kubernetes.io/component": "other-service"}
         docs.append({
             "kind": "Deployment",
-            "metadata": {"name": "bgow-operator-portal", "labels": {"app.kubernetes.io/component": "operator-portal"}},
+            "metadata": {"name": "bgow-other-service", "labels": {"app.kubernetes.io/component": "other-service"}},
             "spec": {"template": {"metadata": {"labels": other_labels}, "spec": {}}},
         })
         self.assertEqual(rendered_deployment_failures(docs, values), [])
@@ -2486,11 +2527,12 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
         values["services"]["witness-service"]["allowedIngressServices"] = ["witness-service"]
         witness = next(doc for doc in docs if doc["kind"] == "StatefulSet")
         labels = witness["spec"]["template"]["metadata"]["labels"]
+        labels["app.kubernetes.io/name"] = "bg-open-wallet"
         labels["app.kubernetes.io/instance"] = "bgow"
         docs.append({
             "kind": "Deployment",
-            "metadata": {"name": "bgow-operator-portal", "labels": {"app.kubernetes.io/component": "operator-portal"}},
-            "spec": {"template": {"metadata": {"labels": {**labels, "app.kubernetes.io/component": "operator-portal"}}, "spec": {}}},
+            "metadata": {"name": "bgow-other-service", "labels": {"app.kubernetes.io/component": "other-service"}},
+            "spec": {"template": {"metadata": {"labels": {**labels, "app.kubernetes.io/component": "other-service"}}, "spec": {}}},
         })
         extra_allow = {
             "kind": "NetworkPolicy", "metadata": {"name": "extra-allow"},
@@ -2502,7 +2544,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             },
         }
         self.assertEqual(rendered_deployment_failures([*docs, extra_allow], values), [])
-        for selector in ({"app.kubernetes.io/instance": "bgow"}, {"app.kubernetes.io/component": "operator-portal"},
+        for selector in ({"app.kubernetes.io/instance": "bgow"}, {"app.kubernetes.io/component": "other-service"},
                          {"app.kubernetes.io/component": "absent"}):
             with self.subTest(selector=selector):
                 extra_allow["spec"]["podSelector"]["matchLabels"] = selector
@@ -2603,22 +2645,30 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             with self.subTest(service=app_svc):
                 direct_hsm = deep_merge(production, {"services": {app_svc: {"hsmAccess": True}}})
                 guard_failures = render_guard_failures(direct_hsm)
-                self.assertTrue(any("application pods must not mount direct HSM" in f for f in guard_failures), guard_failures)
+                self.assertTrue(any("application workload and may not mount direct HSM" in f for f in guard_failures), guard_failures)
 
         # Rendered witness-service application pod must have no direct HSM mounts and must not be
-        # selected by the CloudHSM witness SecurityGroupPolicy (which targets ops-keys-witness).
+        # selected by the CloudHSM witness SecurityGroupPolicies (which target the 3 witness brokers).
         clean_docs = self._witness_docs(
             "bgow-witness-service", "bgow-witness-service-headless", "bgow-witness-service",
             include_sgp=False,
+            egress_rules=[
+                {
+                    "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/component": wb}}}],
+                    "ports": [{"protocol": "TCP", "port": 8443}],
+                }
+                for wb in sorted(HSM_WITNESS_BROKER_SERVICES)
+            ],
         )
-        clean_docs.append({
-            "kind": "SecurityGroupPolicy",
-            "metadata": {"name": "bgow-ops-keys-witness"},
-            "spec": {
-                "podSelector": {"matchLabels": {"app.kubernetes.io/component": "ops-keys-witness"}},
-                "securityGroups": {"groupIds": ["sg-0123456789abcdef0"]},
-            },
-        })
+        for wb in sorted(HSM_WITNESS_BROKER_SERVICES):
+            clean_docs.append({
+                "kind": "SecurityGroupPolicy",
+                "metadata": {"name": f"bgow-{wb}"},
+                "spec": {
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/component": wb}},
+                    "securityGroups": {"groupIds": ["sg-0123456789abcdef0"]},
+                },
+            })
         valid_vals = self._witness_values(environment="production", hsm_provider="cloudhsm", hsm_access=False)
         self.assertEqual(rendered_deployment_failures(clean_docs, valid_vals), [])
 
@@ -3068,15 +3118,33 @@ class Round22ConvergenceTests(unittest.TestCase):
         pvc_doc = {
             "kind": "PersistentVolumeClaim",
             "metadata": {"name": "bgow-trust-publication-archive", "namespace": "bg-open-wallet"},
-            "spec": {"accessModes": ["ReadOnlyMany"], "storageClassName": "bgow-encrypted-gp3"},
+            "spec": {"accessModes": ["ReadOnlyMany"], "storageClassName": "bgow-efs-encrypted"},
         }
-        vals = {"global": {"persistence": {"storageClassName": "bgow-encrypted-gp3"}}}
-        self.assertEqual(_trust_reader_rendered_failures(pod, pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals), [])
+        efs_sc_doc = {
+            "kind": "StorageClass",
+            "metadata": {"name": "bgow-efs-encrypted"},
+            "provisioner": "efs.csi.aws.com",
+            "parameters": {"provisioningMode": "efs-ap", "fileSystemId": "fs-0123456789abcdef0"},
+            "mountOptions": ["tls"],
+        }
+        vals = {
+            "global": {
+                "persistence": {"storageClassName": "bgow-encrypted-gp3"},
+                "trustArchiveStorageClass": "bgow-efs-encrypted",
+            },
+        }
+        self.assertEqual(_trust_reader_rendered_failures(pod, pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc, efs_sc_doc], values=vals), [])
+
+        # ReadOnlyMany trust archive bound to EBS gp3 must fail closed (Round 24 F2).
+        ebs_pvc_doc = copy.deepcopy(pvc_doc)
+        ebs_pvc_doc["spec"]["storageClassName"] = "bgow-encrypted-gp3"
+        failures = _trust_reader_rendered_failures(pod, pod["containers"][0], [dns_policy], netpol, documents=[ebs_pvc_doc], values=vals)
+        self.assertTrue(any("EBS/gp3" in f for f in failures), failures)
 
         # Missing time-chain.json.prepared-final must fail closed (Round 23 F2).
         missing_prepared = copy.deepcopy(pod)
         missing_prepared["containers"][0]["volumeMounts"] = valid_mounts[:-1]
-        failures = _trust_reader_rendered_failures(missing_prepared, missing_prepared["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals)
+        failures = _trust_reader_rendered_failures(missing_prepared, missing_prepared["containers"][0], [dns_policy], netpol, documents=[pvc_doc, efs_sc_doc], values=vals)
         self.assertTrue(any("time-chain.json.prepared-final" in f for f in failures), failures)
 
         # Mounting a Kubernetes Secret instead of a read-only PVC must fail closed (Round 23 F3).
@@ -3085,7 +3153,7 @@ class Round22ConvergenceTests(unittest.TestCase):
         secret_pod["containers"][0]["volumeMounts"] = [
             {**m, "name": "secret-archive"} for m in valid_mounts
         ]
-        failures = _trust_reader_rendered_failures(secret_pod, secret_pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals)
+        failures = _trust_reader_rendered_failures(secret_pod, secret_pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc, efs_sc_doc], values=vals)
         self.assertTrue(any("PersistentVolumeClaim" in f for f in failures), failures)
 
     def test_f2_direct_hsm_blocked_on_application_workloads_and_terraform_hsm_module(self):
@@ -3113,7 +3181,7 @@ class Round22ConvergenceTests(unittest.TestCase):
                     "ssl-protocols": "TLSv1.3",
                     "ssl-reject-handshake": "true",
                     "http-snippet": "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;",
-                    "server-snippet": 'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";',
+                    "server-snippet": 'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key "store:pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";',
                 },
             },
             {
@@ -3138,7 +3206,10 @@ class Round22ConvergenceTests(unittest.TestCase):
                 },
                 "spec": {
                     "tls": [{"hosts": ["trust.wallet.egov.bg"]}],
-                    "rules": [{"host": "trust.wallet.egov.bg", "http": {"paths": [{"path": "/"}]}}],
+                    "rules": [{"host": "trust.wallet.egov.bg", "http": {"paths": [{
+                        "path": "/",
+                        "backend": {"service": {"name": "bgow-trust-publication", "port": {"number": 8080}}},
+                    }]}}],
                 },
             },
             {
@@ -3164,12 +3235,22 @@ class Round22ConvergenceTests(unittest.TestCase):
                 "spec": {
                     "tls": [{"hosts": ["rp-registry.wallet.egov.bg"]}],
                     "rules": [{"host": "rp-registry.wallet.egov.bg", "http": {"paths": [
-                        {"path": "/rp-registry/"}, {"path": "/v1/lookups/contact"},
+                        {"path": "/rp-registry/", "backend": {"service": {"name": "bgow-rp-registry", "port": {"number": 8080}}}},
+                        {"path": "/v1/lookups/contact", "backend": {"service": {"name": "bgow-rp-registry", "port": {"number": 8080}}}},
                     ]}}],
                 },
             },
         ]
         self.assertEqual(_rendered_ingress_failures(valid_docs, prod_cm, "bgow", "bg-open-wallet"), [])
+
+        # Bare pkcs11: without nginx OpenSSL 3 "store:" prefix must fail closed (Round 24 F1).
+        bare_pkcs11_docs = copy.deepcopy(valid_docs)
+        bare_pkcs11_docs[0]["data"]["server-snippet"] = (
+            'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; '
+            'ssl_certificate_key "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";'
+        )
+        failures = _rendered_ingress_failures(bare_pkcs11_docs, prod_cm, "bgow", "bg-open-wallet")
+        self.assertTrue(any("store:pkcs11:" in f for f in failures), failures)
 
         # Omitting spec.tls on an hsm-edge Ingress must fail closed (Round 23 F1).
         no_tls_docs = copy.deepcopy(valid_docs)
@@ -3218,37 +3299,44 @@ class Round22ConvergenceTests(unittest.TestCase):
 
     def test_f8_operator_portal_sticky_affinity_rendered_check(self):
         base = load_yaml(VALUES)
-        # Keep only operator-portal enabled for a focused staging Ingress check.
+        # Keep only operator-portal enabled for a focused staging Ingress check across all 5 modules.
         staging = copy.deepcopy(base)
         for name, cfg in staging["services"].items():
             cfg["enabled"] = (name == "operator-portal")
-        ing = {
-            "kind": "Ingress",
-            "metadata": {
-                "name": "bgow-operator-portal-ingress",
-                "namespace": "bg-open-wallet",
-                "labels": {"app.kubernetes.io/component": "operator-portal"},
-                "annotations": {
-                    "nginx.ingress.kubernetes.io/backend-protocol": "HTTPS",
-                    "nginx.ingress.kubernetes.io/proxy-ssl-secret": "bg-open-wallet/bgow-operator-portal-ingress-client",
-                    "nginx.ingress.kubernetes.io/proxy-ssl-verify": "on",
-                    "nginx.ingress.kubernetes.io/proxy-ssl-name": "bgow-operator-portal.bg-open-wallet.svc.cluster.local",
-                    "nginx.ingress.kubernetes.io/proxy-ssl-server-name": "on",
-                    "nginx.ingress.kubernetes.io/proxy-ssl-protocols": "TLSv1.3",
-                    "nginx.ingress.kubernetes.io/affinity": "cookie",
-                    "nginx.ingress.kubernetes.io/affinity-mode": "persistent",
-                    "nginx.ingress.kubernetes.io/session-cookie-name": "__Host-bgow-operator-affinity",
-                    "nginx.ingress.kubernetes.io/session-cookie-secure": "true",
-                    "nginx.ingress.kubernetes.io/session-cookie-httponly": "true",
-                    "nginx.ingress.kubernetes.io/session-cookie-samesite": "Strict",
+        ings = []
+        for mod_key, (_exp_mod, exp_host, _exp_writes) in sorted(CANONICAL_OPERATOR_MODULES.items()):
+            comp = f"operator-portal-{mod_key}"
+            svc_name = f"bgow-{comp}"
+            ings.append({
+                "kind": "Ingress",
+                "metadata": {
+                    "name": f"{svc_name}-ingress",
+                    "namespace": "bg-open-wallet",
+                    "labels": {"app.kubernetes.io/component": comp},
+                    "annotations": {
+                        "nginx.ingress.kubernetes.io/backend-protocol": "HTTPS",
+                        "nginx.ingress.kubernetes.io/proxy-ssl-secret": f"bg-open-wallet/{svc_name}-ingress-client",
+                        "nginx.ingress.kubernetes.io/proxy-ssl-verify": "on",
+                        "nginx.ingress.kubernetes.io/proxy-ssl-name": f"{svc_name}.bg-open-wallet.svc.cluster.local",
+                        "nginx.ingress.kubernetes.io/proxy-ssl-server-name": "on",
+                        "nginx.ingress.kubernetes.io/proxy-ssl-protocols": "TLSv1.3",
+                        "nginx.ingress.kubernetes.io/affinity": "cookie",
+                        "nginx.ingress.kubernetes.io/affinity-mode": "persistent",
+                        "nginx.ingress.kubernetes.io/session-cookie-name": f"__Host-bgow-operator-{mod_key}-affinity",
+                        "nginx.ingress.kubernetes.io/session-cookie-secure": "true",
+                        "nginx.ingress.kubernetes.io/session-cookie-httponly": "true",
+                        "nginx.ingress.kubernetes.io/session-cookie-samesite": "Strict",
+                    },
                 },
-            },
-            "spec": {"rules": [{"host": "operator.bg-open-wallet.test", "http": {"paths": [{"path": "/"}]}}]},
-        }
-        self.assertEqual(_rendered_ingress_failures([ing], staging, "bgow", "bg-open-wallet"), [])
-        no_affinity = copy.deepcopy(ing)
-        del no_affinity["metadata"]["annotations"]["nginx.ingress.kubernetes.io/affinity"]
-        failures = _rendered_ingress_failures([no_affinity], staging, "bgow", "bg-open-wallet")
+                "spec": {"rules": [{"host": exp_host, "http": {"paths": [{
+                    "path": "/",
+                    "backend": {"service": {"name": svc_name, "port": {"number": 8080}}},
+                }]}}]},
+            })
+        self.assertEqual(_rendered_ingress_failures(ings, staging, "bgow", "bg-open-wallet"), [])
+        no_affinity = copy.deepcopy(ings)
+        del no_affinity[0]["metadata"]["annotations"]["nginx.ingress.kubernetes.io/affinity"]
+        failures = _rendered_ingress_failures(no_affinity, staging, "bgow", "bg-open-wallet")
         self.assertTrue(any("sticky cookie session affinity" in f for f in failures), failures)
 
     def test_f6_f7_terraform_firewall_and_pgaudit_hardening(self):
@@ -3491,12 +3579,13 @@ class Round23ConvergenceTests(unittest.TestCase):
                 key_algs,
                 {("ECDSA", "secp256r1", "CKM_ECDSA"), ("EdDSA", "Ed25519", "CKM_EDDSA")},
             )
-        # ops-keys-witness renders cleanly under render_guard_failures when enabled on witness cluster.
+        # All 3 independent witness brokers render cleanly under render_guard_failures when enabled on witness cluster.
         base = load_yaml(VALUES)
         self.assertEqual(render_guard_failures(base), [])
-        wrong_cluster = deep_merge(base, {"services": {"ops-keys-witness": {"hsmCluster": "main"}}})
-        failures = render_guard_failures(wrong_cluster)
-        self.assertTrue(any("ops-keys-witness: must use the witness cluster" in f for f in failures), failures)
+        for wb in sorted(HSM_WITNESS_BROKER_SERVICES):
+            wrong_cluster = deep_merge(base, {"services": {wb: {"hsmCluster": "main"}}})
+            failures = render_guard_failures(wrong_cluster)
+            self.assertTrue(any(f"{wb}: must use the witness cluster" in f for f in failures), failures)
 
     def test_f8_wallet_provider_public_ingress_excludes_root_and_internal_routes(self):
         base = load_yaml(VALUES)
@@ -3524,31 +3613,60 @@ class Round23ConvergenceTests(unittest.TestCase):
     def test_f10_gateway_api_httproute_operator_session_persistence(self):
         base = load_yaml(VALUES)
         gw = deep_merge(base, {"global": {"ingress": {"gatewayApi": {"enabled": True}}}})
-        route = {
-            "kind": "HTTPRoute",
-            "metadata": {
-                "name": "bgow-operator-portal-route",
-                "namespace": "bg-open-wallet",
-                "labels": {"app.kubernetes.io/component": "operator-portal"},
-            },
-            "spec": {
-                "hostnames": sorted(CANONICAL_OPERATOR_AUTHORITIES),
-                "rules": [{
-                    "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                    "sessionPersistence": {
-                        "sessionName": "__Host-bgow-operator-affinity",
-                        "type": "Cookie",
-                        "absoluteTimeout": "900s",
-                        "cookieConfig": {"lifetimeType": "Permanent"},
+        for name, cfg in gw["services"].items():
+            cfg["enabled"] = (name == "operator-portal")
+        docs = []
+        for mod_key, (_exp_mod, exp_host, _exp_writes) in sorted(CANONICAL_OPERATOR_MODULES.items()):
+            comp = f"operator-portal-{mod_key}"
+            svc_name = f"bgow-{comp}"
+            docs.append({
+                "kind": "HTTPRoute",
+                "metadata": {
+                    "name": f"{svc_name}-route",
+                    "namespace": "bg-open-wallet",
+                    "labels": {"app.kubernetes.io/component": comp},
+                    "annotations": {
+                        "bgow.eudi.bg/gateway-api-crd-version": "v1.2.1",
+                        "bgow.eudi.bg/gateway-api-channel": "experimental",
+                        "bgow.eudi.bg/gateway-backend-mtls-client-cert-ref": "bgow-gateway/bgow-operator-backend-client",
                     },
-                    "backendRefs": [{"name": "bgow-operator-portal", "port": 8080}],
-                }],
-            },
-        }
-        self.assertEqual(_rendered_ingress_failures([route], gw, "bgow", "bg-open-wallet"), [])
-        no_sp = copy.deepcopy(route)
-        del no_sp["spec"]["rules"][0]["sessionPersistence"]
-        failures = _rendered_ingress_failures([no_sp], gw, "bgow", "bg-open-wallet")
+                },
+                "spec": {
+                    "hostnames": [exp_host],
+                    "rules": [{
+                        "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                        "sessionPersistence": {
+                            "sessionName": f"__Host-bgow-operator-{mod_key}-affinity",
+                            "type": "Cookie",
+                            "absoluteTimeout": "900s",
+                            "cookieConfig": {"lifetimeType": "Permanent"},
+                        },
+                        "backendRefs": [{"name": svc_name, "port": 8080}],
+                    }],
+                },
+            })
+            docs.append({
+                "kind": "BackendTLSPolicy",
+                "metadata": {
+                    "name": f"{svc_name}-backend-tls",
+                    "namespace": "bg-open-wallet",
+                    "labels": {"app.kubernetes.io/component": comp},
+                    "annotations": {
+                        "bgow.eudi.bg/gateway-backend-mtls-client-cert-ref": "bgow-gateway/bgow-operator-backend-client",
+                    },
+                },
+                "spec": {
+                    "targetRefs": [{"group": "", "kind": "Service", "name": svc_name}],
+                    "validation": {
+                        "hostname": f"{svc_name}.bg-open-wallet.svc.cluster.local",
+                        "caCertificateRefs": [{"group": "", "kind": "Secret", "name": f"{svc_name}-tls"}],
+                    },
+                },
+            })
+        self.assertEqual(_rendered_ingress_failures(docs, gw, "bgow", "bg-open-wallet"), [])
+        no_sp = copy.deepcopy(docs)
+        del no_sp[0]["spec"]["rules"][0]["sessionPersistence"]
+        failures = _rendered_ingress_failures(no_sp, gw, "bgow", "bg-open-wallet")
         self.assertTrue(any("sessionPersistence" in f for f in failures), failures)
 
     def test_f11_f14_attestation_https_callback_and_rpreg_profile_id(self):
@@ -3706,6 +3824,219 @@ resource "aws_iam_role_policy_attachment" "rogue_s3_attach" {
         )
         self.assertEqual(admitted, set())
         self.assertTrue(bool(errs))
+
+
+class Round24ConvergenceTests(unittest.TestCase):
+    def test_f1_nginx_store_pkcs11_prefix_required(self):
+        good = {
+            "log-format-upstream": "status=$status",
+            "allow-snippet-annotations": "false",
+            "ssl-protocols": "TLSv1.3",
+            "ssl-reject-handshake": "true",
+            "http-snippet": "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;",
+            "server-snippet": 'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key "store:pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";',
+        }
+        self.assertEqual(_check_nginx_controller_data(good, hsm_edge=True, label="test"), [])
+        bare = {
+            **good,
+            "server-snippet": 'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";',
+        }
+        failures = _check_nginx_controller_data(bare, hsm_edge=True, label="test")
+        self.assertTrue(any("store:pkcs11:" in f for f in failures), failures)
+
+    def test_f3_f4_cloudhsm_cu_validation_and_witness_non_fips(self):
+        manifest = load_yaml(HSM_SLOTS)
+        production = deep_merge(load_yaml(VALUES), load_yaml(PRODUCTION_VALUES))
+        self.assertEqual(hsm_manifest_failures(manifest, production), [])
+
+        # Hyphenated CU name must be rejected by AWS CloudHSM ^[A-Za-z0-9_]{1,31}$ check.
+        hyphen_manifest = copy.deepcopy(manifest)
+        hyphen_manifest["slots"][0]["cloudhsm_crypto_users"] = ["cu-bgow-pid-issuer"]
+        failures = hsm_manifest_failures(hyphen_manifest, production)
+        self.assertTrue(any("[A-Za-z0-9_]{1,31}" in f for f in failures), failures)
+
+        # >31-char CU name must be rejected.
+        long_manifest = copy.deepcopy(manifest)
+        long_manifest["slots"][0]["cloudhsm_crypto_users"] = ["cu_bgow_" + "x" * 24]
+        failures = hsm_manifest_failures(long_manifest, production)
+        self.assertTrue(any("[A-Za-z0-9_]{1,31}" in f for f in failures), failures)
+
+        # Duplicate CU name across slots must be rejected.
+        dup_manifest = copy.deepcopy(manifest)
+        dup_manifest["slots"][1]["cloudhsm_crypto_users"] = dup_manifest["slots"][0]["cloudhsm_crypto_users"]
+        failures = hsm_manifest_failures(dup_manifest, production)
+        self.assertTrue(any("is shared with slot" in f for f in failures), failures)
+
+        # Terraform witness HSM cluster in FIPS mode must be rejected (cannot sign Ed25519).
+        files = terraform_files(TERRAFORM)
+        hsm = TERRAFORM / "modules/hsm-pkcs11/main.tf"
+        fips_witness = files[hsm].replace('mode       = "NON_FIPS"', 'mode       = "FIPS"', 1)
+        failures = infrastructure_failures({**files, hsm: fips_witness}, TERRAFORM)
+        self.assertTrue(any("NON_FIPS" in f and "Ed25519" in f for f in failures), failures)
+
+    def test_f10_postgres_disables_connection_metadata_and_raw_cloudwatch_export(self):
+        files = terraform_files(TERRAFORM)
+        pg = TERRAFORM / "modules/postgres-ha/main.tf"
+        self.assertEqual(infrastructure_failures(files, TERRAFORM), [])
+        for label, old, new, expected in (
+            ("log_connections=1", 'name         = "log_connections"\n    value        = "0"',
+             'name         = "log_connections"\n    value        = "1"', "log_connections=0"),
+            ("log_disconnections=1", 'name         = "log_disconnections"\n    value        = "0"',
+             'name         = "log_disconnections"\n    value        = "1"', "log_disconnections=0"),
+            ("log_min_error_statement=error", 'name         = "log_min_error_statement"\n    value        = "panic"',
+             'name         = "log_min_error_statement"\n    value        = "error"', "log_min_error_statement=panic"),
+            ("postgresql cloudwatch export", 'enabled_cloudwatch_logs_exports = ["upgrade"]',
+             'enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]', "enabled_cloudwatch_logs_exports"),
+        ):
+            with self.subTest(case=label):
+                changed = files[pg].replace(old, new, 1)
+                self.assertNotEqual(changed, files[pg])
+                failures = infrastructure_failures({**files, pg: changed}, TERRAFORM)
+                self.assertTrue(any(expected in f for f in failures), failures)
+
+    def test_f13_iam_verifier_tracks_pinned_role_across_child_module_inputs(self):
+        files = terraform_files(TERRAFORM)
+        k8s = TERRAFORM / "modules/kubernetes/main.tf"
+        child_dir = TERRAFORM / "modules/extra-iam"
+        child_tf = child_dir / "main.tf"
+
+        # Pass pinned EBS CSI role into a child module that attaches a harmless Deny policy.
+        caller_snippet = '''
+module "extra_iam" {
+  source  = "../extra-iam"
+  role_id = aws_iam_role.ebs_csi.id
+}
+'''
+        child_source = '''
+variable "role_id" {
+  type = string
+}
+
+resource "aws_iam_role_policy" "extra_deny" {
+  name = "extra-deny-describe"
+  role = var.role_id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Deny"
+      Action   = "ec2:DescribeRegions"
+      Resource = "*"
+    }]
+  })
+}
+'''
+        mutated = {**files, k8s: files[k8s] + caller_snippet, child_tf: child_source}
+        failures = iam_role_failures(mutated, TERRAFORM)
+        self.assertTrue(any("unreviewed role policy on pinned IAM role" in f and "ebs_csi" in f for f in failures), failures)
+
+    def test_f14_f15_f9_gateway_missing_wallet_provider_route_and_capabilities(self):
+        base = load_yaml(VALUES)
+        gw = deep_merge(base, {"global": {"ingress": {"gatewayApi": {"enabled": True}}}})
+        # Keep only wallet-provider and operator-portal enabled for a focused Gateway check.
+        for name, cfg in gw["services"].items():
+            cfg["enabled"] = name in {"wallet-provider", "operator-portal"}
+        wp_route = {
+            "kind": "HTTPRoute",
+            "metadata": {
+                "name": "bgow-wallet-provider-route",
+                "namespace": "bg-open-wallet",
+                "labels": {"app.kubernetes.io/component": "wallet-provider"},
+            },
+            "spec": {
+                "hostnames": ["wallet-provider.staging.wallet.egov.bg"],
+                "rules": [{
+                    "matches": [{"path": {"type": "PathPrefix", "value": p}} for p in (
+                        "/v1/bootstrap", "/v1/unit/", "/v1/device-evidence/",
+                        "/v1/w2w/verifier-provisioning", "/proof-of-age/v1/", "/v1/lifecycle/",
+                    )],
+                    "backendRefs": [{"name": "bgow-wallet-provider", "port": 8080}],
+                }],
+            },
+        }
+        op_docs = []
+        for mod_key, (_exp_mod, exp_host, _exp_writes) in sorted(CANONICAL_OPERATOR_MODULES.items()):
+            comp = f"operator-portal-{mod_key}"
+            svc_name = f"bgow-{comp}"
+            op_docs.append({
+                "kind": "HTTPRoute",
+                "metadata": {
+                    "name": f"{svc_name}-route",
+                    "namespace": "bg-open-wallet",
+                    "labels": {"app.kubernetes.io/component": comp},
+                    "annotations": {
+                        "bgow.eudi.bg/gateway-api-crd-version": "v1.2.1",
+                        "bgow.eudi.bg/gateway-api-channel": "experimental",
+                        "bgow.eudi.bg/gateway-backend-mtls-client-cert-ref": "bgow-gateway/bgow-operator-backend-client",
+                    },
+                },
+                "spec": {
+                    "hostnames": [exp_host],
+                    "rules": [{
+                        "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                        "sessionPersistence": {
+                            "sessionName": f"__Host-bgow-operator-{mod_key}-affinity",
+                            "type": "Cookie",
+                            "absoluteTimeout": "900s",
+                            "cookieConfig": {"lifetimeType": "Permanent"},
+                        },
+                        "backendRefs": [{"name": svc_name, "port": 8080}],
+                    }],
+                },
+            })
+            op_docs.append({
+                "kind": "BackendTLSPolicy",
+                "metadata": {
+                    "name": f"{svc_name}-backend-tls",
+                    "namespace": "bg-open-wallet",
+                    "labels": {"app.kubernetes.io/component": comp},
+                    "annotations": {
+                        "bgow.eudi.bg/gateway-backend-mtls-client-cert-ref": "bgow-gateway/bgow-operator-backend-client",
+                    },
+                },
+                "spec": {
+                    "targetRefs": [{"group": "", "kind": "Service", "name": svc_name}],
+                    "validation": {
+                        "hostname": f"{svc_name}.bg-open-wallet.svc.cluster.local",
+                        "caCertificateRefs": [{"group": "", "kind": "Secret", "name": f"{svc_name}-tls"}],
+                    },
+                },
+            })
+        all_docs = [wp_route, *op_docs]
+        self.assertEqual(_rendered_ingress_failures(all_docs, gw, "bgow", "bg-open-wallet"), [])
+
+        # F14: Removing wallet-provider's HTTPRoute MUST fail (never silently return []).
+        without_wp = list(op_docs)
+        failures = _rendered_ingress_failures(without_wp, gw, "bgow", "bg-open-wallet")
+        self.assertTrue(any("wallet-provider: expected exactly one rendered HTTPRoute (got 0)" in f for f in failures), failures)
+
+        # F15: Using sessionPersistence on Gateway API v1.2 standard channel (without experimental) MUST fail.
+        std_docs = copy.deepcopy(all_docs)
+        std_docs[1]["metadata"]["annotations"]["bgow.eudi.bg/gateway-api-channel"] = "standard"
+        failures = _rendered_ingress_failures(std_docs, gw, "bgow", "bg-open-wallet")
+        self.assertTrue(any("experimental channel" in f for f in failures), failures)
+
+        # F9: Missing backend mTLS client cert reference on operator BFF BackendTLSPolicy MUST fail.
+        no_mtls = copy.deepcopy(all_docs)
+        del no_mtls[2]["metadata"]["annotations"]["bgow.eudi.bg/gateway-backend-mtls-client-cert-ref"]
+        failures = _rendered_ingress_failures(no_mtls, gw, "bgow", "bg-open-wallet")
+        self.assertTrue(any("OPERATOR_TLS_CLIENT_CA_FILE" in f for f in failures), failures)
+
+    def test_f16_hcl_evaluator_matches_terraform_1_10_5_semantics(self):
+        ev = HclEvaluator()
+        # 1. Recursive element type unification across tuple/list conditional branches.
+        self.assertEqual(ev.evaluate('(true ? [1] : ["2"])[0]'), "1")
+        self.assertEqual(ev.evaluate('(true ? [1, 2] : ["3"])[0]'), "1")
+        # 2. Recursive collection element conversion before distinct deduplication -> index 1 out of bounds.
+        self.assertIsInstance(ev.evaluate('distinct([[1], ["1"]])[1]'), HclFailure)
+        self.assertEqual(ev.evaluate('distinct([[1], ["1"]])[0]').items, ("1",))
+        # 3. Lazy / selected-branch conditional evaluation does not abort on unselected index error.
+        self.assertEqual(ev.evaluate('true ? 1 : [1][2]'), Fraction(1))
+        self.assertEqual(ev.evaluate('false ? [1][2] : 1'), Fraction(1))
+        self.assertEqual(ev.evaluate('true ? 1 : (["2"])[2]'), Fraction(1))
+        # 4. toset deduplicates before tolist -> index 1 out of bounds.
+        self.assertIsInstance(ev.evaluate('tolist(toset(["a", "a"]))[1]'), HclFailure)
+        self.assertEqual(ev.evaluate('tolist(toset(["b", "a", "a"]))[0]'), "a")
+        self.assertEqual(ev.evaluate('tolist(toset(["b", "a", "a"]))[1]'), "b")
 
 
 if __name__ == "__main__":

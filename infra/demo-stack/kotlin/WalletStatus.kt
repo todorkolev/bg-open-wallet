@@ -29,9 +29,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal fun replaceProjection(path: Path, value: String, durable: Boolean = false) {
+    replaceProjectionBytes(path, value.toByteArray(Charsets.UTF_8), durable)
+}
+
+internal fun replaceProjectionBytes(path: Path, value: ByteArray, durable: Boolean = false) {
+    Files.createDirectories(path.parent)
     val pending = Files.createTempFile(path.parent, ".projection-", ".tmp")
     try {
-        Files.writeString(pending, value)
+        Files.write(pending, value)
         if (durable) FileChannel.open(pending, WRITE).use { it.force(true) }
         Files.move(pending, path, ATOMIC_MOVE, REPLACE_EXISTING)
         if (durable) FileChannel.open(path.parent, READ).use { it.force(true) }

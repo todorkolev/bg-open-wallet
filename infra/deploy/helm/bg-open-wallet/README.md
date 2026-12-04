@@ -66,17 +66,19 @@ client endpoints (`/v1/bootstrap`, `/v1/unit/`, `/v1/device-evidence/`, `/v1/w2w
 `/proof-of-age/v1/`, `/v1/lifecycle/`), excluding `/` and all `/internal/*` nonce and lifecycle routes.
 
 For the operator portal, `APP-OPERATOR` is `SYNTHETIC_FULL_V1`-only and disabled in
-`values-production.yaml` (`enabled: false`). In synthetic/staging profiles it wires the exact 5
-canonical module `.test` authorities from `baseline/test-profiles/synthetic-full-v1.yaml`
+`values-production.yaml` (`enabled: false`). In synthetic/staging profiles it renders 5 isolated
+per-module Deployments, Services, ServiceAccounts, NetworkPolicies, and Ingress/HTTPRoute objects
+— one for each canonical `.test` authority from `baseline/test-profiles/synthetic-full-v1.yaml`
 (`approval.operator.bg-open-wallet.test`, `audit.operator.bg-open-wallet.test`,
 `incident-review.operator.bg-open-wallet.test`, `provider-registrar.operator.bg-open-wallet.test`,
-`rp-registrar.operator.bg-open-wallet.test`), passes `--serve-static=true` and `--tls=true`
-container args with explicit PEM server cert/key and client CA mTLS authentication
-(`OPERATOR_TLS_CERT_FILE`, `OPERATOR_TLS_KEY_FILE`, `OPERATOR_TLS_CLIENT_CA_FILE`,
-`OPERATOR_TLS_CLIENT_AUTH=require`), uses `tcpSocket` probes compatible with `needClientAuth=true`,
-enforces `backendProtocol: HTTPS` (never plaintext HTTP), and enables cookie-based sticky session
-affinity (`affinity: cookie` on Ingress and `sessionPersistence` Cookie on Gateway API `HTTPRoute`)
-for multi-replica OIDC login continuity. Deploy the Keycloak HTTPS
+`rp-registrar.operator.bg-open-wallet.test`), each pinned to its own `OPERATOR_MODULE`,
+`OPERATOR_ORIGIN`, `OPERATOR_BACKEND_WRITES`, and backend connector. Each module passes
+`--serve-static=true` and `--tls=true` container args with explicit PEM server cert/key and client
+CA mTLS authentication (`OPERATOR_TLS_CERT_FILE`, `OPERATOR_TLS_KEY_FILE`,
+`OPERATOR_TLS_CLIENT_CA_FILE`, `OPERATOR_TLS_CLIENT_AUTH=require`), uses `tcpSocket` probes
+compatible with `needClientAuth=true`, enforces `backendProtocol: HTTPS` (never plaintext HTTP),
+and enables module-scoped cookie sticky session affinity (`affinity: cookie` on Ingress and
+`sessionPersistence` Cookie on Gateway API `HTTPRoute`) for multi-replica OIDC login continuity. Deploy the Keycloak HTTPS
 pods in `bgow-iam` with `app.kubernetes.io/name: keycloak` and a listener on TCP 8443. Allow the
 portal as a caller in the Keycloak ingress policy before strict mode. Resolve the
 `OPERATOR_ISSUER` HTTPS authority to that service from the portal, with issuer identity and
@@ -114,15 +116,21 @@ Publication uses the socket peer when its optional refresh proxy IP is unset.
 The public trust archive starts with `BGOW_TRUST_READ_ONLY=true`. The chart mounts all 5 sealed
 archive files (`bootstrap.jws`, `bootstrap-signer.spki`, `projection-chain.json`,
 `time-chain.json`, and `time-chain.json.prepared-final`) from a read-only encrypted
-`ReadOnlyMany` PersistentVolumeClaim (`<fullname>-trust-publication-archive`, never a Kubernetes
-Secret so 30-day archives never hit the 1 MiB etcd ceiling),
+`ReadOnlyMany` PersistentVolumeClaim (`<fullname>-trust-publication-archive`) backed by the
+dedicated KMS-encrypted Amazon EFS CSI StorageClass `global.trustArchiveStorageClass`
+(`bgow-efs-encrypted`, `efs.csi.aws.com` with `mountOptions: [tls]` — never EBS `gp3` which
+supports `ReadWriteOnce` only, and never a Kubernetes Secret which hits the 1 MiB etcd ceiling),
 and supplies the archive file paths in `env` alongside `BGOW_TRUST_RUN_ID` and
 `BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256` in the environment Secret. Only cluster DNS egress
 is allowed for this workload.
 
-The Attestation Provider receives `BGOW_WP_INTERNAL_BASE_URL` over `https://` with mTLS workload
-trust pointing to the internal `wallet-provider` Service authority and requires
-`BGOW_WP_ISSUER_CALLBACK_SECRET` in its environment Secret for the 5-exchange PoA nonce handoff.
+Both `pid-provider` and `attestation-provider` receive `BGOW_WP_INTERNAL_BASE_URL` over `https://`
+pointing to `wallet-provider`'s dedicated internal TLS 1.3 + mTLS listener port (`8444`,
+`BGOW_WP_INTERNAL_PORT=8444`, `BGOW_WP_INTERNAL_TLS_ENABLED=true`, excluded from public Ingress),
+mount internal TLS client certificates (`BGOW_INTERNAL_TLS_CA_FILE`, `BGOW_INTERNAL_TLS_CERT_FILE`,
+`BGOW_INTERNAL_TLS_KEY_FILE`), require `BGOW_WP_ISSUER_CALLBACK_SECRET` in their environment
+Secrets, and carry bidirectional NetworkPolicies allowing TCP `8444` to `wallet-provider` for
+issuer nonce callbacks.
 The RP Registry sets `BGOW_RPREG_PROFILE_ID=synthetic-full-v1` and its environment Secret
 includes the mandatory distinct MAKER and CHECKER registrar keys and subjects
 (`BGOW_RPREG_MAKER_KEY_ID`, `BGOW_RPREG_MAKER_PUBLIC_KEY_X509`, `BGOW_RPREG_MAKER_SUBJECT`,
@@ -147,7 +155,7 @@ Platform variables are always set:
 | --- | --- | --- | --- |
 | wallet-provider | **pending** | Deployment + HPA | OPS-KEYS (`BGOW_WP_OPS_KEYS_URL` -> the `ops-keys` Service, egress allowed on 8443); no HSM access. Pending: the current main calls an HTTP `/v1/sign` API, while `ops-keys` serves only the `BrokerMain` mutual-TLS binary RPC; and `ops-keys` itself is pending |
 | ops-keys | **pending** | **StatefulSet (1)** | the `BrokerMain` PKCS#11 broker on the main HSM cluster (per-domain CloudHSM CUs per `hsm-slots.yaml`); mutual-TLS broker RPC on 8443, ingress only from wallet-provider, status-service and attestation-provider. Pending: see the prerequisites below |
-| ops-keys-witness | **pending** | **StatefulSet (1)** | the independent witness `BrokerMain` PKCS#11 broker on the witness HSM cluster (`hsmCluster: witness`, 3 independent witness domains: `release-operator`, `independent-review`, `audit`, each with paired P-256 ES256 + Ed25519 C2SP keys); ingress only from witness-service |
+| ops-keys-witness-{release-operator,independent-review,audit} | **pending** | **StatefulSet (1 each)** | 3 independently credentialed witness `BrokerMain` PKCS#11 brokers on the independent `NON_FIPS` `hsm2m.medium` witness HSM cluster (`hsmCluster: witness`, distinct `BGOW_BROKER_DOMAIN`, ServiceAccount SPIFFE ID, CU PIN, and paired P-256 ES256 + Ed25519 C2SP keys); ingress only from `witness-service` on TCP 8443 |
 | trust-publication | ready | Deployment + HPA | none at runtime (verified read-only encrypted PVC archive with all 5 files including `.prepared-final`); publication signing is offline |
 | operator-portal | **pending** | Deployment + HPA | none (`SYNTHETIC_FULL_V1`-only portal; disabled in production values) |
 | selfcare-portal | **pending** | Deployment + HPA | Requires a production-ready wallet-provider Service as its nginx upstream |
@@ -274,17 +282,31 @@ in March 2026. While it is still in use:
 
 Migration path:
 
-1. Install a Gateway API implementation and a `Gateway` with a TLS 1.3-only HTTPS listener:
-   by default `bgow-gateway/bgow-gateway`, section `https`.
+1. Install a Gateway API implementation with **Gateway API `>= v1.2` experimental channel CRDs**
+   (pinned in `global.ingress.gatewayApi.crdVersion: "v1.2.1"` and `channel: "experimental"`, or
+   **Gateway API `v1.4+`** where `HTTPRouteRule.sessionPersistence` and `BackendTLSPolicy` CRDs
+   are installed) and a `Gateway` with a TLS 1.3-only HTTPS listener: by default
+   `bgow-gateway/bgow-gateway`, section `https`. Standard-channel CRDs prior to `v1.4` reject
+   `HTTPRouteRule.sessionPersistence` and will fail admission on multi-replica sticky routes.
 2. Point `global.networkPolicy.ingressControllerNamespace` and
    `global.networkPolicy.ingressControllerPodSelector` at the gateway's proxy pods.
    Give those pods egress to the workload namespace on the TCP ports in
    `global.networkPolicy.ingressAllowedPorts`.
-3. Set `global.ingress.gatewayApi.enabled: true`. The chart then renders
-   `gateway.networking.k8s.io/v1` HTTPRoutes (with HSTS and security headers) instead of
-   Ingress objects.
-4. Services with `ingress.backendProtocol: HTTPS` additionally need a `BackendTLSPolicy` on
-   the chosen implementation.
+3. Set `global.ingress.gatewayApi.enabled: true` (with `crdVersion`, `channel`,
+   `sessionPersistenceSupported: true`, and `backendMtlsClientCertRef`). The chart then renders
+   `gateway.networking.k8s.io/v1` `HTTPRoute` objects (with HSTS, security headers, and
+   `sessionPersistence` where required) and `gateway.networking.k8s.io/v1alpha3`
+   `BackendTLSPolicy` objects for every `backendProtocol: HTTPS` service instead of `Ingress`
+   objects.
+4. For mutual TLS to backends that enforce client authentication — specifically the 5 operator
+   portal BFF modules (`OPERATOR_TLS_CLIENT_AUTH=require`) — configure the `Gateway` backend
+   client identity via `Gateway.spec.backendTLS.clientCertificateRef` (Gateway API backend mTLS
+   spec, or the controller's equivalent `ClientTrafficPolicy`) referencing the Secret named in
+   `global.ingress.gatewayApi.backendMtlsClientCertRef` (`bgow-gateway/bgow-operator-backend-client`),
+   populated with a client TLS certificate and private key issued by the operator BFF's
+   `OPERATOR_TLS_CLIENT_CA_FILE`. Pair it with the chart's rendered `BackendTLSPolicy` (verifying
+   each backend Service's DNS SAN and issuing CA) so backend connections are mutually authenticated
+   over TLS 1.3.
 
 ## Networking
 

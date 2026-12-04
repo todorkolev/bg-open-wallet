@@ -22,6 +22,8 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -4587,6 +4589,9 @@ fun main(args: Array<String>) {
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
         put("key-assurance-evaluator-and-remote-hsm-wscd", ::runKeyAssuranceEvaluatorTests)
+        put("r24-eager-genesis-wallet-status-layout", ::testR24EagerGenesisWalletStatusLayout)
+        put("r24-internal-mtls-nonce-callback", ::testR24InternalMtlsNonceCallback)
+        put("r24-h2-pseudo-header-order", ::testR24WalletAttestationH2PseudoHeaderOrder)
     }
     check(tests.keys.containsAll(NORMAL_RECONCILIATION_PROPERTIES)) {
         "a reconciliation obligation points to an unregistered test"
@@ -4697,5 +4702,382 @@ private fun cborHead(major: Int, value: Long): ByteArray = when {
         write((major shl 5) or 26)
         write(ByteBuffer.allocate(4).putInt(value.toInt()).array())
         toByteArray()
+    }
+}
+
+private fun testR24EagerGenesisWalletStatusLayout() {
+    val dir = Files.createTempDirectory("bgow-wp-r24-eager-layout-")
+    try {
+        val context = TestContext()
+        val layout = WalletStatusLayout(dir) { _, _ -> emptySet() }
+        val config = context.config
+        WalletProviderService(
+            context.repository,
+            WebAuthnVerifier(context.clock),
+            DeviceEvidenceVerifier(ecKeyPair().public),
+            FakeKeyOperations(),
+            config,
+            context.clock,
+            statusCandidates = layout,
+        )
+        // Before any issuance or allocation, both WIA and KA genesis list-1 decoy layout files must exist on disk!
+        val wiaFile = dir.resolve(".wia-${Encoding.sha256Hex(config.wiaStatusUri.toByteArray(StandardCharsets.UTF_8))}-layout")
+        val kaFile = dir.resolve(".ka-${Encoding.sha256Hex(config.kaStatusUri.toByteArray(StandardCharsets.UTF_8))}-layout")
+        check(Files.isRegularFile(wiaFile)) { "WIA genesis layout must be eagerly materialized on startup" }
+        check(Files.isRegularFile(kaFile)) { "KA genesis layout must be eagerly materialized on startup" }
+        check(layout.values(WalletStatusKind.WIA, config.wiaStatusUri).count { it == 1 } == WALLET_STATUS_DECOY_COUNT)
+        check(layout.values(WalletStatusKind.KA, config.kaStatusUri).count { it == 1 } == WALLET_STATUS_DECOY_COUNT)
+        println("PROOF R24-#6 wp_eager_genesis_layouts_created_before_admission=true")
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+}
+
+private fun r24DerTag(tag: Int, body: ByteArray): ByteArray {
+    val len = when {
+        body.size < 128 -> byteArrayOf(body.size.toByte())
+        body.size < 256 -> byteArrayOf(0x81.toByte(), body.size.toByte())
+        else -> byteArrayOf(0x82.toByte(), (body.size ushr 8).toByte(), body.size.toByte())
+    }
+    return byteArrayOf(tag.toByte()) + len + body
+}
+private fun r24DerSeq(vararg parts: ByteArray): ByteArray = r24DerTag(0x30, parts.fold(ByteArray(0)) { a, b -> a + b })
+private fun r24DerSet(vararg parts: ByteArray): ByteArray = r24DerTag(0x31, parts.fold(ByteArray(0)) { a, b -> a + b })
+private fun r24DerInt(v: BigInteger): ByteArray = r24DerTag(0x02, v.toByteArray())
+private fun r24DerBitString(bytes: ByteArray): ByteArray = r24DerTag(0x03, byteArrayOf(0) + bytes)
+private fun r24DerOctetString(bytes: ByteArray): ByteArray = r24DerTag(0x04, bytes)
+private fun r24DerOid(vararg bytes: Int): ByteArray = r24DerTag(0x06, bytes.map(Int::toByte).toByteArray())
+private fun r24DerCn(cn: String): ByteArray = r24DerSeq(r24DerSet(r24DerSeq(r24DerOid(0x55, 0x04, 0x03), r24DerTag(0x0C, cn.toByteArray(StandardCharsets.UTF_8)))))
+
+private fun r24IssueCertDer(
+    subjectCn: String,
+    subjectPublicKey: PublicKey,
+    issuerCn: String,
+    issuerPrivateKey: PrivateKey,
+    serial: Long,
+    isCa: Boolean,
+    dnsSan: String? = null,
+    ipSan: ByteArray? = null,
+): ByteArray {
+    val algId = r24DerSeq(r24DerOid(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02)) // ecdsa-with-SHA256
+    val validity = r24DerSeq(
+        r24DerTag(0x17, "250101000000Z".toByteArray(StandardCharsets.US_ASCII)),
+        r24DerTag(0x17, "350101000000Z".toByteArray(StandardCharsets.US_ASCII)),
+    )
+    val exts = mutableListOf<ByteArray>()
+    if (isCa) {
+        exts += r24DerSeq(
+            r24DerOid(0x55, 0x1D, 0x13),
+            r24DerTag(0x01, byteArrayOf(0xFF.toByte())),
+            r24DerOctetString(r24DerSeq(r24DerTag(0x01, byteArrayOf(0xFF.toByte())))),
+        )
+    }
+    if (dnsSan != null || ipSan != null) {
+        val names = mutableListOf<ByteArray>()
+        if (dnsSan != null) names += r24DerTag(0x82, dnsSan.toByteArray(StandardCharsets.US_ASCII))
+        if (ipSan != null) names += r24DerTag(0x87, ipSan)
+        exts += r24DerSeq(r24DerOid(0x55, 0x1D, 0x11), r24DerOctetString(r24DerSeq(*names.toTypedArray())))
+    }
+    val tbs = r24DerSeq(
+        r24DerTag(0xA0, r24DerInt(BigInteger.valueOf(2))),
+        r24DerInt(BigInteger.valueOf(serial)),
+        algId,
+        r24DerCn(issuerCn),
+        validity,
+        r24DerCn(subjectCn),
+        subjectPublicKey.encoded,
+        r24DerTag(0xA3, r24DerSeq(*exts.toTypedArray())),
+    )
+    val sig = Signature.getInstance("SHA256withECDSA").run {
+        initSign(issuerPrivateKey)
+        update(tbs)
+        sign()
+    }
+    return r24DerSeq(tbs, algId, r24DerBitString(sig))
+}
+
+private fun r24ToPem(type: String, der: ByteArray): String =
+    "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
+
+private fun testR24InternalMtlsNonceCallback() {
+    // 1. Fail closed when internal TLS is enabled without valid cert/key/CA files.
+    val missingErr = runCatching {
+        internalTlsListenerConfigFromEnvironment(mapOf(ENV_WP_INTERNAL_TLS_ENABLED to "true"))
+    }.exceptionOrNull()
+    check(missingErr is IllegalArgumentException) { "Internal TLS enabled without files must fail closed, got $missingErr" }
+    val conflictErr = runCatching {
+        internalTlsListenerConfigFromEnvironment(mapOf(
+            ENV_WP_INTERNAL_TLS_ENABLED to "false",
+            ENV_WP_INTERNAL_TLS_CERT_FILE to "/tmp/cert.pem",
+        ))
+    }.exceptionOrNull()
+    check(conflictErr is IllegalArgumentException) { "Conflicting internal TLS flags must fail closed" }
+
+    val dir = Files.createTempDirectory("bgow-wp-r24-mtls-")
+    try {
+        val caKey = ecKeyPair()
+        val caDer = r24IssueCertDer("BGOW Internal Test CA", caKey.public, "BGOW Internal Test CA", caKey.private, 1, isCa = true)
+        val serverKey = ecKeyPair()
+        val serverDer = r24IssueCertDer(
+            "wallet-provider-internal", serverKey.public, "BGOW Internal Test CA", caKey.private, 2,
+            isCa = false, dnsSan = "localhost", ipSan = byteArrayOf(127, 0, 0, 1),
+        )
+        val clientKey = ecKeyPair()
+        val clientDer = r24IssueCertDer("pid-provider-client", clientKey.public, "BGOW Internal Test CA", caKey.private, 3, isCa = false)
+        val rogueCaKey = ecKeyPair()
+        val rogueClientKey = ecKeyPair()
+        val rogueClientDer = r24IssueCertDer("rogue-client", rogueClientKey.public, "Rogue CA", rogueCaKey.private, 4, isCa = false)
+
+        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, r24ToPem("CERTIFICATE", caDer)) }
+        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, r24ToPem("CERTIFICATE", serverDer)) }
+        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, r24ToPem("PRIVATE KEY", serverKey.private.encoded)) }
+
+        val config = internalTlsListenerConfigFromEnvironment(mapOf(
+            ENV_WP_INTERNAL_TLS_ENABLED to "true",
+            ENV_WP_INTERNAL_BIND_HOST to "127.0.0.1",
+            ENV_WP_INTERNAL_PORT to "8444",
+            ENV_WP_INTERNAL_TLS_CERT_FILE to serverCertFile.toString(),
+            ENV_WP_INTERNAL_TLS_KEY_FILE to serverKeyFile.toString(),
+            ENV_WP_INTERNAL_TLS_CLIENT_CA_FILE to caFile.toString(),
+        ))!!
+        check(config.port == 8444)
+
+        val context = TestContext()
+        val serverSsl = loadServerMtlsSslContext(config.certFile, config.keyFile, config.clientCaFile)
+        WalletProviderInternalTlsServer.start(context.service, serverSsl, host = "127.0.0.1", port = 0).use { server ->
+            val cf = java.security.cert.CertificateFactory.getInstance("X.509")
+            val caCert = cf.generateCertificate(caDer.inputStream()) as java.security.cert.X509Certificate
+            val trustStore = java.security.KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setCertificateEntry("ca", caCert)
+            }
+            val tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(trustStore)
+            }
+
+            fun buildClient(certDer: ByteArray?, privKey: PrivateKey?): java.net.http.HttpClient {
+                val km = if (certDer != null && privKey != null) {
+                    val ks = java.security.KeyStore.getInstance("PKCS12").apply {
+                        load(null, CharArray(0))
+                        setKeyEntry("client", privKey, CharArray(0), arrayOf(cf.generateCertificate(certDer.inputStream())))
+                    }
+                    javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()).apply {
+                        init(ks, CharArray(0))
+                    }.keyManagers
+                } else null
+                val ssl = javax.net.ssl.SSLContext.getInstance("TLSv1.3").apply {
+                    init(km, tmf.trustManagers, SecureRandom())
+                }
+                return java.net.http.HttpClient.newBuilder()
+                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                    .sslContext(ssl)
+                    .sslParameters(javax.net.ssl.SSLParameters().apply {
+                        protocols = arrayOf("TLSv1.3")
+                        endpointIdentificationAlgorithm = "HTTPS"
+                    })
+                    .build()
+            }
+
+            val now = context.clock.instant()
+            val body = Json.objectOf(
+                "pid_nonce" to Json.quote(SecureValues().challenge256()),
+                "run_id" to Json.quote(context.config.runId),
+                "issued_at" to Json.quote(now.toString()),
+                "expires_at" to Json.quote(now.plusSeconds(300).toString()),
+            ).toByteArray(StandardCharsets.UTF_8)
+            val ts = now.epochSecond.toString()
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                init(javax.crypto.spec.SecretKeySpec(context.config.issuerCallbackSecret, "HmacSHA256"))
+                Encoding.base64Url(doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body))
+            }
+            val req = java.net.http.HttpRequest.newBuilder(URI("https://127.0.0.1:${server.port}/internal/v1/issuer-nonces"))
+                .header("Content-Type", "application/json")
+                .header("X-BGOW-Issuer-Timestamp", ts)
+                .header("X-BGOW-Issuer-Signature", mac)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body))
+                .build()
+
+            // A. Client WITHOUT client cert is rejected at TLS 1.3 handshake!
+            val noCertErr = runCatching {
+                buildClient(null, null).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+            }.exceptionOrNull()
+            check(noCertErr != null) { "Missing client certificate must be rejected by mTLS listener" }
+
+            // B. Client with UNTRUSTED client cert is rejected at TLS 1.3 handshake!
+            val rogueErr = runCatching {
+                buildClient(rogueClientDer, rogueClientKey.private).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+            }.exceptionOrNull()
+            check(rogueErr != null) { "Untrusted client certificate must be rejected by mTLS listener" }
+
+            // C. Client with TRUSTED client cert succeeds over TLS 1.3 mTLS!
+            val okResp = buildClient(clientDer, clientKey.private).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(okResp.statusCode() == 200) { "Trusted mTLS client must succeed, got ${okResp.statusCode()} ${okResp.body()}" }
+            println("PROOF R24-CZ#2 wp_internal_tls13_mtls_listener=verified no_cert=rejected rogue_cert=rejected trusted_client=200")
+        }
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+}
+
+private fun testR24WalletAttestationH2PseudoHeaderOrder() {
+    val context = TestContext(withLifecycle = true)
+    val active = context.activate()
+    val caKey = ecKeyPair()
+    val caDer = r24IssueCertDer("BGOW H2 Test CA", caKey.public, "BGOW H2 Test CA", caKey.private, 10, isCa = true)
+    val serverKey = ecKeyPair()
+    val serverDer = r24IssueCertDer(
+        "wallet-provider.bg-open-wallet.test", serverKey.public, "BGOW H2 Test CA", caKey.private, 11,
+        isCa = false, dnsSan = "wallet-provider.bg-open-wallet.test", ipSan = byteArrayOf(127, 0, 0, 1),
+    )
+    val cf = java.security.cert.CertificateFactory.getInstance("X.509")
+    val caCert = cf.generateCertificate(caDer.inputStream())
+    val serverCert = cf.generateCertificate(serverDer.inputStream())
+    val ks = java.security.KeyStore.getInstance("PKCS12").apply {
+        load(null, CharArray(0))
+        setKeyEntry("server", serverKey.private, CharArray(0), arrayOf(serverCert, caCert))
+    }
+    val kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()).apply {
+        init(ks, CharArray(0))
+    }
+    val ts = java.security.KeyStore.getInstance("PKCS12").apply {
+        load(null, null)
+        setCertificateEntry("ca", caCert)
+    }
+    val tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply {
+        init(ts)
+    }
+    val serverSsl = javax.net.ssl.SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, null, SecureRandom()) }
+    val clientSsl = javax.net.ssl.SSLContext.getInstance("TLSv1.3").apply { init(null, tmf.trustManagers, SecureRandom()) }
+
+    WalletAttestationH2Server(
+        service = context.service,
+        sslContext = serverSsl,
+        coverReleaseDelay = Duration.ZERO,
+        coverReleaseWindowMax = Duration.ofSeconds(5),
+    ).use { h2 ->
+        fun encodeNeverIndexed(headers: List<Pair<String, String>>): ByteArray {
+            val out = ByteArrayOutputStream()
+            for ((name, value) in headers) {
+                out.write(0x10)
+                val nb = name.toByteArray(StandardCharsets.US_ASCII)
+                val vb = value.toByteArray(StandardCharsets.US_ASCII)
+                fun writeLen(len: Int) {
+                    if (len < 127) out.write(len) else {
+                        out.write(127)
+                        var rem = len - 127
+                        while (rem >= 128) { out.write((rem and 0x7f) or 0x80); rem = rem ushr 7 }
+                        out.write(rem)
+                    }
+                }
+                writeLen(nb.size); out.write(nb)
+                writeLen(vb.size); out.write(vb)
+            }
+            return out.toByteArray()
+        }
+        fun writeFrame(out: java.io.OutputStream, type: Int, flags: Int, stream: Int, payload: ByteArray) {
+            out.write(byteArrayOf(
+                ((payload.size ushr 16) and 0xff).toByte(),
+                ((payload.size ushr 8) and 0xff).toByte(),
+                (payload.size and 0xff).toByte(),
+                type.toByte(), flags.toByte(),
+                ((stream ushr 24) and 0x7f).toByte(), ((stream ushr 16) and 0xff).toByte(),
+                ((stream ushr 8) and 0xff).toByte(), (stream and 0xff).toByte(),
+            ))
+            out.write(payload)
+        }
+        fun sendH2(headers: List<Pair<String, String>>, body: ByteArray): Pair<Int, ByteArray> {
+            (clientSsl.socketFactory.createSocket("127.0.0.1", h2.localPort) as javax.net.ssl.SSLSocket).use { tls ->
+                tls.enabledProtocols = arrayOf("TLSv1.3")
+                tls.sslParameters = tls.sslParameters.apply { applicationProtocols = arrayOf("h2") }
+                tls.soTimeout = 5_000
+                tls.startHandshake()
+                check(tls.applicationProtocol == "h2")
+                val out = java.io.BufferedOutputStream(tls.getOutputStream())
+                val inp = java.io.BufferedInputStream(tls.getInputStream())
+                out.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                writeFrame(out, 4, 0, 0, byteArrayOf(0, 1, 0, 0, 0, 0))
+                writeFrame(out, 1, 4, 1, encodeNeverIndexed(headers))
+                var off = 0
+                while (off < body.size) {
+                    val chunk = minOf(16_384, body.size - off)
+                    val end = off + chunk == body.size
+                    writeFrame(out, 0, if (end) 1 else 0, 1, body.copyOfRange(off, off + chunk))
+                    off += chunk
+                }
+                out.flush()
+                var respStatus = -1
+                val respBody = ByteArrayOutputStream()
+                while (true) {
+                    val hdr = ByteArray(9)
+                    var r = 0
+                    while (r < 9) { val n = inp.read(hdr, r, 9 - r); check(n >= 0); r += n }
+                    val len = ((hdr[0].toInt() and 0xff) shl 16) or ((hdr[1].toInt() and 0xff) shl 8) or (hdr[2].toInt() and 0xff)
+                    val type = hdr[3].toInt() and 0xff
+                    val flags = hdr[4].toInt() and 0xff
+                    val payload = ByteArray(len)
+                    var pr = 0
+                    while (pr < len) { val n = inp.read(payload, pr, len - pr); check(n >= 0); pr += n }
+                    when (type) {
+                        4 -> if (flags and 1 == 0) { writeFrame(out, 4, 1, 0, ByteArray(0)); out.flush() }
+                        1 -> {
+                            val txt = String(payload, StandardCharsets.US_ASCII)
+                            val idx = txt.indexOf(":status")
+                            check(idx >= 0)
+                            respStatus = txt.substring(idx + 8, idx + 11).toInt()
+                        }
+                        0 -> {
+                            respBody.write(payload)
+                            if (flags and 1 != 0) return respStatus to respBody.toByteArray()
+                        }
+                    }
+                }
+            }
+        }
+
+        val path = "/proof-of-age/v1/${context.config.runId}/wallet-attestations"
+        val endpoint = "https://wallet-provider.bg-open-wallet.test$path"
+        val nonce = context.nonce(kind = IssuanceKind.PID_MDOC, activation = active)
+        val innerJson = attestationInner(context, active, nonce)
+        val innerBytes = innerJson.toByteArray(StandardCharsets.UTF_8)
+        val padded = BgowPad.encode(innerBytes, WALLET_ATTESTATION_BODY_BYTES, SecureRandom())
+        val signingKey = context.activationPopKeys.getValue(active.bootstrap.attemptId).private
+        val auth = walletAttestationAuthorization(
+            active.activation.sessionToken!!, endpoint, Encoding.sha256Hex(innerBytes), signingKey, context.clock.instant(),
+        )
+        val regularHeaders = listOf(
+            "wallet-unit-authorization" to auth,
+            "content-type" to "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            "content-encoding" to "bgow-pad-v1",
+            "accept-encoding" to "bgow-pad-v1",
+            "content-length" to WALLET_ATTESTATION_BODY_BYTES.toString(),
+            "cache-control" to "no-store",
+        )
+
+        // 1. Swapped pseudo-header order (:path before :authority) MUST be rejected with padded 400!
+        val swappedHeaders = listOf(
+            ":method" to "POST",
+            ":scheme" to "https",
+            ":path" to path,
+            ":authority" to "wallet-provider.bg-open-wallet.test",
+        ) + regularHeaders
+        val (swappedStatus, swappedBody) = sendH2(swappedHeaders, padded)
+        check(swappedStatus == 400 && swappedBody.size == WALLET_ATTESTATION_BODY_BYTES) {
+            "Swapped HTTP/2 pseudo-header order must return padded 400, got $swappedStatus (${swappedBody.size} bytes)"
+        }
+        val swappedJson = Json.parse(String(BgowPad.decode(swappedBody, WALLET_ATTESTATION_BODY_BYTES), StandardCharsets.UTF_8)) as JsonValue.Object
+        check(swappedJson.string("code") == "WUA_WIA_WIRE_INVALID")
+
+        // 2. Exact canonical HTTP/2 pseudo-header + regular header order MUST succeed with padded 200!
+        val canonicalHeaders = listOf(
+            ":method" to "POST",
+            ":scheme" to "https",
+            ":authority" to "wallet-provider.bg-open-wallet.test",
+            ":path" to path,
+        ) + regularHeaders
+        val (okStatus, okBody) = sendH2(canonicalHeaders, padded)
+        check(okStatus == 200 && okBody.size == WALLET_ATTESTATION_BODY_BYTES) {
+            "Canonical HTTP/2 pseudo-header order must return padded 200, got $okStatus (${okBody.size} bytes)"
+        }
+        println("PROOF R24-#4 wp_h2_pseudo_header_order swapped=400 canonical=200")
     }
 }

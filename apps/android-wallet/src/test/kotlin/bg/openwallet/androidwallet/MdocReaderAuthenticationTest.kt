@@ -143,6 +143,7 @@ private class MraReader(engagement: WalletOwnedMdocEngagement, extraKeyLabels: B
             rpRegistryProjectionJws = rpJws,
             trustedProjectionSigners = listOf(projKey.public),
             expectedRunId = runId,
+            expectedGenesisDigest = Encoding.lowercaseHex(Encoding.sha256(rpJws.toByteArray(Charsets.US_ASCII))),
             expectedRpId = "rp-mra-test",
             expectedServiceId = "svc-mra",
             expectedServiceInstanceId = "inst-mra-1",

@@ -39,6 +39,7 @@ class Round3WalletRegressionTest {
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         assertTrue("frames are dropped while consent is pending", controller.shouldIgnoreIncomingFrame())
@@ -82,6 +83,7 @@ class Round3WalletRegressionTest {
             reader.establishment(reader.signedRequest(pki, reader.ageItems(docType = pidDoc, namespace = pidDoc))),
             trustedReaderRoots = listOf(pki.root),
             requestGate = { ProximityRequestGate.requireSatisfiable(it, pool) },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         assertEquals(pidDoc, request.docType)
@@ -126,6 +128,7 @@ class Round3WalletRegressionTest {
                     reader.establishment(reader.signedRequest(pki, items(reader))),
                     trustedReaderRoots = listOf(pki.root),
                     requestGate = { ProximityRequestGate.requireSatisfiable(it, pool) },
+                    trustedTime = { java.time.Instant.now() },
                     readerAccessPolicy = policy,
                 )
             }

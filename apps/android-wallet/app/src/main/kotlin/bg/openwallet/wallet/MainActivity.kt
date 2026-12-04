@@ -67,8 +67,14 @@ class MainActivity : ComponentActivity() {
     private fun startHolderRadio(engagement: WalletOwnedMdocEngagement, hasBle: Boolean) {
         if (engagement.isConsumed) return
         session.peer.refusal = null
+        val acceptedNow = session.trustedTimeNow()
+        if (acceptedNow == null) {
+            session.peer.refusal = MdocRefusalReason.READER_TRUST_UNCONFIGURED
+            clearPeerPresentationState()
+            return
+        }
         val readerRoots = try {
-            session.admittedReaderTrustRoots()
+            session.admittedReaderTrustRoots(acceptedNow)
         } catch (_: bg.openwallet.wallet.proximity.ReaderTrustAnchors.TooManyRoots) {
             session.peer.refusal = MdocRefusalReason.READER_TRUST_UNCONFIGURED
             clearPeerPresentationState()
@@ -80,8 +86,15 @@ class MainActivity : ComponentActivity() {
             // Real reader trust anchors from the wallet's authenticated trust store; empty fails closed.
             trustedReaderRoots = readerRoots,
             readerAccessPolicy = session.proximityReaderAccessPolicy,
+            trustedTime = session::trustedTimeNow,
             engagementMode = session.peer.engagementMode,
-            requestGate = { request -> session.requireProximityRequestSatisfiable(request) },
+            requestGate = { request ->
+                val gateNow = session.trustedTimeNow() ?: throw bg.openwallet.androidwallet.MdocRequestRefused(
+                    MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+                    "Accepted trusted time is unavailable",
+                )
+                session.requireProximityRequestSatisfiable(request, gateNow)
+            },
             onRequestRefused = { reason ->
                 runOnUiThread {
                     session.peer.pendingIncomingRequest = null

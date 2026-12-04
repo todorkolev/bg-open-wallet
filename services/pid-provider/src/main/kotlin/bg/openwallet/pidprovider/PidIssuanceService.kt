@@ -132,8 +132,8 @@ class PidIssuanceService(
     private val standaloneMobileEnabled: Boolean = issuerNonceTokens != null,
     private val pidNonceCallback: IssuerNonceCallback? = null,
     private val requireDpopNonce: Boolean = false,
+    private val requirePidNonceCallback: Boolean = false,
 ) {
-    private val dpopNonces = LinkedHashMap<String, Instant>()
     internal val eAuthBrowser = nationalBrowserSource?.let { source ->
         source.saml?.let { EAuthBrowserFlow(it, source.idpSsoLocation, clock) }
     }
@@ -152,6 +152,9 @@ class PidIssuanceService(
 
     init {
         require(!standaloneMobileEnabled || issuerNonceTokens != null) { "Standalone mobile PID requires a nonce signer" }
+        require(!requirePidNonceCallback || pidNonceCallback != null) {
+            "PID nonce handoff requires an authenticated SVC-WP callback"
+        }
         epochTerminalizationKey?.let { requireBoundSigningKey(it, it.public, FailureReason.SIGNER_UNAVAILABLE) }
         require(attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS) == teardownAt) {
             "BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT must be 31 days after BGOW_PLANNED_TEARDOWN"
@@ -550,10 +553,14 @@ class PidIssuanceService(
         transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
 
     fun nonce(runId: String, sourceIp: String? = null): NonceResult {
+        val callback = pidNonceCallback
+        if (requirePidNonceCallback && callback == null) {
+            throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        }
         val result = allocateNonce(runId, sourceIp)
-        if (pidNonceCallback != null) {
+        if (callback != null) {
             try {
-                pidNonceCallback.registerPid(runId, result, clock.instant())
+                callback.registerPid(runId, result, clock.instant())
             } catch (failure: Exception) {
                 val interrupted = Thread.interrupted()
                 try {
@@ -601,21 +608,10 @@ class PidIssuanceService(
         return NonceResult(nonce, expiry, dpopNonce = dpopNonce, issuedAt = now)
     }
 
-    private fun issueServerDpopNonce(now: Instant = clock.instant()): String = synchronized(dpopNonces) {
-        val iterator = dpopNonces.entries.iterator()
-        while (iterator.hasNext()) {
-            if (!now.isBefore(iterator.next().value)) iterator.remove()
-        }
-        while (dpopNonces.size >= 4096) {
-            val eldest = dpopNonces.entries.iterator()
-            if (eldest.hasNext()) {
-                eldest.next()
-                eldest.remove()
-            }
-        }
+    private fun issueServerDpopNonce(now: Instant = clock.instant()): String {
         val value = randomB64(32)
-        dpopNonces[value] = now.plusSeconds(300)
-        value
+        store.createDpopNonce(value, now.plusSeconds(300), now)
+        return value
     }
 
     private fun validateServerDpopNonce(presented: String?, now: Instant, resourceChallenge: Boolean) {
@@ -628,14 +624,7 @@ class PidIssuanceService(
         if (!isCanonicalB64Octets(presented, 32)) {
             throw DpopNonceChallengeException(issueServerDpopNonce(now), resourceChallenge)
         }
-        val valid = synchronized(dpopNonces) {
-            val iterator = dpopNonces.entries.iterator()
-            while (iterator.hasNext()) {
-                if (!now.isBefore(iterator.next().value)) iterator.remove()
-            }
-            val expiry = dpopNonces.remove(presented)
-            expiry != null && now.isBefore(expiry)
-        }
+        val valid = store.consumeDpopNonce(presented, now)
         if (!valid) {
             throw DpopNonceChallengeException(issueServerDpopNonce(now), resourceChallenge)
         }

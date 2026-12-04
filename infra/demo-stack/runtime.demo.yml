@@ -233,18 +233,57 @@ services:
       <<: *jvm-health
       test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
 
+  trust-state-init:
+    <<: *jvm
+    user: "0:0"
+    cap_add: [CHOWN, FOWNER]
+    network_mode: none
+    networks: []
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - chmod 0700 /run/trust-state && chown ${BGOW_DEMO_UID:-1000}:${BGOW_DEMO_GID:-1000} /run/trust-state
+    volumes: [trust-state:/run/trust-state]
+    healthcheck: {disable: true}
+
   svc-trust:
     <<: *jvm
     command: [trust]
+    env_file:
+      - path: .runtime/wallet.env
+        required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP: *edge-address
+      BGOW_TRUST_STATE_DIR: /run/trust-state
     volumes:
+      - trust-state:/run/trust-state
+      - device-signing-state:/run/device-signing:ro
+      - ./.runtime/rp-projection:/run/rp-projection:ro
+      - ./.runtime/pid-status:/run/pid-status:ro
       - ./.runtime/tls/trust-workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
       - ./.runtime/material/trust-projection.key:/run/material/trust-projection.key:ro
       - ./.runtime/material/trust-projection.pub:/run/material/trust-projection.pub:ro
       - ./.runtime/material/trusted-time.key:/run/material/trusted-time.key:ro
       - ./.runtime/material/trusted-time.pub:/run/material/trusted-time.pub:ro
+      - ./.runtime/material/rp-projection-signer.pub:/run/material/rp-projection-signer.pub:ro
+      - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
+      - ./.runtime/wallet-material/demo-wallet-root.der:/run/material/demo-wallet-root.der:ro
+      - ./.runtime/wallet-material/demo-wallet-status-root.der:/run/material/demo-wallet-status-root.der:ro
+      - ./.runtime/wallet-material/wp-wia-signer.der:/run/material/wp-wia-signer.der:ro
+      - ./.runtime/wallet-material/wp-ka-signer.der:/run/material/wp-ka-signer.der:ro
+      - ./.runtime/wallet-material/wia-status-signer.der:/run/material/wia-status-signer.der:ro
+      - ./.runtime/wallet-material/ka-status-signer.der:/run/material/ka-status-signer.der:ro
+      - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
+      - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
+      - ./.runtime/material/pid-receipt.pub:/run/material/pid-receipt.pub:ro
+      - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
+      - ./.runtime/material/audit-dsse-signer.pub:/run/material/audit-dsse-signer.pub:ro
+    depends_on:
+      trust-state-init: {condition: service_completed_successfully}
+      svc-device-signing: {condition: service_healthy}
+      operator-rp-registrar: {condition: service_healthy}
+      pid-status: {condition: service_healthy}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
@@ -540,6 +579,7 @@ networks:
 volumes:
   postgres-data: {}
   device-signing-state: {}
+  trust-state: {}
   transparency-state: {}
   witness-state: {}
   verifier-state:

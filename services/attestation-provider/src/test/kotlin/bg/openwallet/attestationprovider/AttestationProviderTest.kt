@@ -2126,6 +2126,8 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "expired-prepared-lost-reply-retires-counterpart" to ::testExpiredPreparedLostReplyRetiresCounterpart,
     "r23-grant-replay-24h-retention" to ::testR23GrantReplay24hRetention,
     "r23-precommit-proof-expiry-sweep" to ::testR23PreCommitProofExpirySweep,
+    "r24-abandoned-allocation-intent-proof-expiry-sweep" to ::testR24AbandonedAllocationIntentProofExpirySweep,
+    "r24-attest-mtls-nonce-callback" to ::testR24AttestMtlsNonceCallback,
     "r23-exact-wia-ka-status-expiry" to ::testR23ExactWiaAndKaStatusReferenceExpiry,
     "obligation-map" to ::testObligationMap,
 )
@@ -3451,15 +3453,17 @@ private fun testR23GrantReplay24hRetention() {
         val beforeDisk = Files.readString(fixture.statePath)
         check(grantJti in beforeDisk && nonce in beforeDisk && requestDigest in beforeDisk)
 
-        // At exactly 24h: read-time boundary hides grant lookup even before sweep; sweep purges markers on disk.
+        // At exactly 24h: scheduled purge in the continuously running service (BEFORE reopening any store!)
+        // must purge BOTH batch replay markers AND expired nonce/request-digest rows on disk.
         fixture.clock.advance(Duration.ofMinutes(1))
-        val probeStore = AttestationStateStore(fixture.statePath, fixture.clock, fixture.mdoc.teardown)
-        check(probeStore.findByGrant(grantJti) == null) { "grant replay marker must not be visible at committedAt + 24h" }
         check(fixture.service.retireDueGenerations() == 0)
         val afterDisk = Files.readString(fixture.statePath)
         check(grantJti !in afterDisk && nonce !in afterDisk && requestDigest !in afterDisk) {
-            "consumed grant_jti, nonce, and request_digest must be purged from durable state at committedAt + 24h"
+            "consumed grant_jti, nonce, and request_digest must be purged from durable state at committedAt + 24h without restart"
         }
+        val probeStore = AttestationStateStore(fixture.statePath, fixture.clock, fixture.mdoc.teardown)
+        check(probeStore.findByGrant(grantJti) == null) { "grant replay marker must not be visible at committedAt + 24h" }
+        check(probeStore.nonceCount() == 0) { "expired consumed nonce must be purged on disk before store reopen" }
 
         // Reloading state from disk and retiring the active generation after 24h replay-marker purge still works cleanly!
         val reloadedStore = AttestationStateStore(fixture.statePath, fixture.clock, fixture.mdoc.teardown)
@@ -3514,6 +3518,166 @@ private fun testR23PreCommitProofExpirySweep() {
         val gen3After = fixture.service.state().single { it.generationId == 3L }
         check(gen3After.phase == BatchPhase.TERMINAL && gen3After.retiredAt != null)
         println("PROOF R23-#13 precommit_deadline=min(grant,proof) prepared_and_associated_swept_at_proof_expiry=true")
+    }
+}
+
+private fun testR24AbandonedAllocationIntentProofExpirySweep() {
+    val initial = Instant.parse("2026-12-03T07:30:00Z")
+    Fixture("r24-abandoned-intent-proof-expiry", initial = initial).use { fixture ->
+        val familyKey = ecKey()
+        // 1. Crash right after status allocation (before prepare): leaves durable AllocationIntent with allocated status slots.
+        fixture.status.crashAfterAllocation = true
+        val req1 = fixture.prepare(dpopKey = familyKey)
+        expectHttpReason("status_unavailable", fixture.issue(req1))
+        check(fixture.service.state().isEmpty()) { "no BatchRecord should exist when crash occurs before prepare" }
+        check(fixture.status.allocations == 1 && fixture.status.retired.isEmpty())
+
+        // At +59s (before proofExpiresAt = +60s, while grantExpiresAt = +300s): intent is still live and blocks same-family grant.
+        fixture.clock.advance(Duration.ofSeconds(59))
+        check(fixture.service.retireDueGenerations() == 0)
+        val blockedReq = fixture.prepare(dpopKey = familyKey)
+        expectHttpReason("conflict", fixture.issue(blockedReq))
+
+        // At +60s (proofExpiresAt elapsed, well before grantExpiresAt = +300s): scheduled sweep settles the expired intent,
+        // retires its 30 already-allocated status indices, removes the intent from disk, and unblocks the family!
+        fixture.clock.advance(Duration.ofSeconds(1))
+        check(fixture.service.retireDueGenerations() == 1) { "sweep must retire allocated slots of expired AllocationIntent" }
+        check(fixture.status.retired.size == 1 && fixture.status.retired.single().references.size == 30)
+        val stateAfterSweep = JSON.readTree(Files.readAllBytes(fixture.statePath))
+        check(stateAfterSweep["allocation_intents"].isEmpty) { "expired AllocationIntent must be removed after settlement" }
+
+        // Same-family fresh grant now succeeds immediately (still well before req1's grantExpiresAt = +300s).
+        val req2 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req2).status == 200) { "same-family grant must be unblocked after proofExpiresAt" }
+
+        // 2. Also verify an abandoned intent that failed BEFORE status allocation (no reservation on SVC-STATUS) is swept cleanly.
+        fixture.status.refuseAllocation = true
+        val req3 = fixture.prepare(dpopKey = familyKey)
+        expectHttpReason("status_unavailable", fixture.issue(req3))
+        fixture.status.refuseAllocation = false
+        fixture.clock.advance(Duration.ofSeconds(60))
+        check(fixture.service.retireDueGenerations() == 0) { "unallocated expired intent settles cleanly without status retirement" }
+        val stateAfterSecondSweep = JSON.readTree(Files.readAllBytes(fixture.statePath))
+        check(stateAfterSecondSweep["allocation_intents"].isEmpty) { "unallocated expired AllocationIntent must be purged on sweep" }
+        println("PROOF R24-#11 intent_deadline=min(grant,proof) allocated_and_unallocated_intents_swept=true")
+    }
+}
+
+private fun testR24AttestMtlsNonceCallback() {
+    val dir = Files.createTempDirectory("bgow-attest-r24-mtls-")
+    try {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        fun issueBcCert(
+            subject: String,
+            pub: java.security.PublicKey,
+            issuer: String,
+            signerKey: java.security.PrivateKey,
+            serial: BigInteger,
+            isCa: Boolean,
+            loopbackSan: Boolean = false,
+        ): java.security.cert.X509Certificate {
+            val builder = org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder(
+                org.bouncycastle.asn1.x500.X500Name(issuer), serial,
+                java.util.Date.from(now.minusSeconds(60)), java.util.Date.from(now.plusSeconds(86_400)),
+                org.bouncycastle.asn1.x500.X500Name(subject), pub,
+            )
+            if (isCa) {
+                builder.addExtension(
+                    org.bouncycastle.asn1.x509.Extension.basicConstraints, true,
+                    org.bouncycastle.asn1.x509.BasicConstraints(true),
+                )
+                builder.addExtension(
+                    org.bouncycastle.asn1.x509.Extension.keyUsage, true,
+                    org.bouncycastle.asn1.x509.KeyUsage(
+                        org.bouncycastle.asn1.x509.KeyUsage.keyCertSign or org.bouncycastle.asn1.x509.KeyUsage.cRLSign,
+                    ),
+                )
+            }
+            if (loopbackSan) {
+                builder.addExtension(
+                    org.bouncycastle.asn1.x509.Extension.subjectAlternativeName, false,
+                    org.bouncycastle.asn1.x509.GeneralNames(arrayOf(
+                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1"),
+                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost"),
+                    )),
+                )
+            }
+            val signer = org.bouncycastle.operator.jcajce.JcaContentSignerBuilder("SHA256withECDSA").build(signerKey)
+            return org.bouncycastle.cert.jcajce.JcaX509CertificateConverter().getCertificate(builder.build(signer))
+        }
+        val caKey = ecKey()
+        val caCert = issueBcCert("CN=BGOW Internal Test CA", caKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.ONE, isCa = true)
+        val serverKey = ecKey()
+        val serverCert = issueBcCert("CN=wallet-provider-internal", serverKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
+        val clientKey = ecKey()
+        val clientCert = issueBcCert("CN=svc-attest-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3), isCa = false)
+
+        fun pem(type: String, der: ByteArray) =
+            "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
+        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, pem("CERTIFICATE", caCert.encoded)) }
+        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, pem("CERTIFICATE", serverCert.encoded)) }
+        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pem("PRIVATE KEY", serverKey.private.encoded)) }
+        val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pem("CERTIFICATE", clientCert.encoded)) }
+        val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pem("PRIVATE KEY", clientKey.private.encoded)) }
+
+        // Fail closed when partial internal TLS env is provided.
+        val partialErr = runCatching {
+            internalTlsHttpClientFromEnvironment(mapOf(ENV_INTERNAL_TLS_CA_FILE to caFile.toString()))
+        }.exceptionOrNull()
+        check(partialErr is IllegalArgumentException) { "Partial internal TLS config must fail closed" }
+
+        val callbackSecret = ByteArray(32) { (it + 44).toByte() }
+        val runId = B64.encodeToString(ByteArray(16) { (it + 9).toByte() })
+        val wpClock = MutableClock(now)
+        val wpRepo = bg.openwallet.walletprovider.InMemoryWalletRepository()
+        val wpWallet = bg.openwallet.walletprovider.WalletProviderService(
+            wpRepo,
+            bg.openwallet.walletprovider.WebAuthnVerifier(wpClock),
+            bg.openwallet.walletprovider.DeviceEvidenceVerifier(ecKey().public),
+            bg.openwallet.walletprovider.TestKeyOperations(),
+            bg.openwallet.walletprovider.WalletProviderConfig(
+                profileId = CanonicalAttestationProfile.profileId,
+                clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
+                runId = runId,
+                plannedTeardown = now.plus(Duration.ofDays(10)),
+                statusRootNotAfter = now.plus(Duration.ofDays(41)),
+                wiaStatusUri = "https://status.bg-open-wallet.test/wia/v1/$runId/list-1",
+                kaStatusUri = "https://status.bg-open-wallet.test/ka/v1/$runId/list-1",
+                certificationUri = "https://certification.bg-open-wallet.test/key-storage/v1",
+                walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1",
+                walletVersion = "1.0.0-test",
+                walletLink = "https://wallet.bg-open-wallet.test/info",
+                wiaSigner = bg.openwallet.walletprovider.TestSigningMaterial.wiaSigner,
+                kaSigner = bg.openwallet.walletprovider.TestSigningMaterial.kaSigner,
+                cleanupSigner = bg.openwallet.walletprovider.TestSigningMaterial.cleanupSigner,
+                expectedIssuers = mapOf(
+                    bg.openwallet.walletprovider.IssuanceKind.PROOF_OF_AGE to CanonicalAttestationProfile.issuer,
+                ),
+                issuerCallbackSecret = callbackSecret,
+            ),
+            wpClock,
+        )
+        val serverSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(serverCertFile, serverKeyFile, caFile)
+        bg.openwallet.walletprovider.WalletProviderInternalTlsServer.start(wpWallet, serverSsl, host = "127.0.0.1", port = 0).use { wpServer ->
+            val mtlsClient = internalTlsHttpClientFromEnvironment(mapOf(
+                ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
+                ENV_INTERNAL_TLS_CERT_FILE to clientCertFile.toString(),
+                ENV_INTERNAL_TLS_KEY_FILE to clientKeyFile.toString(),
+            ))
+            val callback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, mtlsClient)
+            val poaNonce = NonceState(randomB64(32, SecureRandom()), now, now.plusSeconds(300))
+            callback.registerPoa(runId, poaNonce, now)
+            val expectedDigest = bg.openwallet.walletprovider.poaNonceDigest(runId, poaNonce.value)
+            check(wpRepo.findPoaNonce(expectedDigest) != null) { "mTLS PoA nonce callback must persist nonce in SVC-WP" }
+
+            // Client without mTLS cert is rejected at TLS 1.3 handshake!
+            val noCertCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret)
+            val noCertErr = runCatching { noCertCallback.registerPoa(runId, poaNonce, now) }.exceptionOrNull()
+            check(noCertErr is ProtocolFailure && noCertErr.reason == FailureReason.SIGNER_UNAVAILABLE)
+        }
+        println("PROOF R24-CZ#2 attest_internal_tls13_mtls_callback=verified trusted=200 no_cert=rejected")
+    } finally {
+        dir.toFile().deleteRecursively()
     }
 }
 

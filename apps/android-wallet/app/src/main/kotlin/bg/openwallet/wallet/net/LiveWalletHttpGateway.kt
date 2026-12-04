@@ -27,10 +27,14 @@ import java.time.format.DateTimeParseException
 import java.util.Base64
 import java.security.cert.X509Certificate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
@@ -99,9 +103,17 @@ internal class LiveWalletHttpGateway(
     private val poaCover: LivePoaCoverClient? = null,
     private val poaIssuerTrust: PoaIssuerTrust? = null,
     private val trustedTime: (() -> Instant?)? = null,
+    private val trustedTimeClient: WalletTrustedTime? = null,
+    private val trustedTimeOrigin: URI? = null,
 ) : WalletFlowGateway, FullFlowGateway {
-    private val poaTrustedTime: () -> Instant? =
-        trustedTime ?: { if (clock == Clock.systemUTC()) null else clock.instant() }
+    private val settingsPlannedTeardown: Instant? = settings.plannedTeardown
+    private val poaTrustedTime: () -> Instant? = {
+        trustedTime?.invoke()
+            ?: trustedTimeClient?.now()
+            ?: if (clock == Clock.systemUTC()) null else clock.instant()
+    }
+    private val schedulerLock = Any()
+    private var poaSchedulerJob: Job? = null
     private val runId = settings.runId
     private val pidStatusOrigin = settings.pidStatusOrigin
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
@@ -133,6 +145,7 @@ internal class LiveWalletHttpGateway(
     // A live session starts empty. Demo credentials, activity and pending consent never cross the mode boundary;
     // only credentials issued, verified and stored through this live gateway are reported.
     override suspend fun snapshot() = activationLock.withLock {
+        reconcilePoaRetirementBlockOnStartup()
         val memberships = (membershipAuthorization as? LiveFullMembershipAuthorization)?.installedCredentials().orEmpty()
         WalletSnapshot(activationState().progress(), credentialVault?.credentials().orEmpty() + memberships, emptyList(), null)
     }
@@ -262,8 +275,17 @@ internal class LiveWalletHttpGateway(
                 val headers = authorizer.deferred(pending, destination)
                 requireRefusal(authorizer.accountBinding() == account)
                 requireDeferredPolicy(admission.current(), pending, journal)
+                // Finding #21: re-check the 900s deferred deadline immediately BEFORE journaling/transmitting POST.
+                if (clock.millis() >= authorizationExpiresAt) {
+                    journal.remove(pending)
+                    throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+                }
                 pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds), authorizationExpiresAt = authorizationExpiresAt)
                 journal.put(pending)
+                if (clock.millis() >= authorizationExpiresAt) {
+                    journal.remove(pending)
+                    throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+                }
                 val response = exchangeAt(destination, "POST", json(mapOf("transaction_id" to reference)),
                     headers = headers.wire(destination), expected = setOf(
                         200, 202, HttpURLConnection.HTTP_BAD_REQUEST, HttpURLConnection.HTTP_UNAUTHORIZED,
@@ -1102,7 +1124,13 @@ internal class LiveWalletHttpGateway(
 
     internal suspend fun clearSession() = activationLock.withLock { providerSession.clear() }
 
-    override fun close() = providerSession.close()
+    override fun close() {
+        synchronized(schedulerLock) {
+            poaSchedulerJob?.cancel()
+            poaSchedulerJob = null
+        }
+        providerSession.close()
+    }
 
     private fun providerResponse(response: WalletProviderTransport.Response): Map<String, Any?> {
         if (response.status != HttpURLConnection.HTTP_OK) response.body.fill(0)
@@ -1195,15 +1223,35 @@ internal class LiveWalletHttpGateway(
             val mdocBytes = runCatching { Base64.getUrlDecoder().decode(mdoc) }
                 .getOrElse { throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE) }
             requireRefusal(Base64.getUrlEncoder().withoutPadding().encodeToString(mdocBytes) == mdoc)
-            val verifiedMdoc = try {
-                MdocIssuerSignedVerifier.verify(mdocBytes, pidRoots, mdocKey, setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), clock.instant())
+            val pidVerifyNow = clock.instant()
+            val effectivePidTeardown = signingHistory.plannedTeardown ?: settingsPlannedTeardown
+            val preVerifiedMdoc = try {
+                MdocIssuerSignedVerifier.verify(
+                    mdocBytes, pidRoots, mdocKey,
+                    setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), pidVerifyNow,
+                )
             } catch (_: IllegalArgumentException) {
                 throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
             } catch (_: java.security.GeneralSecurityException) {
                 throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
             }
-            requireRefusal(!verifiedMdoc.issuerSigningKey.encoded.contentEquals(receiptKey.encoded))
-            signingHistory.requireAuthorized(runId, PidSigningHistory.MDOC, verifiedMdoc.issuerSigningCertificate, verifiedMdoc.validFrom)
+            requireRefusal(!preVerifiedMdoc.issuerSigningKey.encoded.contentEquals(receiptKey.encoded))
+            val pidSignerRow = signingHistory.requireAuthorizedRow(
+                runId, PidSigningHistory.MDOC, preVerifiedMdoc.issuerSigningCertificate, preVerifiedMdoc.validFrom,
+            )
+            // Finding #12: enforce deterministic MSO validity (expectedActivation = signing_not_before and plannedTeardown).
+            val verifiedMdoc = try {
+                MdocIssuerSignedVerifier.verify(
+                    mdocBytes, pidRoots, mdocKey,
+                    setOf(MdocIssuerSignedVerifier.PID_DOC_TYPE), pidVerifyNow,
+                    expectedActivation = pidSignerRow.signingNotBefore,
+                    plannedTeardown = effectivePidTeardown,
+                )
+            } catch (_: IllegalArgumentException) {
+                throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            } catch (_: java.security.GeneralSecurityException) {
+                throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+            }
             val index = verifiedMdoc.statusIndex ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
             val statusUri = LiveCredentialWire.pidStatusReference(
                 verifiedMdoc.statusUri ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED), index, "pid-mdoc", runId, pidStatusOrigin,
@@ -1384,6 +1432,9 @@ internal class LiveWalletHttpGateway(
     private suspend fun autoBootstrapProofOfAgeAfterPidActivation(runId: String, issuanceId: String) {
         val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization ?: return
         val grant = authorization.replenishmentGrant(runId, issuanceId) ?: return
+        if (poaTrustedTime() == null) {
+            runCatching { refreshTrustedTime() }
+        }
         armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = false, trustedTime = poaTrustedTime)
         val hasLane = proofOfAge != null || poaCover != null
         val trust = poaIssuerTrust
@@ -1393,6 +1444,99 @@ internal class LiveWalletHttpGateway(
         } catch (_: Exception) {
             // If offline before first attempt, arm never-sent initial bootstrap for the next UTC 5-minute boundary.
             armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = true, trustedTime = poaTrustedTime)
+        }
+    }
+
+    /** Refreshes `synthetic-trusted-time-v1` anchor chain + challenge-bound proof over TLS. */
+    internal suspend fun refreshTrustedTime(): Instant? {
+        val client = trustedTimeClient ?: return poaTrustedTime()
+        val origin = trustedTimeOrigin ?: return client.now()
+        val normalizedOrigin = origin.toASCIIString().trimEnd('/')
+        val chainEndpoint = URI("$normalizedOrigin/trusted-time/${runId.opaqueId()}/chain")
+        val chainResp = exchangeAt(chainEndpoint, "GET", null, limit = 262_144)
+        val anchorLinks = chainResp.body.toString(Charsets.US_ASCII)
+            .lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        client.captureChain(anchorLinks)
+        val requestBody = client.begin()
+        val refreshEndpoint = URI("$normalizedOrigin/trusted-time/${runId.opaqueId()}/refresh")
+        val proofResp = exchangeAt(
+            refreshEndpoint, "POST", requestBody,
+            headers = mapOf(
+                "Content-Type" to WalletTrustedTime.REFRESH_REQUEST_MEDIA_TYPE,
+                "Accept" to WalletTrustedTime.REFRESH_PROOF_MEDIA_TYPE,
+                "Cache-Control" to "no-store",
+            ),
+            limit = 16_384,
+        )
+        client.accept(proofResp.body.toString(Charsets.US_ASCII))
+        return client.now()
+    }
+
+    /** Reconciles startup retirement-recovery block from any unresolved journaled retirement attempt. */
+    internal suspend fun reconcilePoaRetirementBlockOnStartup() {
+        val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization ?: return
+        val vault = credentialVault ?: return
+        val pair = vault.predecessorPairReference() ?: return
+        val grant = authorization.replenishmentGrant(runId, pair) ?: return
+        enforcePoaRetirementBlockIfPending(authorization, grant, vault)
+    }
+
+    /** Returns the next scheduled PoA epoch or leg-recovery slot (UTC epoch seconds), or `null`. */
+    internal fun nextScheduledPoaEpochSecond(): Long? {
+        val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization ?: return null
+        val vault = credentialVault ?: return null
+        val pair = vault.predecessorPairReference() ?: return null
+        val grant = authorization.replenishmentGrant(runId, pair) ?: return null
+        val now = poaTrustedTime() ?: return null
+        val effectiveTeardown = settingsPlannedTeardown ?: poaIssuerTrust?.plannedTeardown ?: pidSigningHistory?.plannedTeardown
+        return nextPoaScheduledEpochSecond(authorization, grant, now, effectiveTeardown)
+    }
+
+    /**
+     * Drives a due bootstrap, fixed daily, or durable recovery PoA slot automatically from the
+     * persisted schedule (independent of pool consumption or UI activity). Returns `true` when
+     * a scheduled slot was due and attempted.
+     */
+    internal suspend fun runScheduledPoaSlotIfDue(): Boolean {
+        reconcilePoaRetirementBlockOnStartup()
+        if (poaTrustedTime() == null) {
+            runCatching { refreshTrustedTime() }
+        }
+        val now = poaTrustedTime() ?: return false
+        val dueAt = nextScheduledPoaEpochSecond() ?: return false
+        if (now.epochSecond < dueAt) return false
+        runCatching { issueProofOfAge() }
+        return true
+    }
+
+    /**
+     * Starts the background PoA replenishment scheduler that wakes at persisted fixed UTC slots
+     * (daily offset, armed never-sent initial 5-minute boundary, or 1/5-minute recovery slots)
+     * without requiring UI interaction or credential consumption.
+     */
+    internal fun startPoaReplenishmentScheduler(scope: CoroutineScope, pollIntervalMillis: Long = 15_000L): Job {
+        synchronized(schedulerLock) {
+            poaSchedulerJob?.takeIf { it.isActive }?.let { return it }
+            val job = scope.launch(Dispatchers.IO) {
+                reconcilePoaRetirementBlockOnStartup()
+                while (isActive) {
+                    val now = poaTrustedTime()
+                    val nextSlot = nextScheduledPoaEpochSecond()
+                    val sleepMs = when {
+                        now != null && nextSlot != null && now.epochSecond >= nextSlot -> {
+                            runScheduledPoaSlotIfDue()
+                            pollIntervalMillis
+                        }
+                        now != null && nextSlot != null -> {
+                            ((nextSlot - now.epochSecond) * 1_000L).coerceIn(1_000L, pollIntervalMillis)
+                        }
+                        else -> pollIntervalMillis
+                    }
+                    delay(sleepMs)
+                }
+            }
+            poaSchedulerJob = job
+            return job
         }
     }
 

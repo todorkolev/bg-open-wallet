@@ -5,16 +5,23 @@ import bg.openwallet.androidwallet.EcdsaP1363
 import bg.openwallet.androidwallet.JsonArray
 import bg.openwallet.androidwallet.JsonNumber
 import bg.openwallet.androidwallet.JsonObject
-import bg.openwallet.androidwallet.X509Certificates
 import bg.openwallet.androidwallet.JsonString
+import bg.openwallet.androidwallet.JsonValue
+import bg.openwallet.androidwallet.X509Certificates
 import java.math.BigInteger
 import java.net.URI
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
@@ -29,6 +36,9 @@ class PoaVerifierTrust(
     private val documentSignerCrl: X509CRL?,
     val plannedTeardown: Instant? = null,
     val trustProjectionSigners: List<TrustProjectionSigner> = emptyList(),
+    val trustedTimeSigners: List<TrustedTimeSigner> = emptyList(),
+    val initialTrustProjectionDigest: String? = null,
+    val bootstrapDigest: String? = null,
 ) {
     data class Signer(
         val logicalId: String,
@@ -69,6 +79,9 @@ class PoaVerifierTrust(
             issuer.rawQuery == null && issuer.rawFragment == null && issuer.rawPath.isEmpty())
         require(statusRoots.isNotEmpty() && signingHistory.map(Signer::kid).distinct().size == signingHistory.size)
         require(trustProjectionSigners.map(TrustProjectionSigner::kid).distinct().size == trustProjectionSigners.size)
+        require(trustedTimeSigners.map(TrustedTimeSigner::kid).distinct().size == trustedTimeSigners.size)
+        initialTrustProjectionDigest?.let { require(HEX_64.matches(it)) { "Invalid initial trust projection digest" } }
+        bootstrapDigest?.let { require(HEX_64.matches(it)) { "Invalid bootstrap digest" } }
     }
 
     internal fun requireSigner(logicalId: String, kid: String, certificate: X509Certificate, signedAt: Instant): Signer {
@@ -100,6 +113,8 @@ class PoaVerifierTrust(
     fun requireDocumentSigner(leaf: X509Certificate, iaca: X509Certificate, signedAt: Instant, now: Instant) {
         requireDocumentSignerRecord(leaf, iaca, signedAt, now)
     }
+
+    fun documentSignerCrlEncoded(): ByteArray? = documentSignerCrl?.encoded
 
     data class CrlHead(val issuerSpki: String, val point: String, val number: BigInteger, val sha256: String)
 
@@ -147,25 +162,51 @@ class PoaVerifierTrust(
         const val STATUS_SIGNER = "poa-status-signer"
         const val DOCUMENT_SIGNER = "poa-mdoc-document-signer"
         const val TRUST_PROJECTION_SIGNER = "trust-projection-signer"
+        const val TRUSTED_TIME_SIGNER = "trusted-time-signer"
         const val TRUST_PROJECTION_TYP = "application/vnd.bg-open-wallet.trust-projection.v1+jws"
         const val PROFILE = "onboarding-synthetic-v1"
+        val CANONICAL_STATUS_ISSUER: String = URI("https", "status.bg-open-wallet.test", null, null).toASCIIString()
         private const val ORDINARY_PROJECTION_LIFETIME_SECONDS = 86_400L
         private const val FINAL_TEARDOWN_PROJECTION_LIFETIME_SECONDS = 744L * 3_600L
         private const val MAX_CLOCK_SKEW_SECONDS = 300L
         private val HEX_64 = Regex("^[0-9a-f]{64}$")
+        private val CANONICAL_PROJECTION_PAYLOAD_FIELDS = setOf(
+            "schema_version", "profile_id", "run_id", "bootstrap_digest",
+            "trust_domains", "key_history", "final_teardown_publication",
+        )
+        private val FINAL_TEARDOWN_PUBLICATION_FIELDS = setOf(
+            "teardown_at", "final_pid_status_snapshot_digest",
+            "final_status_list_digests", "final_trusted_time_anchor_digest",
+        )
+        private val FINAL_STATUS_LIST_DIGEST_FIELDS = setOf("status_type", "list_uri", "compact_jwt_sha256")
+        private val TRUST_DOMAIN_ROW_FIELDS = setOf(
+            "trust_domain_id", "root_artifact_id", "root_logical_key_id", "root_key_version_id",
+            "root_der_sha256", "root_spki_sha256", "purposes", "leaf_records",
+            "status", "valid_from", "valid_until",
+        )
+        private val LEAF_RECORD_FIELDS = setOf(
+            "artifact_id", "logical_key_id", "key_version_id", "leaf_der_sha256",
+            "leaf_spki_sha256", "issuer_root_der_sha256", "purpose",
+            "not_before", "not_after", "status",
+        )
+        private val KEY_HISTORY_ROW_FIELDS = setOf(
+            "logical_key_id", "key_version_id", "artifact_ids", "purpose",
+            "algorithm", "public_jwk", "spki_sha256", "certificate_der_sha256",
+            "valid_from", "valid_until", "signing_not_before", "signing_not_after",
+            "state", "activation_sequence",
+        )
 
         fun keyVersion(logicalId: String, spki: ByteArray): String =
             logicalId + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(digest(spki))
 
         private fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
-        data class SignedRefresh(val sequence: Long, val trust: PoaVerifierTrust, val compactDigest: String? = null)
-
         data class TrustProjectionHead(
             val sequence: Long,
             val digest: String,
             val issuedAt: Instant,
             val expiresAt: Instant,
+            val bootstrapDigest: String? = null,
         )
 
         data class SignedTrustProjection(
@@ -184,23 +225,31 @@ class PoaVerifierTrust(
         /**
          * Verifies a contiguous canonical `PROJECTION_TRUST` compact JWS chain signed by authorized
          * `trust-projection-signer` keys (`application/vnd.bg-open-wallet.trust-projection.v1+jws`).
+         * Decodes ONLY the exact canonical 7-field `PROJECTION_TRUST` payload schema.
          */
         fun importTrustProjectionChain(
             chain: List<String>,
             trustedSigners: List<TrustProjectionSigner>,
+            knownStatusRoots: List<X509Certificate>,
             now: Instant,
+            expectedGenesisDigest: String? = null,
             priorHead: TrustProjectionHead? = null,
             expectedRunId: String? = null,
+            expectedBootstrapDigest: String? = null,
             plannedTeardown: Instant? = null,
-            fallbackCrlBytes: ByteArray? = null,
+            documentSignerCrlDer: ByteArray? = null,
+            allowExpiredHead: Boolean = false,
         ): SignedTrustProjection {
             require(chain.size in 1..3_000) { "Trust projection chain length out of bounds" }
             require(trustedSigners.isNotEmpty()) { "No authorized trust-projection-signer configured" }
+            require(knownStatusRoots.isNotEmpty()) { "No status trust root certificates provisioned" }
             val encoder = Base64.getUrlEncoder().withoutPadding()
             val decoder = Base64.getUrlDecoder()
             var activeSigners = trustedSigners.associateBy(TrustProjectionSigner::kid)
             var previousHead = priorHead
             var resolvedRunId = expectedRunId
+            var resolvedBootstrapDigest = expectedBootstrapDigest ?: priorHead?.bootstrapDigest
+            var resolvedGenesisDigest = expectedGenesisDigest
             var latestTrust: PoaVerifierTrust? = null
 
             for ((index, rawCompact) in chain.withIndex()) {
@@ -270,8 +319,10 @@ class PoaVerifierTrust(
                 require(!issuedAt.isBefore(signer.signingNotBefore) && issuedAt.isBefore(signer.signingNotAfter)) {
                     "Trust projection issued_at outside trust-projection-signer signing interval"
                 }
-                require(!issuedAt.isAfter(now.plusSeconds(MAX_CLOCK_SKEW_SECONDS))) {
-                    "Trust projection issued_at exceeds allowed clock skew"
+                if (!allowExpiredHead) {
+                    require(!issuedAt.isAfter(now.plusSeconds(MAX_CLOCK_SKEW_SECONDS))) {
+                        "Trust projection issued_at exceeds allowed clock skew"
+                    }
                 }
 
                 val prev = previousHead
@@ -279,6 +330,11 @@ class PoaVerifierTrust(
                     require(sequence == 0L && previousDigest == "0".repeat(64)) {
                         "Initial trust projection link must be genesis (sequence=0, zero previous_digest)"
                     }
+                    val pinnedGenesis = expectedGenesisDigest
+                    require(pinnedGenesis != null && HEX_64.matches(pinnedGenesis) && compactDigest == pinnedGenesis) {
+                        "Trust projection sequence-0 genesis JWS digest does not match embedded release/bootstrap pin"
+                    }
+                    resolvedGenesisDigest = pinnedGenesis
                 } else if (compactDigest == prev.digest) {
                     require(sequence == prev.sequence && issuedAt == prev.issuedAt && expiresAt == prev.expiresAt) {
                         "Idempotent trust projection head fields mismatch"
@@ -299,10 +355,31 @@ class PoaVerifierTrust(
                     "Trust projection payload_digest mismatch"
                 }
 
-                val effectiveTeardown = (payloadObj.values["planned_teardown"] as? JsonString)?.value?.let(Instant::parse)
-                    ?: plannedTeardown
-                val expectedExpiresAt = if (effectiveTeardown != null && issuedAt == effectiveTeardown) {
+                val (parsedTrust, finalTeardownAt) = fromCanonicalProjectionPayload(
+                    root = payloadObj,
+                    expectedRunId = runId,
+                    expectedBootstrapDigest = resolvedBootstrapDigest,
+                    knownStatusRoots = knownStatusRoots,
+                    crlBytes = documentSignerCrlDer,
+                    plannedTeardown = plannedTeardown,
+                    genesisDigest = resolvedGenesisDigest,
+                )
+                resolvedBootstrapDigest = parsedTrust.bootstrapDigest
+
+                val effectiveTeardown = finalTeardownAt ?: plannedTeardown
+                val isFinalTeardown = finalTeardownAt != null
+                if (isFinalTeardown) {
                     require(isHead) { "Final teardown trust projection must be the terminal chain head" }
+                    require(issuedAt == finalTeardownAt) { "Final teardown issued_at must equal teardown_at" }
+                    if (plannedTeardown != null) {
+                        require(finalTeardownAt == plannedTeardown) { "Final teardown_at disagrees with planned teardown" }
+                    }
+                } else if (plannedTeardown != null) {
+                    require(issuedAt.isBefore(plannedTeardown)) {
+                        "Ordinary trust projection issued at or after planned teardown"
+                    }
+                }
+                val expectedExpiresAt = if (isFinalTeardown) {
                     issuedAt.plusSeconds(FINAL_TEARDOWN_PROJECTION_LIFETIME_SECONDS)
                 } else {
                     issuedAt.plusSeconds(ORDINARY_PROJECTION_LIFETIME_SECONDS)
@@ -311,11 +388,6 @@ class PoaVerifierTrust(
                     "Trust projection validity window does not match profile contract"
                 }
 
-                val embeddedCrlBytes = (payloadObj.values["document_signer_crl"] as? JsonString)?.value?.let {
-                    Base64.getDecoder().decode(it)
-                } ?: fallbackCrlBytes
-                val parsedTrust = fromPayloadObject(payloadObj, runId, embeddedCrlBytes, effectiveTeardown)
-
                 if (signer.state == "NEXT") {
                     // trust_projection_rotation_exception: NEXT may sign the atomic cutover successor ONLY if it became CURRENT in this projection.
                     val promoted = parsedTrust.trustProjectionSigners.firstOrNull { it.kid == signer.kid }
@@ -323,44 +395,21 @@ class PoaVerifierTrust(
                         "NEXT trust-projection-signer did not become CURRENT at cutover"
                     }
                 }
-                if (parsedTrust.trustProjectionSigners.isNotEmpty()) {
-                    activeSigners = parsedTrust.trustProjectionSigners.associateBy(TrustProjectionSigner::kid)
+                val headSignerRow = parsedTrust.trustProjectionSigners.firstOrNull { it.kid == signer.kid }
+                require(headSignerRow != null && headSignerRow.state == "CURRENT") {
+                    "Signing trust-projection-signer must be CURRENT in its published key_history"
                 }
+                activeSigners = parsedTrust.trustProjectionSigners.associateBy(TrustProjectionSigner::kid)
 
-                previousHead = TrustProjectionHead(sequence, compactDigest, issuedAt, expiresAt)
+                previousHead = TrustProjectionHead(sequence, compactDigest, issuedAt, expiresAt, resolvedBootstrapDigest)
                 latestTrust = parsedTrust
             }
 
             val finalHead = checkNotNull(previousHead)
-            require(now.isBefore(finalHead.expiresAt)) { "Trust projection head has expired" }
-            return SignedTrustProjection(finalHead, checkNotNull(latestTrust))
-        }
-
-        fun importRefresh(compact: String, operatorAnchors: List<X509Certificate>, now: Instant): SignedRefresh {
-            val parts = compact.split('.')
-            require(parts.size == 3 && parts.all { it.matches(Regex("[A-Za-z0-9_-]+")) })
-            val encoder = Base64.getUrlEncoder().withoutPadding()
-            val decoded = parts.map { part ->
-                Base64.getUrlDecoder().decode(part).also { require(encoder.encodeToString(it) == part) }
+            if (!allowExpiredHead) {
+                require(now.isBefore(finalHead.expiresAt)) { "Trust projection head has expired" }
             }
-            val header = CanonicalJson.parse(decoded[0], "verifier trust refresh header") as JsonObject
-            require(header.values == mapOf("alg" to JsonString("ES256"), "typ" to JsonString("bgow-verifier-poa-trust+jwt")))
-            val signingInput = (parts[0] + "." + parts[1]).toByteArray(Charsets.US_ASCII)
-            require(operatorAnchors.any { anchor ->
-                runCatching {
-                    anchor.checkValidity(java.util.Date.from(now))
-                    X509Certificates.requireP256(anchor.publicKey)
-                    EcdsaP1363.verify(anchor.publicKey, signingInput, decoded[2])
-                }.getOrDefault(false)
-            }) { "Proof-of-age trust refresh signature is untrusted" }
-            val payload = CanonicalJson.parse(decoded[1], "verifier trust refresh payload") as JsonObject
-            require(payload.values.keys == setOf("sequence", "projection", "document_signer_crl"))
-            val sequence = (payload.values.getValue("sequence") as JsonNumber).value
-            require(sequence > 0)
-            val projection = (payload.values.getValue("projection") as JsonString).value
-            val crl = Base64.getDecoder().decode((payload.values.getValue("document_signer_crl") as JsonString).value)
-            val compactDigest = digest(compact.toByteArray(Charsets.US_ASCII)).hex()
-            return SignedRefresh(sequence, fromRelease(projection, crl), compactDigest)
+            return SignedTrustProjection(finalHead, checkNotNull(latestTrust))
         }
 
         fun fromRelease(encoded: String, crlBytes: ByteArray): PoaVerifierTrust {
@@ -368,10 +417,279 @@ class PoaVerifierTrust(
             val runId = (root.values.getValue("run_id") as JsonString).value
             require((root.values.getValue("profile_id") as JsonString).value == PROFILE)
             val teardown = (root.values["planned_teardown"] as? JsonString)?.value?.let(Instant::parse)
-            return fromPayloadObject(root, runId, crlBytes, teardown)
+            return fromReleaseObject(root, runId, crlBytes, teardown)
         }
 
-        private fun fromPayloadObject(
+        private fun fromCanonicalProjectionPayload(
+            root: JsonObject,
+            expectedRunId: String,
+            expectedBootstrapDigest: String?,
+            knownStatusRoots: List<X509Certificate>,
+            crlBytes: ByteArray?,
+            plannedTeardown: Instant?,
+            genesisDigest: String?,
+        ): Pair<PoaVerifierTrust, Instant?> {
+            require(root.values.keys == CANONICAL_PROJECTION_PAYLOAD_FIELDS) {
+                "PROJECTION_TRUST payload must contain exact canonical 7-field schema"
+            }
+            fun JsonObject.reqStr(name: String) = (values[name] as? JsonString)?.value
+                ?: throw IllegalArgumentException("Missing string $name")
+            fun JsonObject.reqNum(name: String) = (values[name] as? JsonNumber)?.value
+                ?: throw IllegalArgumentException("Missing integer $name")
+
+            require(root.reqNum("schema_version") == 1L) { "Unsupported PROJECTION_TRUST schema_version" }
+            require(root.reqStr("profile_id") == PROFILE) { "PROJECTION_TRUST payload profile_id mismatch" }
+            require(root.reqStr("run_id") == expectedRunId) { "PROJECTION_TRUST payload run_id mismatch" }
+            val bootstrapDigest = root.reqStr("bootstrap_digest")
+            require(HEX_64.matches(bootstrapDigest)) { "Invalid bootstrap_digest" }
+            if (expectedBootstrapDigest != null) {
+                require(bootstrapDigest == expectedBootstrapDigest) { "PROJECTION_TRUST bootstrap_digest changed" }
+            }
+
+            val finalTeardownAt = when (val finalPub = root.values.getValue("final_teardown_publication")) {
+                is JsonString -> {
+                    require(finalPub.value == "NONE") { "Invalid final_teardown_publication literal" }
+                    null
+                }
+                is JsonObject -> {
+                    require(finalPub.values.keys == FINAL_TEARDOWN_PUBLICATION_FIELDS) {
+                        "final_teardown_publication fields mismatch"
+                    }
+                    val teardownAt = Instant.parse(finalPub.reqStr("teardown_at"))
+                    require(HEX_64.matches(finalPub.reqStr("final_pid_status_snapshot_digest")))
+                    require(HEX_64.matches(finalPub.reqStr("final_trusted_time_anchor_digest")))
+                    val listDigests = (finalPub.values["final_status_list_digests"] as? JsonArray)?.values
+                        ?: throw IllegalArgumentException("final_status_list_digests must be an array")
+                    for (entry in listDigests) {
+                        val row = entry as? JsonObject ?: throw IllegalArgumentException("Invalid final status digest row")
+                        require(row.values.keys == FINAL_STATUS_LIST_DIGEST_FIELDS)
+                        require(row.reqStr("status_type").isNotBlank() && row.reqStr("list_uri").isNotBlank())
+                        require(HEX_64.matches(row.reqStr("compact_jwt_sha256")))
+                    }
+                    teardownAt
+                }
+                else -> throw IllegalArgumentException("Invalid final_teardown_publication value")
+            }
+
+            val trustDomainsRaw = (root.values["trust_domains"] as? JsonArray)?.values
+                ?: throw IllegalArgumentException("trust_domains must be an array")
+            require(trustDomainsRaw.isNotEmpty()) { "trust_domains must not be empty" }
+            val seenDomains = HashSet<String>()
+            var statusDomain: JsonObject? = null
+            for (entry in trustDomainsRaw) {
+                val domain = entry as? JsonObject ?: throw IllegalArgumentException("trust_domains entry must be an object")
+                require(domain.values.keys == TRUST_DOMAIN_ROW_FIELDS) { "trust_domain row fields mismatch" }
+                val domainId = domain.reqStr("trust_domain_id")
+                require(seenDomains.add(domainId)) { "Duplicate trust_domain_id: $domainId" }
+                require(HEX_64.matches(domain.reqStr("root_der_sha256")))
+                require(HEX_64.matches(domain.reqStr("root_spki_sha256")))
+                val purposes = (domain.values["purposes"] as? JsonArray)?.values
+                    ?: throw IllegalArgumentException("trust_domain purposes must be an array")
+                require(purposes.isNotEmpty() && purposes.all { it is JsonString && it.value.isNotBlank() })
+                val leaves = (domain.values["leaf_records"] as? JsonArray)?.values
+                    ?: throw IllegalArgumentException("trust_domain leaf_records must be an array")
+                for (leafEntry in leaves) {
+                    val leafRow = leafEntry as? JsonObject ?: throw IllegalArgumentException("leaf_record must be an object")
+                    require(leafRow.values.keys == LEAF_RECORD_FIELDS) { "leaf_record fields mismatch" }
+                    require(HEX_64.matches(leafRow.reqStr("leaf_der_sha256")))
+                    require(HEX_64.matches(leafRow.reqStr("leaf_spki_sha256")))
+                    require(leafRow.reqStr("issuer_root_der_sha256") == domain.reqStr("root_der_sha256"))
+                    Instant.parse(leafRow.reqStr("not_before"))
+                    Instant.parse(leafRow.reqStr("not_after"))
+                }
+                Instant.parse(domain.reqStr("valid_from"))
+                Instant.parse(domain.reqStr("valid_until"))
+                if (domainId == "TOKEN_STATUS_LISTS") {
+                    statusDomain = domain
+                }
+            }
+            val tokenStatusDomain = statusDomain
+                ?: throw IllegalArgumentException("PROJECTION_TRUST trust_domains missing TOKEN_STATUS_LISTS")
+            require(
+                tokenStatusDomain.reqStr("root_artifact_id") == "ROOT_TOKEN_STATUS_LIST_CA_CERTIFICATE" &&
+                    tokenStatusDomain.reqStr("root_logical_key_id") == "status-root-ca" &&
+                    tokenStatusDomain.reqStr("status") == "CURRENT",
+            ) { "TOKEN_STATUS_LISTS trust domain root metadata mismatch" }
+            val expectedStatusRootDer = tokenStatusDomain.reqStr("root_der_sha256")
+            val expectedStatusRootSpki = tokenStatusDomain.reqStr("root_spki_sha256")
+            val expectedStatusRootKid = tokenStatusDomain.reqStr("root_key_version_id")
+            val expectedStatusValidFrom = Instant.parse(tokenStatusDomain.reqStr("valid_from"))
+            val expectedStatusValidUntil = Instant.parse(tokenStatusDomain.reqStr("valid_until"))
+            val matchedStatusRoot = knownStatusRoots.singleOrNull { cert ->
+                val derHex = digest(cert.encoded).hex()
+                val spkiHex = digest(cert.publicKey.encoded).hex()
+                derHex == expectedStatusRootDer &&
+                    spkiHex == expectedStatusRootSpki &&
+                    keyVersion("status-root-ca", cert.publicKey.encoded) == expectedStatusRootKid &&
+                    cert.notBefore.toInstant() == expectedStatusValidFrom &&
+                    cert.notAfter.toInstant() == expectedStatusValidUntil &&
+                    cert.basicConstraints >= 0 &&
+                    cert.keyUsage?.getOrNull(5) == true
+            } ?: throw IllegalArgumentException("TOKEN_STATUS_LISTS root does not match any provisioned status root certificate")
+
+            val keyHistoryRaw = (root.values["key_history"] as? JsonArray)?.values
+                ?: throw IllegalArgumentException("key_history must be an array")
+            val seenKeyVersions = HashSet<String>()
+            val history = ArrayList<Signer>()
+            val projectionSigners = ArrayList<TrustProjectionSigner>()
+            val timeSigners = ArrayList<TrustedTimeSigner>()
+            for (raw in keyHistoryRaw) {
+                val row = raw as? JsonObject ?: throw IllegalArgumentException("key_history row must be an object")
+                require(row.values.keys == KEY_HISTORY_ROW_FIELDS) { "key_history row fields mismatch" }
+                val logicalId = row.reqStr("logical_key_id")
+                val kid = row.reqStr("key_version_id")
+                require(seenKeyVersions.add(kid)) { "Duplicate key_version_id in key_history: $kid" }
+                val spkiDigest = row.reqStr("spki_sha256")
+                require(HEX_64.matches(spkiDigest)) { "Invalid spki_sha256 in key_history" }
+                val certDigest = row.reqStr("certificate_der_sha256")
+                require(certDigest == "NONE" || HEX_64.matches(certDigest)) { "Invalid certificate_der_sha256" }
+                val state = row.reqStr("state")
+                val signingNotBefore = Instant.parse(row.reqStr("signing_not_before"))
+                val signingNotAfter = Instant.parse(row.reqStr("signing_not_after"))
+                Instant.parse(row.reqStr("valid_from"))
+                Instant.parse(row.reqStr("valid_until"))
+                require(row.reqNum("activation_sequence") >= 1L)
+                val artifactIds = (row.values["artifact_ids"] as? JsonArray)?.values
+                    ?: throw IllegalArgumentException("key_history artifact_ids must be an array")
+                require(artifactIds.isNotEmpty() && artifactIds.all { it is JsonString && it.value.isNotBlank() })
+
+                when (logicalId) {
+                    STATUS_SIGNER, DOCUMENT_SIGNER -> {
+                        val pubKey = parseAuthenticatedP256PublicJwk(row, logicalId, kid, spkiDigest)
+                        require(HEX_64.matches(certDigest)) { "$logicalId must bind certificate_der_sha256" }
+                        history += Signer(
+                            logicalId = logicalId,
+                            kid = kid,
+                            certificateDigest = certDigest,
+                            spkiDigest = digest(pubKey.encoded).hex(),
+                            state = state,
+                            signingNotBefore = signingNotBefore,
+                            signingNotAfter = signingNotAfter,
+                        )
+                    }
+                    TRUST_PROJECTION_SIGNER -> {
+                        val pubKey = parseAuthenticatedP256PublicJwk(row, logicalId, kid, spkiDigest)
+                        projectionSigners += TrustProjectionSigner(
+                            kid = kid,
+                            publicKey = pubKey,
+                            state = state,
+                            signingNotBefore = signingNotBefore,
+                            signingNotAfter = signingNotAfter,
+                        )
+                    }
+                    TRUSTED_TIME_SIGNER -> {
+                        val pubKey = parseAuthenticatedP256PublicJwk(row, logicalId, kid, spkiDigest)
+                        timeSigners += TrustedTimeSigner(
+                            publicKey = pubKey,
+                            state = state,
+                            signingNotBefore = signingNotBefore,
+                            signingNotAfter = signingNotAfter,
+                            kid = kid,
+                        )
+                    }
+                }
+            }
+            require(projectionSigners.isNotEmpty()) { "PROJECTION_TRUST key_history missing trust-projection-signer" }
+
+            val crl = crlBytes?.let { bytes ->
+                (CertificateFactory.getInstance("X.509").generateCRL(bytes.inputStream()) as X509CRL).also {
+                    require(it.encoded.contentEquals(bytes))
+                }
+            }
+            val trust = PoaVerifierTrust(
+                runId = expectedRunId,
+                statusIssuer = CANONICAL_STATUS_ISSUER,
+                statusRoots = listOf(matchedStatusRoot),
+                signingHistory = history,
+                documentSignerCrl = crl,
+                plannedTeardown = finalTeardownAt ?: plannedTeardown,
+                trustProjectionSigners = projectionSigners,
+                trustedTimeSigners = timeSigners,
+                initialTrustProjectionDigest = genesisDigest,
+                bootstrapDigest = bootstrapDigest,
+            )
+            return trust to finalTeardownAt
+        }
+
+        data class DecodedAtomicEpochState(
+            val projectionChain: List<String>,
+            val documentSignerCrlDer: ByteArray?,
+            val statusBundleText: String?,
+        )
+
+        /** Encodes combined trust projection chain, CRL, and status bundle for single-file atomic persistence. */
+        fun encodeAtomicEpochState(
+            projectionChain: List<String>,
+            documentSignerCrlDer: ByteArray?,
+            statusBundleText: String?,
+        ): String {
+            val fields = linkedMapOf<String, JsonValue>()
+            if (projectionChain.isNotEmpty()) {
+                fields["projection_chain"] = JsonArray(projectionChain.map(::JsonString))
+            }
+            if (documentSignerCrlDer != null && documentSignerCrlDer.isNotEmpty()) {
+                fields["document_signer_crl_b64"] = JsonString(Base64.getEncoder().encodeToString(documentSignerCrlDer))
+            }
+            if (statusBundleText != null) {
+                fields["status_bundle"] = JsonString(statusBundleText)
+            }
+            return CanonicalJson.encode(JsonObject(fields)).toString(Charsets.UTF_8)
+        }
+
+        /** Decodes a persisted single-file atomic epoch state, or returns null when absent/corrupt. */
+        fun decodeAtomicEpochState(raw: String): DecodedAtomicEpochState? {
+            val obj = runCatching {
+                CanonicalJson.parse(raw.toByteArray(Charsets.UTF_8), "verifier epoch state") as? JsonObject
+            }.getOrNull() ?: return null
+            val chain = (obj.values["projection_chain"] as? JsonArray)?.values
+                ?.mapNotNull { (it as? JsonString)?.value?.trim()?.takeIf(String::isNotEmpty) }
+                .orEmpty()
+            val crlBytes = (obj.values["document_signer_crl_b64"] as? JsonString)?.value?.let {
+                runCatching { Base64.getDecoder().decode(it) }.getOrNull()
+            }
+            val statusBundle = (obj.values["status_bundle"] as? JsonString)?.value?.takeIf(String::isNotBlank)
+            return DecodedAtomicEpochState(chain, crlBytes, statusBundle)
+        }
+
+        private fun parseAuthenticatedP256PublicJwk(
+            row: JsonObject,
+            logicalId: String,
+            expectedKid: String,
+            expectedSpkiSha256: String,
+        ): ECPublicKey {
+            val jwk = row.values["public_jwk"] as? JsonObject
+                ?: throw IllegalArgumentException("key_history row missing public_jwk object")
+            require(jwk.values.keys == setOf("kty", "crv", "x", "y")) { "public_jwk fields mismatch" }
+            require((jwk.values["kty"] as? JsonString)?.value == "EC") { "public_jwk kty must be EC" }
+            require((jwk.values["crv"] as? JsonString)?.value == "P-256") { "public_jwk crv must be P-256" }
+            val decoder = Base64.getUrlDecoder()
+            val encoder = Base64.getUrlEncoder().withoutPadding()
+            fun coordinate(name: String): BigInteger {
+                val raw = (jwk.values[name] as? JsonString)?.value
+                    ?: throw IllegalArgumentException("public_jwk missing $name")
+                val bytes = decoder.decode(raw)
+                require(bytes.size == 32 && encoder.encodeToString(bytes) == raw) {
+                    "public_jwk $name must be canonical 32-byte base64url"
+                }
+                return BigInteger(1, bytes)
+            }
+            val params = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
+            val spec = ECPublicKeySpec(
+                ECPoint(coordinate("x"), coordinate("y")),
+                params.getParameterSpec(ECParameterSpec::class.java),
+            )
+            val key = KeyFactory.getInstance("EC").generatePublic(spec) as ECPublicKey
+            X509Certificates.requireP256(key)
+            require(digest(key.encoded).hex() == expectedSpkiSha256) {
+                "public_jwk SPKI SHA-256 does not match spki_sha256"
+            }
+            require(keyVersion(logicalId, key.encoded) == expectedKid) {
+                "public_jwk derived key_version_id does not match row key_version_id"
+            }
+            return key
+        }
+
+        private fun fromReleaseObject(
             root: JsonObject,
             runId: String,
             crlBytes: ByteArray?,
@@ -381,6 +699,7 @@ class PoaVerifierTrust(
             val keyHistoryRaw = (root.values.getValue("key_history") as JsonArray).values
             val history = ArrayList<Signer>()
             val projectionSigners = ArrayList<TrustProjectionSigner>()
+            val timeSigners = ArrayList<TrustedTimeSigner>()
             for (raw in keyHistoryRaw) {
                 val row = raw as JsonObject
                 val logicalId = row.string("logical_key_id")
@@ -397,17 +716,44 @@ class PoaVerifierTrust(
                         )
                     }
                     TRUST_PROJECTION_SIGNER -> {
-                        val spkiB64 = (row.values["spki_der"] as? JsonString)?.value
-                            ?: (row.values["signer_spki"] as? JsonString)?.value
-                        if (spkiB64 != null) {
-                            val spkiDer = Base64.getDecoder().decode(spkiB64)
-                            val pubKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spkiDer))
+                        val kid = row.string("key_version_id")
+                        val pubKey: PublicKey? = if (row.values["public_jwk"] is JsonObject) {
+                            parseAuthenticatedP256PublicJwk(row, logicalId, kid, row.string("spki_sha256"))
+                        } else {
+                            val spkiB64 = (row.values["spki_der"] as? JsonString)?.value
+                                ?: (row.values["signer_spki"] as? JsonString)?.value
+                            spkiB64?.let {
+                                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(it)))
+                            }
+                        }
+                        if (pubKey != null) {
                             projectionSigners += TrustProjectionSigner(
-                                kid = row.string("key_version_id"),
+                                kid = kid,
                                 publicKey = pubKey,
                                 state = row.string("state"),
                                 signingNotBefore = Instant.parse(row.string("signing_not_before")),
                                 signingNotAfter = Instant.parse(row.string("signing_not_after")),
+                            )
+                        }
+                    }
+                    TRUSTED_TIME_SIGNER -> {
+                        val kid = row.string("key_version_id")
+                        val pubKey: ECPublicKey? = if (row.values["public_jwk"] is JsonObject) {
+                            parseAuthenticatedP256PublicJwk(row, logicalId, kid, row.string("spki_sha256"))
+                        } else {
+                            val spkiB64 = (row.values["spki_der"] as? JsonString)?.value
+                                ?: (row.values["signer_spki"] as? JsonString)?.value
+                            spkiB64?.let {
+                                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(it))) as ECPublicKey
+                            }
+                        }
+                        if (pubKey != null) {
+                            timeSigners += TrustedTimeSigner(
+                                publicKey = pubKey,
+                                state = row.string("state"),
+                                signingNotBefore = Instant.parse(row.string("signing_not_before")),
+                                signingNotAfter = Instant.parse(row.string("signing_not_after")),
+                                kid = kid,
                             )
                         }
                     }
@@ -421,14 +767,20 @@ class PoaVerifierTrust(
                     require(it.encoded.contentEquals(bytes))
                 }
             }
+            val genesisDigest = (root.values["initial_trust_projection_jws_sha256"] as? JsonString)?.value
+                ?: (root.values["genesis_sha256"] as? JsonString)?.value
+            val bootDigest = (root.values["bootstrap_digest"] as? JsonString)?.value
             return PoaVerifierTrust(
                 runId = runId,
-                statusIssuer = root.string("status_issuer"),
+                statusIssuer = (root.values["status_issuer"] as? JsonString)?.value ?: CANONICAL_STATUS_ISSUER,
                 statusRoots = roots,
                 signingHistory = history,
                 documentSignerCrl = crl,
                 plannedTeardown = plannedTeardown,
                 trustProjectionSigners = projectionSigners,
+                trustedTimeSigners = timeSigners,
+                initialTrustProjectionDigest = genesisDigest,
+                bootstrapDigest = bootDigest,
             )
         }
     }

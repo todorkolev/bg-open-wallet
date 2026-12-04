@@ -101,6 +101,211 @@ RUN_CERTIFICATE_ISSUERS = {
     "poa-mdoc-document-signer": "poa-mdoc-iaca", "ka-status-signer": "status-root-ca", "pid-status-signer": "status-root-ca",
     "poa-status-signer": "status-root-ca", "wia-status-signer": "status-root-ca", "verifier-request-signer": "rp-access-ca",
 }
+# Canonical 9 active trust root templates from baseline/test-profiles/onboarding-synthetic-v1.yaml.
+CANONICAL_TRUST_ROOT_TEMPLATES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("PID_MDOC", "ROOT_PID_MDOC_IACA_CERTIFICATE", "pid-mdoc-iaca", ("VERIFY_PID_MDOC_ISSUER_AUTH",)),
+    ("PID_SD_JWT", "ROOT_PID_SD_JWT_CA_CERTIFICATE", "pid-jwt-root-ca", ("VERIFY_PID_SD_JWT_VC",)),
+    ("PROOF_OF_AGE_MDOC", "ROOT_PROOF_OF_AGE_MDOC_IACA_CERTIFICATE", "poa-mdoc-iaca",
+     ("VERIFY_PROOF_OF_AGE_MDOC_ISSUER_AUTH",)),
+    ("RP_ACCESS", "ROOT_RP_ACCESS_CA_CERTIFICATE", "rp-access-ca",
+     ("VERIFY_PROXIMITY_READERAUTH_ACCESS_CERTIFICATE", "VERIFY_REMOTE_JAR_ACCESS_CERTIFICATE")),
+    ("SPIFFE_WORKLOAD", "ROOT_SPIFFE_WORKLOAD_CA_CERTIFICATE", "spire-upstream-ca", ("VERIFY_SPIFFE_X509_SVID",)),
+    ("SYNTHETIC_DEVICE_SIGNING", "ROOT_SYNTHETIC_DEVICE_SIGNING_CA_CERTIFICATE", "device-signing-ca",
+     ("VERIFY_SYNTHETIC_DEVICE_SIGNING_CERTIFICATE",)),
+    ("TOKEN_STATUS_LISTS", "ROOT_TOKEN_STATUS_LIST_CA_CERTIFICATE", "status-root-ca",
+     ("VERIFY_KA_STATUS_LIST_JWT", "VERIFY_PID_STATUS_LIST_JWT",
+      "VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT", "VERIFY_WIA_STATUS_LIST_JWT")),
+    ("TRANSPORT_TLS", "ROOT_SYNTHETIC_TRANSPORT_TLS_CA_CERTIFICATE", "transport-tls-root-ca",
+     ("VERIFY_SYNTHETIC_HTTPS_SERVER",)),
+    ("WIA_KA", "ROOT_WIA_KA_SYNTHETIC_TRUST_CERTIFICATE", "wp-wua-root-ca", ("VERIFY_KA_JWT", "VERIFY_WIA_JWT")),
+)
+CANONICAL_KEY_ARTIFACT_IDS: dict[str, tuple[str, ...]] = {
+    "android-synthetic-apk-signer": ("RELEASE_ANDROID_SYNTHETIC_APK",),
+    "audit-dsse-signer": ("EVIDENCE_OPERATIONAL_AUDIT_DSSE",),
+    "device-signing-ca": ("ROOT_SYNTHETIC_DEVICE_SIGNING_CA_CERTIFICATE", "STATUS_SYNTHETIC_DEVICE_SIGNING_CRL"),
+    "evidence-dsse-signer": ("EVIDENCE_IMPLEMENTATION_INDEX_DSSE", "EVIDENCE_SYNTHETIC_RESULT_DSSE"),
+    "ka-status-signer": ("STATUS_KA_TOKEN_STATUS_LIST_JWT",),
+    "pid-activation-receipt-signer": ("CONTROL_PID_PAIR_ACTIVATION_RECEIPT",),
+    "pid-jwt-root-ca": ("ROOT_PID_SD_JWT_CA_CERTIFICATE",),
+    "pid-mdoc-document-signer": ("CREDENTIAL_PID_MDOC_ISSUER_AUTH",),
+    "pid-mdoc-iaca": ("ROOT_PID_MDOC_IACA_CERTIFICATE",),
+    "pid-poa-grant-signer": ("CONTROL_PROOF_OF_AGE_DERIVATION_GRANT",),
+    "pid-provider-realm-signer": ("CONTROL_PROOF_OF_AGE_REPLENISHMENT_ACCESS_TOKEN", "IDENTITY_PID_PROVIDER_OIDC_TOKEN"),
+    "pid-sd-jwt-signer": ("CREDENTIAL_PID_SD_JWT_VC",),
+    "pid-status-signer": ("STATUS_PID_PAIR_SNAPSHOT", "STATUS_PID_TOKEN_STATUS_LIST_JWT"),
+    "poa-mdoc-document-signer": ("CREDENTIAL_PROOF_OF_AGE_MDOC_ISSUER_AUTH",),
+    "poa-mdoc-iaca": ("ROOT_PROOF_OF_AGE_MDOC_IACA_CERTIFICATE",),
+    "poa-status-signer": (
+        "CONTROL_PROOF_OF_AGE_GENERATION_RETIREMENT_AUTHORIZATION_RECEIPT",
+        "STATUS_PROOF_OF_AGE_TOKEN_STATUS_LIST_JWT",
+    ),
+    "release-manifest-signer": ("RELEASE_SIGNED_MANIFEST",),
+    "release-provenance-signer": ("RELEASE_EVIDENCE_INDEX_BINDING_DSSE", "RELEASE_SBOM_AND_PROVENANCE_DSSE"),
+    "rp-access-ca": ("ROOT_RP_ACCESS_CA_CERTIFICATE", "STATUS_RP_ACCESS_CRL"),
+    "rp-projection-signer": ("PROJECTION_RP_REGISTRY",),
+    "spire-upstream-ca": ("ROOT_SPIFFE_WORKLOAD_CA_CERTIFICATE",),
+    "status-root-ca": ("ROOT_TOKEN_STATUS_LIST_CA_CERTIFICATE",),
+    "supply-chain-tool-signer": ("RELEASE_SUPPLY_CHAIN_TOOL_IMAGE",),
+    "synthetic-run-bootstrap-signer": ("TRUST_SYNTHETIC_RUN_BOOTSTRAP",),
+    "transparency-log-c2sp-note-signer": ("RELEASE_EXTERNAL_C2SP_CHECKPOINT_NOTE",),
+    "transparency-log-signer": ("RELEASE_TRANSPARENCY_CHECKPOINT",),
+    "transport-tls-edge-signer": ("CREDENTIAL_SYNTHETIC_TRANSPORT_TLS_EDGE_CERTIFICATE",),
+    "transport-tls-root-ca": ("ROOT_SYNTHETIC_TRANSPORT_TLS_CA_CERTIFICATE",),
+    "trust-projection-signer": ("PROJECTION_TRUST",),
+    "trusted-time-signer": ("CONTROL_TRUSTED_TIME_REFRESH_PROOF", "TRUSTED_TIME_SIGNED_ANCHOR"),
+    "verifier-request-signer": ("CONTROL_REMOTE_VERIFIER_JAR_REQUEST",),
+    "wallet-provider-realm-signer": ("IDENTITY_WALLET_PROVIDER_OIDC_TOKEN",),
+    "wia-status-signer": ("STATUS_WIA_TOKEN_STATUS_LIST_JWT",),
+    "witness-audit": ("RELEASE_WITNESS_AUDIT_COSIGNATURE",),
+    "witness-audit-c2sp": ("RELEASE_EXTERNAL_WITNESS_AUDIT_C2SP_COSIGNATURE",),
+    "witness-independent-review": ("RELEASE_WITNESS_INDEPENDENT_REVIEW_COSIGNATURE",),
+    "witness-independent-review-c2sp": ("RELEASE_EXTERNAL_WITNESS_INDEPENDENT_REVIEW_C2SP_COSIGNATURE",),
+    "witness-release-operator": ("RELEASE_WITNESS_OPERATOR_COSIGNATURE",),
+    "witness-release-operator-c2sp": ("RELEASE_EXTERNAL_WITNESS_OPERATOR_C2SP_COSIGNATURE",),
+    "workforce-realm-signer": ("IDENTITY_WORKFORCE_OIDC_TOKEN",),
+    "wp-ka-signer": ("CREDENTIAL_KA_JWT",),
+    "wp-wia-signer": ("CREDENTIAL_WIA_JWT",),
+    "wp-wua-root-ca": ("ROOT_WIA_KA_SYNTHETIC_TRUST_CERTIFICATE",),
+    "browser-intermediary-request-signer": ("CONTROL_REMOTE_BROWSER_INTERMEDIARY_JAR_REQUEST",),
+    "membership-credential-signer": ("CREDENTIAL_DEMO_MEMBERSHIP_SD_JWT_VC",),
+    "membership-rp-a-request-signer": ("CONTROL_REMOTE_MEMBERSHIP_RP_A_JAR_REQUEST",),
+    "membership-rp-b-request-signer": ("CONTROL_REMOTE_MEMBERSHIP_RP_B_JAR_REQUEST",),
+    "membership-status-signer": ("STATUS_DEMO_MEMBERSHIP_TOKEN_STATUS_LIST_JWT",),
+    "payment-rp-request-signer": ("CONTROL_REMOTE_PAYMENT_RP_JAR_REQUEST",),
+    "provider-status-signer": ("STATUS_PROVIDER_LIFECYCLE_TOKEN_STATUS_LIST_JWT",),
+}
+ASYMMETRIC_KEY_CLASSES = frozenset({"synthetic_ca_p256", "online_signer_p256", "online_c2sp_cosigner_ed25519"})
+
+
+def load_canonical_asymmetric_catalogue(
+    directory: Path,
+    execution_overlay: str,
+) -> list[dict[str, str]]:
+    """Returns every asymmetric static key row required in bootstrap key_history for the selected overlay."""
+    base = json.loads((directory / "catalogue.json").read_text(encoding="utf-8"))
+    rows = [row for row in base["key_catalog"] if row["key_class"] in ASYMMETRIC_KEY_CLASSES]
+    if execution_overlay == FULL_EXECUTION_OVERLAY:
+        delta = json.loads((directory / "catalogue-full-v1.json").read_text(encoding="utf-8"))
+        rows.extend(row for row in delta["key_catalog_additions"] if row["key_class"] in ASYMMETRIC_KEY_CLASSES)
+    return sorted(rows, key=lambda row: row["key_id"])
+
+
+def build_canonical_bootstrap_payload(
+    *,
+    profile_id: str,
+    execution_overlay: str,
+    run_id: str,
+    generated: int,
+    run_start: int,
+    expires: int,
+    bootstrap_spki: bytes,
+    trust_spki: bytes,
+    time_spki: bytes,
+    genesis: dict[str, str],
+    issued: dict[str, tuple[bytes, bytes]],
+    catalogue_dir: Path,
+    placeholder_spki,
+    window_for_der,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Builds a canonical synthetic-run-trust-bootstrap payload matching RunBootstrapJws and BootstrapVerifier."""
+    catalogue_rows = load_canonical_asymmetric_catalogue(catalogue_dir, execution_overlay)
+    trust_version = "trust-projection-signer." + b64url(hashlib.sha256(trust_spki).digest())
+    default_valid_from = iso_second(generated - 3600)
+    default_valid_until = iso_second(expires + 31 * 86400)
+
+    spki_by_key: dict[str, bytes] = {
+        "synthetic-run-bootstrap-signer": bootstrap_spki,
+        "trust-projection-signer": trust_spki,
+        "trusted-time-signer": time_spki,
+    }
+    der_by_key: dict[str, str] = {}
+    window_by_key: dict[str, tuple[str, str]] = {}
+    for subject, (der, spki) in issued.items():
+        spki_by_key[subject] = spki
+        der_by_key[subject] = sha256_hex(der)
+        window_by_key[subject] = window_for_der(der)
+
+    for row in catalogue_rows:
+        key_id = row["key_id"]
+        if key_id not in spki_by_key:
+            spki_by_key[key_id] = placeholder_spki(key_id, row["key_class"])
+
+    roots: list[dict[str, object]] = []
+    root_meta_by_key: dict[str, tuple[str, str, str, str]] = {}
+    for domain_id, root_artifact_id, root_key_id, purposes in CANONICAL_TRUST_ROOT_TEMPLATES:
+        spki = spki_by_key[root_key_id]
+        spki_digest = sha256_hex(spki)
+        der_digest = der_by_key.get(root_key_id, sha256_hex(("task-local-root-der:" + domain_id).encode("ascii")))
+        valid_from, valid_until = window_by_key.get(root_key_id, (default_valid_from, default_valid_until))
+        roots.append({
+            "trust_domain_id": domain_id,
+            "root_artifact_id": root_artifact_id,
+            "root_logical_key_id": root_key_id,
+            "root_key_version_id": root_key_id + "." + b64url(bytes.fromhex(spki_digest)),
+            "root_der_sha256": der_digest,
+            "root_spki_sha256": spki_digest,
+            "purposes": list(purposes),
+            "status": "CURRENT",
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+        })
+        root_meta_by_key[root_key_id] = (root_artifact_id, der_digest, valid_from, valid_until)
+
+    key_history: list[dict[str, object]] = []
+    for row in catalogue_rows:
+        logical = row["key_id"]
+        key_class = row["key_class"]
+        spki = spki_by_key[logical]
+        digest_bytes = hashlib.sha256(spki).digest()
+        is_ed25519 = key_class == "online_c2sp_cosigner_ed25519"
+        if is_ed25519:
+            jwk: dict[str, str] = {"kty": "OKP", "crv": "Ed25519", "x": b64url(spki[-32:])}
+            algorithm = "ED25519"
+        else:
+            jwk = {"kty": "EC", "crv": "P-256", "x": b64url(spki[-64:-32]), "y": b64url(spki[-32:])}
+            algorithm = "ES256"
+
+        if logical in root_meta_by_key:
+            _, cert_der_sha256, valid_from, valid_until = root_meta_by_key[logical]
+        else:
+            cert_der_sha256 = der_by_key.get(logical, "NONE")
+            valid_from, valid_until = window_by_key.get(logical, (default_valid_from, default_valid_until))
+        artifact_ids = list(CANONICAL_KEY_ARTIFACT_IDS[logical])
+
+        key_history.append({
+            "logical_key_id": logical,
+            "key_version_id": logical + "." + b64url(digest_bytes),
+            "artifact_ids": sorted(artifact_ids),
+            "purpose": row["purpose"],
+            "algorithm": algorithm,
+            "public_jwk": jwk,
+            "spki_sha256": digest_bytes.hex(),
+            "certificate_der_sha256": cert_der_sha256,
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+            "signing_not_before": valid_from,
+            "signing_not_after": valid_until,
+            "state": "CURRENT",
+            "activation_sequence": 1,
+        })
+
+    payload_body: dict[str, object] = {
+        "schema_version": 1,
+        "profile_id": profile_id,
+        "execution_overlay": execution_overlay,
+        "run_id": run_id,
+        "generated_at": iso_second(generated),
+        "run_start": iso_second(run_start),
+        "expires_at": iso_second(expires),
+        "bootstrap_signer_spki_sha256": sha256_hex(bootstrap_spki),
+        "initial_trust_projection_signer_key_version_id": trust_version,
+        "trust_roots": roots,
+        "key_history": key_history,
+        "initial_monotonic_chain_genesis_digests": genesis,
+    }
+    return payload_body, roots
+
+
 # Task-local stand-ins for the six registry-fixture strings BGOW-001.86 supplies (NON_LIVE_CONTRACT_ONLY inputs).
 RP_BINDING_FIXTURE = ("rp-syn-egov-login", "urn:bgow:synthetic:service:egov-login", "egov-login-online",
                       "IDENTITY_LOGIN", "2026-10", "ab" * 32)
@@ -710,6 +915,7 @@ class ConnectedRun:
         time.sleep(1)
         if not self.running(name):
             raise RuntimeError("normal broker failed: " + self.sanitized_log_tail(name))
+        self.brokers["workload-identity"] = (name, b"")
         return name
 
     def normal_ca_sign_control(self) -> None:
@@ -784,13 +990,19 @@ class ConnectedRun:
             raise RuntimeError(f"operation {operation} was not refused")
         return read_frame_utf(payload, 0)[0]
 
-    def public_only_key(self, name: str) -> bytes:
+    def public_only_key(self, name: str, key_class: str = "online_signer_p256") -> bytes:
         """A placeholder public row for a key that never signs here; its private half is destroyed at once."""
         key = self.root / (name + ".key.pem")
-        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(key)],
-                       capture_output=True, check=True, timeout=30)
-        spki = subprocess.run(["openssl", "ec", "-in", str(key), "-pubout", "-outform", "DER"],
-                              capture_output=True, check=True, timeout=30).stdout
+        if key_class == "online_c2sp_cosigner_ed25519":
+            subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(key)],
+                           capture_output=True, check=True, timeout=30)
+            spki = subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"],
+                                  capture_output=True, check=True, timeout=30).stdout
+        else:
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(key)],
+                           capture_output=True, check=True, timeout=30)
+            spki = subprocess.run(["openssl", "ec", "-in", str(key), "-pubout", "-outform", "DER"],
+                                  capture_output=True, check=True, timeout=30).stdout
         key.unlink()
         return spki
 
@@ -803,33 +1015,45 @@ class ConnectedRun:
         manager's pre-verification genesis route (op 26); no software private key signs anything here.
         """
         self.manager = self.start_agent("platform", SPIFFE_ROOT + "/ops-platform")
-        order = ("trust-bootstrap", "trusted-time", *domains)
-        accepting = ("trusted-time", *domains)
+        target_domains = tuple(dict.fromkeys(
+            ("workload-identity", *domains) if "workload-identity" in self.brokers else domains
+        ))
+        order = ("trust-bootstrap", "trusted-time", *target_domains)
+        accepting = ("trusted-time", *target_domains)
         for domain in order:
-            self.brokers[domain] = self.start_domain_broker(domain, broker_agent)
+            if domain not in self.brokers:
+                self.brokers[domain] = self.start_domain_broker(domain, broker_agent)
         outsider = self.start_agent("unrelated", SPIFFE_ROOT + "/unrelated")
         owner = self.start_agent("status", SPIFFE_ROOT + "/svc-status") if self.classes else None
+        here = Path(__file__).resolve().parent
+        # Pre-generate placeholder public keys before fixing generated_at so keygen never consumes pre-run window.
+        trust_spki = self.public_only_key("task-local-trust")
+        placeholder_cache: dict[str, bytes] = {}
+        for row in load_canonical_asymmetric_catalogue(here, EXECUTION_OVERLAY):
+            key_id = row["key_id"]
+            if key_id not in {"synthetic-run-bootstrap-signer", "trust-projection-signer", "trusted-time-signer"}:
+                placeholder_cache[key_id] = self.public_only_key("task-local-" + key_id, row["key_class"])
         # The pre-run window must hold one prepare and one bind call per broker: a run of more than five brokers
         # (the FULL-selected focus has ten) gets three more seconds per broker; every other focus keeps 30 s. The
         # certificate focus also builds and issues seventeen certificates inside it (30 s more).
         generated = int(time.time()) + 30 + 3 * max(0, len(order) - 5) + (30 if self.classes else 0)
         run_start = generated + 12
         expires = run_start + 25 * 3600
-        here = Path(__file__).resolve().parent
         lock = sha256_hex((here / "catalogue.json").read_bytes() +
                           ((here / "catalogue-full-v1.json").read_bytes() if PROFILE_ID == FULL_PROFILE_ID else b""))
         prepare = (frame_utf(PROFILE_ID) + frame_utf(EXECUTION_OVERLAY) + frame_utf(self.run)
                    + frame_utf(iso_second(generated)) + frame_utf(iso_second(run_start))
                    + frame_utf(iso_second(expires)) + frame_utf(lock))
+        probe = self.brokers[domains[0]][0]
         # An identity that is not the manager cannot open the run; no state advances.
-        refusal = self.manager_refusal(self.brokers[order[2]][0], outsider, 13, prepare)
+        refusal = self.manager_refusal(probe, outsider, 13, prepare)
         if refusal != "WRONG_IDENTITY":
             raise RuntimeError("non-manager prospective preparation was not refused as WRONG_IDENTITY")
         # The other selection's (valid) run triple never opens a run on this broker: the profile is its build/deployment selection.
         selected = frame_utf(PROFILE_ID) + frame_utf(EXECUTION_OVERLAY)
         other = (frame_utf(FULL_PROFILE_ID) + frame_utf(FULL_EXECUTION_OVERLAY) if PROFILE_ID != FULL_PROFILE_ID
                  else frame_utf("onboarding-synthetic-v1") + frame_utf("SYNTHETIC_E2E_V1"))
-        if self.manager_refusal(self.brokers[order[2]][0], self.manager, 13, other + prepare[len(selected):]) != "UNVERIFIED_RUN_HORIZON":
+        if self.manager_refusal(probe, self.manager, 13, other + prepare[len(selected):]) != "UNVERIFIED_RUN_HORIZON":
             raise RuntimeError("a run of the other profile was not refused by the selected broker")
         for domain in order:
             self.manager_operation(self.brokers[domain][0], 13, prepare)
@@ -838,24 +1062,9 @@ class ConnectedRun:
                                          frame_utf("synthetic-run-bootstrap-signer"))
         bootstrap_version, offset = read_frame_utf(payload, 0)
         bootstrap_spki, _ = read_frame_bounded(payload, offset)
-        trust_spki = self.public_only_key("task-local-trust")
         payload = self.manager_operation(self.brokers["trusted-time"][0], 18, frame_utf("trusted-time-signer"))
         time_version, offset = read_frame_utf(payload, 0)
         time_spki, _ = read_frame_bounded(payload, offset)
-        trust_version = "trust-projection-signer." + b64url(hashlib.sha256(trust_spki).digest())
-
-        def history(logical: str, spki: bytes, artefact: str, purpose: str) -> dict[str, object]:
-            digest = hashlib.sha256(spki).digest()
-            return {
-                "logical_key_id": logical, "key_version_id": logical + "." + b64url(digest),
-                "artifact_ids": [artefact], "purpose": purpose, "algorithm": "ES256",
-                "public_jwk": {"kty": "EC", "crv": "P-256", "x": b64url(spki[-64:-32]), "y": b64url(spki[-32:])},
-                "spki_sha256": digest.hex(), "certificate_der_sha256": "NONE",
-                "valid_from": iso_second(generated - 3600), "valid_until": iso_second(expires + 31 * 86400),
-                "signing_not_before": iso_second(generated - 3600),
-                "signing_not_after": iso_second(expires + 31 * 86400),
-                "state": "CURRENT", "activation_sequence": 1,
-            }
 
         genesis_payload = canonical_json({
             "profile_id": PROFILE_ID, "run_id": self.run, "sequence": 0,
@@ -881,46 +1090,22 @@ class ConnectedRun:
         genesis = {"PROJECTION_RP_REGISTRY": sha256_hex(b"task-local-rp-zero"),
                    "STATUS_PID_PAIR_SNAPSHOT": sha256_hex(b"task-local-pid-zero"),
                    "TRUSTED_TIME_SIGNED_ANCHOR": sha256_hex(anchor0.encode("ascii"))}
-        roots = []
-        for index in range(9):
-            name = "DOMAIN_%02d" % index
-            spki_digest = sha256_hex(("task-local-root-spki:" + name).encode("ascii"))
-            roots.append({
-                "trust_domain_id": name, "root_artifact_id": "ROOT_" + name,
-                "root_logical_key_id": "root-%d" % index,
-                "root_key_version_id": "root-%d." % index + b64url(bytes.fromhex(spki_digest)),
-                "root_der_sha256": sha256_hex(("task-local-root-der:" + name).encode("ascii")),
-                "root_spki_sha256": spki_digest, "purposes": ["VERIFY_" + name], "status": "CURRENT",
-                "valid_from": iso_second(generated - 3600), "valid_until": iso_second(expires + 31 * 86400)})
-        # The issued roots replace task-local rows; every issued certificate gets its exact key_history row.
-        for row, (subject, (der, spki)) in zip(roots, [(s, v) for s, v in issued.items() if RUN_CERTIFICATE_ISSUERS[s] == s]):
-            valid_from, valid_until = certificate_window(der)
-            row.update({"root_logical_key_id": subject, "root_key_version_id": subject + "." + b64url(hashlib.sha256(spki).digest()),
-                        "root_der_sha256": sha256_hex(der), "root_spki_sha256": sha256_hex(spki),
-                        "valid_from": valid_from, "valid_until": valid_until})
-        certificate_rows = []
-        for subject, (der, spki) in issued.items():
-            row = history(subject, spki, "CERTIFICATE_" + subject.upper().replace("-", "_"), "TRUST_BOOTSTRAP")
-            valid_from, valid_until = certificate_window(der)
-            row.update({"certificate_der_sha256": sha256_hex(der), "valid_from": valid_from, "valid_until": valid_until,
-                        "signing_not_before": valid_from, "signing_not_after": valid_until})
-            certificate_rows.append(row)
-        payload_body = {
-            "schema_version": 1, "profile_id": PROFILE_ID, "execution_overlay": EXECUTION_OVERLAY,
-            "run_id": self.run, "generated_at": iso_second(generated), "run_start": iso_second(run_start),
-            "expires_at": iso_second(expires),
-            "bootstrap_signer_spki_sha256": sha256_hex(bootstrap_spki),
-            "initial_trust_projection_signer_key_version_id": trust_version,
-            "trust_roots": roots,
-            "key_history": sorted([
-                history("synthetic-run-bootstrap-signer", bootstrap_spki, "TRUST_SYNTHETIC_RUN_BOOTSTRAP",
-                        "TRUST_BOOTSTRAP"),
-                history("trust-projection-signer", trust_spki, "PROJECTION_TRUST", "TRUST_BOOTSTRAP"),
-                history("trusted-time-signer", time_spki, "TRUSTED_TIME_SIGNED_ANCHOR", "TRUST_BOOTSTRAP"),
-                *certificate_rows,
-            ], key=lambda row: row["logical_key_id"]),
-            "initial_monotonic_chain_genesis_digests": genesis,
-        }
+        payload_body, roots = build_canonical_bootstrap_payload(
+            profile_id=PROFILE_ID,
+            execution_overlay=EXECUTION_OVERLAY,
+            run_id=self.run,
+            generated=generated,
+            run_start=run_start,
+            expires=expires,
+            bootstrap_spki=bootstrap_spki,
+            trust_spki=trust_spki,
+            time_spki=time_spki,
+            genesis=genesis,
+            issued=issued,
+            catalogue_dir=here,
+            placeholder_spki=lambda key_id, key_class: placeholder_cache[key_id],
+            window_for_der=certificate_window,
+        )
         payload_bytes = canonical_json(payload_body)
         bind = (frame_utf(bootstrap_version) + frame_bounded(bootstrap_spki)
                 + frame_utf(sha256_hex(canonical_json(roots))) + frame_utf(lock)
@@ -936,7 +1121,6 @@ class ConnectedRun:
             self.certificate_tests["op29_refused_after_op14"] = "PASS"
             self.require_ordinary_ca_closed(status, owner, "bound")
         tests: dict[str, str] = {"run_of_the_other_profile_refused_by_the_selected_broker": "PASS"}
-        probe = self.brokers[domains[0]][0]
         # Ordinary private use is refused before the horizon is verified, without state advance.
         if domains[0] == "supply-chain-tooling":
             decision, reason, _ = self.remote_sign(
@@ -1607,6 +1791,12 @@ def main() -> None:
         run.start_agent("server", SPIFFE_ROOT + "/ops-iam/spire-keymanager")
         if args.focus == "core":
             report["tests"]["server_svid"] = "PASS"
+        # Mint pre-activation manager/probe SVIDs before retiring bootstrap so activate_run can bind
+        # the run horizon and live time anchor on workload-identity before normal CA signing is used.
+        run.start_agent("platform", SPIFFE_ROOT + "/ops-platform")
+        run.start_agent("unrelated", SPIFFE_ROOT + "/unrelated")
+        if run.classes:
+            run.start_agent("status", SPIFFE_ROOT + "/svc-status")
         run.retire_bootstrap(broker_agent)
         if args.focus == "core":
             report["tests"]["bootstrap_credential_retired"] = "PASS"
@@ -1619,13 +1809,13 @@ def main() -> None:
         run.start_normal_broker(broker_agent)
         if args.focus == "core":
             report["tests"]["normal_broker_token"] = "PASS"
-            run.normal_ca_sign_control()
-            report["tests"]["post_retirement_spire_mtls_ca"] = "PASS"
         elif args.focus == "openbao":
             report["tests"]["openbao_issued_workload_pin_booted_normal_broker"] = "PASS"
         activation = run.activate_run(FOCUS_DOMAINS[args.focus], broker_agent)
         report["tests"].update(activation["tests"])
         if args.focus == "core":
+            run.normal_ca_sign_control()
+            report["tests"]["post_retirement_spire_mtls_ca"] = "PASS"
             run.restart_recovery_control()
             report["tests"]["broker_container_restart_reloads_run_keys_then_catches_up_time"] = "PASS"
         report["task_local_run_inputs"] = {key: activation[key] for key in

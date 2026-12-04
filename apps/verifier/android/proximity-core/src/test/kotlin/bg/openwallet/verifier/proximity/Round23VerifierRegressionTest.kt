@@ -389,23 +389,66 @@ class Round23VerifierRegressionTest {
         val statusPki = MdocTestPki.create(now, dsEku = false, name = "Status IACA")
         val projKey0 = TestX509.p256()
         val projKey1 = TestX509.p256()
+        val timeKey0 = TestX509.p256()
+        val bootstrapDigest = "b".repeat(64)
 
         fun sha256Hex(bytes: ByteArray) =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        fun buildProjectionJws(
+        fun p256JwkJson(pub: PublicKey): String {
+            val ec = pub as ECPublicKey
+            fun coord(value: java.math.BigInteger): String {
+                val raw = value.toByteArray()
+                val fixed = ByteArray(32)
+                val srcPos = maxOf(0, raw.size - 32)
+                val len = minOf(32, raw.size)
+                System.arraycopy(raw, srcPos, fixed, 32 - len, len)
+                return b64Url.encodeToString(fixed)
+            }
+            return """{"crv":"P-256","kty":"EC","x":"${coord(ec.w.affineX)}","y":"${coord(ec.w.affineY)}"}"""
+        }
+
+        fun keyHistoryRow(
+            logicalId: String,
+            pub: PublicKey,
+            certDer: ByteArray?,
+            state: String,
+            activationSequence: Int,
+            artifactIds: List<String>,
+            purpose: String,
+        ): String {
+            val kid = PoaVerifierTrust.keyVersion(logicalId, pub.encoded)
+            val spkiSha = sha256Hex(pub.encoded)
+            val certSha = certDer?.let(::sha256Hex) ?: "NONE"
+            val artifacts = artifactIds.sorted().joinToString(",") { "\"$it\"" }
+            val validFrom = now.minusSeconds(3_600)
+            val validUntil = now.plusSeconds(86_400 * 30L)
+            return """{"activation_sequence":$activationSequence,"algorithm":"ES256","artifact_ids":[$artifacts],"certificate_der_sha256":"$certSha","key_version_id":"$kid","logical_key_id":"$logicalId","public_jwk":${p256JwkJson(pub)},"purpose":"$purpose","signing_not_after":"$validUntil","signing_not_before":"$validFrom","spki_sha256":"$spkiSha","state":"$state","valid_from":"$validFrom","valid_until":"$validUntil"}"""
+        }
+
+        fun buildCanonicalProjectionJws(
             signer: KeyPair,
             sequence: Long,
             previousDigest: String,
             issuedAt: Instant,
-            keyHistoryExtra: String,
+            keyHistoryExtra: List<String>,
         ): String {
-            val docKid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.DOCUMENT_SIGNER, docPki.ds.publicKey.encoded)
-            val statusKid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.STATUS_SIGNER, statusPki.ds.publicKey.encoded)
-            val statusRoot = b64Std.encodeToString(statusPki.iaca.encoded)
-            val docRow = """{"certificate_der_sha256":"${sha256Hex(docPki.ds.encoded)}","key_version_id":"$docKid","logical_key_id":"poa-mdoc-document-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(600)}","spki_sha256":"${sha256Hex(docPki.ds.publicKey.encoded)}","state":"CURRENT"}"""
-            val statusRow = """{"certificate_der_sha256":"${sha256Hex(statusPki.ds.encoded)}","key_version_id":"$statusKid","logical_key_id":"poa-status-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(600)}","spki_sha256":"${sha256Hex(statusPki.ds.publicKey.encoded)}","state":"CURRENT"}"""
-            val payloadObj = """{"key_history":[$docRow,$statusRow,$keyHistoryExtra],"status_issuer":"$statusOrigin","status_roots":["$statusRoot"]}"""
+            val docRow = keyHistoryRow(
+                PoaVerifierTrust.DOCUMENT_SIGNER, docPki.ds.publicKey, docPki.ds.encoded,
+                "CURRENT", 1, listOf("CREDENTIAL_PROOF_OF_AGE_MDOC_ISSUER_AUTH"), "VERIFY_PROOF_OF_AGE_MDOC_ISSUER_AUTH",
+            )
+            val statusRow = keyHistoryRow(
+                PoaVerifierTrust.STATUS_SIGNER, statusPki.ds.publicKey, statusPki.ds.encoded,
+                "CURRENT", 1, listOf("STATUS_PROOF_OF_AGE_TOKEN_STATUS_LIST_JWT"), "VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT",
+            )
+            val timeRow = keyHistoryRow(
+                PoaVerifierTrust.TRUSTED_TIME_SIGNER, timeKey0.public, null,
+                "CURRENT", 1, listOf("CONTROL_TRUSTED_TIME_REFRESH_PROOF", "TRUSTED_TIME_SIGNED_ANCHOR"), "SIGN_TRUSTED_TIME",
+            )
+            val statusRootKid = PoaVerifierTrust.keyVersion("status-root-ca", statusPki.iaca.publicKey.encoded)
+            val statusDomain = """{"leaf_records":[],"purposes":["VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT"],"root_artifact_id":"ROOT_TOKEN_STATUS_LIST_CA_CERTIFICATE","root_der_sha256":"${sha256Hex(statusPki.iaca.encoded)}","root_key_version_id":"$statusRootKid","root_logical_key_id":"status-root-ca","root_spki_sha256":"${sha256Hex(statusPki.iaca.publicKey.encoded)}","status":"CURRENT","trust_domain_id":"TOKEN_STATUS_LISTS","valid_from":"${statusPki.iaca.notBefore.toInstant()}","valid_until":"${statusPki.iaca.notAfter.toInstant()}"}"""
+            val historyJson = (listOf(docRow, statusRow, timeRow) + keyHistoryExtra).joinToString(",")
+            val payloadObj = """{"bootstrap_digest":"$bootstrapDigest","final_teardown_publication":"NONE","key_history":[$historyJson],"profile_id":"onboarding-synthetic-v1","run_id":"$runId","schema_version":1,"trust_domains":[$statusDomain]}"""
             val payloadDigest = sha256Hex(payloadObj.toByteArray(Charsets.UTF_8))
             val envelope = """{"expires_at":"${issuedAt.plusSeconds(86_400)}","issued_at":"$issuedAt","payload":$payloadObj,"payload_digest":"$payloadDigest","previous_digest":"$previousDigest","profile_id":"onboarding-synthetic-v1","run_id":"$runId","sequence":$sequence}"""
             val kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, signer.public.encoded)
@@ -423,20 +466,31 @@ class Round23VerifierRegressionTest {
         }
 
         val kid0 = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey0.public.encoded)
-        val kid1 = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey1.public.encoded)
-        val row0Current = """{"key_version_id":"$kid0","logical_key_id":"trust-projection-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(3_600)}","spki_der":"${b64Std.encodeToString(projKey0.public.encoded)}","state":"CURRENT"}"""
-        val row1Next = """{"key_version_id":"$kid1","logical_key_id":"trust-projection-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(3_600)}","spki_der":"${b64Std.encodeToString(projKey1.public.encoded)}","state":"NEXT"}"""
-        val row0Retired = """{"key_version_id":"$kid0","logical_key_id":"trust-projection-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(3_600)}","spki_der":"${b64Std.encodeToString(projKey0.public.encoded)}","state":"RETIRED_VALIDATION_ONLY"}"""
-        val row1Current = """{"key_version_id":"$kid1","logical_key_id":"trust-projection-signer","signing_not_after":"${now.plusSeconds(86_400 * 30L)}","signing_not_before":"${now.minusSeconds(3_600)}","spki_der":"${b64Std.encodeToString(projKey1.public.encoded)}","state":"CURRENT"}"""
+        val row0Current = keyHistoryRow(
+            PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey0.public, null,
+            "CURRENT", 1, listOf("PROJECTION_TRUST"), "SIGN_TRUST_PROJECTION",
+        )
+        val row1Next = keyHistoryRow(
+            PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey1.public, null,
+            "NEXT", 2, listOf("PROJECTION_TRUST"), "SIGN_TRUST_PROJECTION",
+        )
+        val row0Retired = keyHistoryRow(
+            PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey0.public, null,
+            "RETIRED_VALIDATION_ONLY", 1, listOf("PROJECTION_TRUST"), "SIGN_TRUST_PROJECTION",
+        )
+        val row1Current = keyHistoryRow(
+            PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey1.public, null,
+            "CURRENT", 2, listOf("PROJECTION_TRUST"), "SIGN_TRUST_PROJECTION",
+        )
 
-        val jws0 = buildProjectionJws(projKey0, 0, "0".repeat(64), now.minusSeconds(300), "$row0Current,$row1Next")
+        val jws0 = buildCanonicalProjectionJws(projKey0, 0, "0".repeat(64), now.minusSeconds(300), listOf(row0Current, row1Next))
         val d0 = sha256Hex(jws0.toByteArray(Charsets.US_ASCII))
         // Atomic cutover: projKey1 (was NEXT) signs sequence=1 and promotes itself to CURRENT
-        val jws1 = buildProjectionJws(projKey1, 1, d0, now.minusSeconds(120), "$row0Retired,$row1Current")
+        val jws1 = buildCanonicalProjectionJws(projKey1, 1, d0, now.minusSeconds(120), listOf(row0Retired, row1Current))
         val d1 = sha256Hex(jws1.toByteArray(Charsets.US_ASCII))
         // Non-contiguous jump (sequence=3) or wrong previous_digest MUST be rejected
-        val jwsGap = buildProjectionJws(projKey1, 3, d1, now.minusSeconds(60), "$row0Retired,$row1Current")
-        val jwsFork = buildProjectionJws(projKey1, 2, "f".repeat(64), now.minusSeconds(60), "$row0Retired,$row1Current")
+        val jwsGap = buildCanonicalProjectionJws(projKey1, 3, d1, now.minusSeconds(60), listOf(row0Retired, row1Current))
+        val jwsFork = buildCanonicalProjectionJws(projKey1, 2, "f".repeat(64), now.minusSeconds(60), listOf(row0Retired, row1Current))
 
         val initialSigners = listOf(
             PoaVerifierTrust.TrustProjectionSigner(
@@ -447,19 +501,71 @@ class Round23VerifierRegressionTest {
                 signingNotAfter = now.plusSeconds(86_400 * 30L),
             ),
         )
+        // Finding #6: wrong or missing genesis pin MUST be rejected!
+        assertThrows(IllegalArgumentException::class.java) {
+            PoaVerifierTrust.importTrustProjectionChain(
+                chain = listOf(jws0),
+                trustedSigners = initialSigners,
+                knownStatusRoots = listOf(statusPki.iaca),
+                now = now,
+                expectedGenesisDigest = "e".repeat(64),
+                expectedRunId = runId,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PoaVerifierTrust.importTrustProjectionChain(
+                chain = listOf(jws0),
+                trustedSigners = initialSigners,
+                knownStatusRoots = listOf(statusPki.iaca),
+                now = now,
+                expectedGenesisDigest = null,
+                expectedRunId = runId,
+            )
+        }
+
         val verified = PoaVerifierTrust.importTrustProjectionChain(
             chain = listOf(jws0, jws1),
             trustedSigners = initialSigners,
+            knownStatusRoots = listOf(statusPki.iaca),
             now = now,
+            expectedGenesisDigest = d0,
             expectedRunId = runId,
         )
         assertEquals(1L, verified.head.sequence)
         assertEquals(d1, verified.head.digest)
+        assertEquals(PoaVerifierTrust.CANONICAL_STATUS_ISSUER, verified.trust.statusIssuer)
+        assertEquals(1, verified.trust.trustedTimeSigners.size)
+
+        // Private legacy payload with status_roots/status_issuer/spki_der MUST be rejected!
+        val legacyPayload = """{"key_history":[{"key_version_id":"$kid0","logical_key_id":"trust-projection-signer","signing_not_after":"${now.plusSeconds(86_400)}","signing_not_before":"${now.minusSeconds(600)}","spki_der":"${b64Std.encodeToString(projKey0.public.encoded)}","state":"CURRENT"}],"status_issuer":"$statusOrigin","status_roots":["${b64Std.encodeToString(statusPki.iaca.encoded)}"]}"""
+        val legacyEnvelope = """{"expires_at":"${now.plusSeconds(86_400)}","issued_at":"$now","payload":$legacyPayload,"payload_digest":"${sha256Hex(legacyPayload.toByteArray())}","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$runId","sequence":0}"""
+        val legacyHeader = """{"alg":"ES256","kid":"$kid0","typ":"${PoaVerifierTrust.TRUST_PROJECTION_TYP}"}"""
+        val legacyInput = "${b64Url.encodeToString(legacyHeader.toByteArray())}.${b64Url.encodeToString(legacyEnvelope.toByteArray())}"
+        val legacySig = TestX509.derToP1363(
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(projKey0.private)
+                update(legacyInput.toByteArray(Charsets.US_ASCII))
+                sign()
+            },
+            normalizeLowS = true,
+        )
+        val legacyJws = "$legacyInput.${b64Url.encodeToString(legacySig)}"
+        assertThrows(IllegalArgumentException::class.java) {
+            PoaVerifierTrust.importTrustProjectionChain(
+                chain = listOf(legacyJws),
+                trustedSigners = initialSigners,
+                knownStatusRoots = listOf(statusPki.iaca),
+                now = now,
+                expectedGenesisDigest = sha256Hex(legacyJws.toByteArray(Charsets.US_ASCII)),
+                expectedRunId = runId,
+            )
+        }
 
         assertThrows(IllegalArgumentException::class.java) {
             PoaVerifierTrust.importTrustProjectionChain(
                 chain = listOf(jwsGap),
                 trustedSigners = verified.trust.trustProjectionSigners,
+                knownStatusRoots = listOf(statusPki.iaca),
                 now = now,
                 priorHead = verified.head,
                 expectedRunId = runId,
@@ -469,6 +575,7 @@ class Round23VerifierRegressionTest {
             PoaVerifierTrust.importTrustProjectionChain(
                 chain = listOf(jwsFork),
                 trustedSigners = verified.trust.trustProjectionSigners,
+                knownStatusRoots = listOf(statusPki.iaca),
                 now = now,
                 priorHead = verified.head,
                 expectedRunId = runId,

@@ -165,7 +165,8 @@ class PidProviderApplication {
             standaloneMobileEnabled = standaloneMobileEnabled,
             standaloneMinimumKeyAssurance = environment["BGOW_PID_MIN_KEY_ASSURANCE"]?.let { minimumAssurance }
                 ?: PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]),
-            pidNonceCallback = pidNonceCallback)
+            pidNonceCallback = pidNonceCallback,
+            requirePidNonceCallback = true)
     }
 
     @Bean
@@ -186,7 +187,7 @@ class PidProviderApplication {
     fun nettyIdleTimeoutCustomizer(): WebServerFactoryCustomizer<NettyReactiveWebServerFactory> =
         WebServerFactoryCustomizer { factory ->
             factory.addServerCustomizers(NettyServerCustomizer { httpServer ->
-                httpServer.idleTimeout(java.time.Duration.ofSeconds(30))
+                installPidH2HeaderOrderRecorder(httpServer.idleTimeout(java.time.Duration.ofSeconds(30)))
             })
         }
 
@@ -205,11 +206,16 @@ class PidProviderApplication {
         required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration")
         .javaMigrations(V6__Encrypt_pid_sagas(sagaCipher())).load()
 
-    private fun configuredPidNonceCallback(environment: Map<String, String>): IssuerNonceCallback? {
-        val callback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank) ?: return null
+    internal fun configuredPidNonceCallback(environment: Map<String, String>): IssuerNonceCallback {
+        val callback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank)
+            ?: error("required environment variable is missing: BGOW_WP_INTERNAL_BASE_URL")
         val secretRaw = environment["BGOW_WP_ISSUER_CALLBACK_SECRET"]?.takeIf(String::isNotBlank)
             ?: error("required environment variable is missing: BGOW_WP_ISSUER_CALLBACK_SECRET")
-        return IssuerNonceCallback(callback, Base64.getUrlDecoder().decode(secretRaw))
+        return IssuerNonceCallback(
+            callback,
+            Base64.getUrlDecoder().decode(secretRaw),
+            internalTlsHttpClientFromEnvironment(environment),
+        )
     }
 
     private fun configuredIssuerNonceTokens(environment: Map<String, String>): IssuerNonceTokens? {
@@ -219,6 +225,7 @@ class PidProviderApplication {
         return IssuerNonceTokens(
             keyPair(prefix), callback,
             callback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) },
+            internalTlsHttpClientFromEnvironment(environment),
         )
     }
 

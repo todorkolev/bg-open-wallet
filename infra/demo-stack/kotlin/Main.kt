@@ -95,7 +95,7 @@ internal fun jws(header: Map<String, Any>, payload: Any, key: KeyPair): String {
 }
 internal fun certificate(
     subject: String, issuer: String, key: KeyPair, signer: KeyPair, serial: Long, ca: Boolean,
-    validFrom: Instant = now.minusSeconds(3600), validUntil: Instant = teardown.plusSeconds(32 * 86_400L),
+    validFrom: Instant = now.minusSeconds(3600), validUntil: Instant = teardown.plusSeconds(33 * 86_400L),
 ): X509Certificate {
     val builder = JcaX509v3CertificateBuilder(
         X500Name("CN=$issuer"), BigInteger.valueOf(serial), Date.from(validFrom),

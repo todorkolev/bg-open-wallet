@@ -15,7 +15,9 @@
 {{- fail "global.ingress.hsmEdge must configure an absolute certificatePath and pkcs11: private key URI under edgeTlsCustody=hsm-edge" }}
 {{- end }}
 {{- end }}
-{{- range $serviceName, $svc := .Values.services }}
+{{- $services := dict -}}
+{{- $_ := include "bg-open-wallet.collectServices" (dict "root" . "out" $services) -}}
+{{- range $serviceName, $svc := $services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
 {{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
 {{- $hosts := $svc.ingress.hosts | default (list $host) }}

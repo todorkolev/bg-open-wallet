@@ -184,10 +184,11 @@ private actor IssuerFixture: WalletHTTPTransport {
         receiptKey = try WalletECDSA.generate()
         signingHistory = try PIDSigningHistory(runID: fixtureRunID, rows: [(PIDSigningHistory.Role.mdoc, mdoc), (.sdJwt, pidSdJwt)].map { role, issuer in
             let spki = issuer.key.publicKey.spkiDER
+            let notBefore = Date(timeIntervalSince1970: floor(issuer.chain.leaf.notBefore.timeIntervalSince1970))
             return PIDSigningHistory.Row(role: role,
                 keyVersionID: role.rawValue + "." + WalletEncoding.base64URL(try WalletCrypto.sha256(spki)),
                 certificateDigest: try WalletEncoding.sha256Hex(issuer.leafDER), spkiDigest: try WalletEncoding.sha256Hex(spki),
-                state: "CURRENT", signingNotBefore: .distantPast, signingNotAfter: .distantFuture)
+                state: "CURRENT", signingNotBefore: role == .mdoc ? notBefore : .distantPast, signingNotAfter: .distantFuture)
         } + [PIDSigningHistory.Row(role: .receipt,
             keyVersionID: LivePIDPairActivation.keyVersionID(for: receiptKey.publicKey.spkiDER),
             certificateDigest: "", spkiDigest: WalletEncoding.sha256Hex(receiptKey.publicKey.spkiDER),
@@ -404,7 +405,14 @@ private actor IssuerFixture: WalletHTTPTransport {
         let status: (Int64, String)? = tamper == .pidStatusMissing ? nil : (1, (statusOriginOverride ?? domains.issuerIdentifier("status")) + "/pid-mdoc/v1/\(fixtureRunID)/list-1")
         let elements = docType == MdocIssuerSignedVerifier.pidDocType
             ? TestMdocIssuer.pidElements : [(DisclosureMinimizer.ageAttribute, Data([0xf5]))]
-        let bytes = try signer.issuerSigned(docType: docType, elements: elements, deviceKey: bound, status: status)
+        let validFrom = Date(timeIntervalSince1970: floor(signer.chain.leaf.notBefore.timeIntervalSince1970))
+        let leafNotAfter = Date(timeIntervalSince1970: floor(signer.chain.leaf.notAfter.timeIntervalSince1970))
+        let rootNotAfter = Date(timeIntervalSince1970: floor(signer.chain.root.notAfter.timeIntervalSince1970))
+        let validUntil = min(validFrom.addingTimeInterval(MdocIssuerSignedVerifier.maxMsoValiditySeconds), min(leafNotAfter, rootNotAfter))
+        let bytes = try signer.issuerSigned(
+            docType: docType, elements: elements, deviceKey: bound,
+            validFrom: validFrom, validUntil: validUntil, status: status
+        )
         pendingPairBatches[fixtureIssuanceID] = PendingPairBatch(
             batchID: fixtureIssuanceID, mdocBytes: bytes, mdocKey: key, sdJwtBytes: nil, sdJwtKey: nil,
             requestID: "act-req-\(batches)", challenge: WalletEncoding.base64URL(Data(repeating: UInt8(batches), count: 32)))
@@ -1291,7 +1299,7 @@ private func authorizedGateway(_ services: OAuthServices, keys: MemoryCredential
         credentialKeys: keys, pidBatchPool: pool, issuerTrustRoots: roots,
         eaaIssuerTrustRoots: eaaRoots ?? roots, pidActivationReceiptKey: services.issuer.receiptKey.publicKey,
         pidSdJwtTrustRoots: [services.issuer.pidSdJwt.rootDER], pidSigningHistory: services.issuer.signingHistory, proofOfAge: proofOfAge,
-        poaIssuerTrust: LivePoaIssuerTrust { encoded, target, _, at in
+        poaIssuerTrust: LivePoaIssuerTrust(plannedTeardown: Date().addingTimeInterval(40 * 86_400)) { encoded, target, _, at in
             try MdocIssuerSignedVerifier.verify(encoded, trustedIssuerRoots: roots,
                 expectedDeviceKey: target, admittedDocTypes: [MdocIssuerSignedVerifier.ageDocType], now: at)
         })

@@ -16,10 +16,12 @@ spec:
     - Ingress
     - Egress
 {{- end }}
-{{- range $serviceName, $svc := .Values.services }}
+{{- $services := dict -}}
+{{- $_ := include "bg-open-wallet.collectServices" (dict "root" . "out" $services) -}}
+{{- range $serviceName, $svc := $services }}
 {{- if $svc.enabled }}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) }}
-{{- $hasIngress := or (and $svc.ingress $svc.ingress.exposed) (and $.Values.global.networkPolicy.monitoringNamespace $hasMetrics) (gt (len ($svc.allowedIngressServices | default list)) 0) }}
+{{- $hasIngress := or (and $svc.ingress $svc.ingress.exposed) (and $.Values.global.networkPolicy.monitoringNamespace $hasMetrics) (gt (len ($svc.allowedIngressServices | default list)) 0) (and $svc.internalPort (gt (len ($svc.allowedInternalIngressServices | default list)) 0)) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -69,6 +71,17 @@ spec:
       ports:
         - protocol: TCP
           port: {{ int $svc.port }}
+    {{- end }}
+    {{- if $svc.internalPort }}
+    {{- range $internalCaller := ($svc.allowedInternalIngressServices | default list) }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $internalCaller) | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ int $svc.internalPort }}
+    {{- end }}
     {{- end }}
   {{- else }}
   ingress: []

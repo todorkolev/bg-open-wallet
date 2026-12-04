@@ -274,21 +274,64 @@ class StatusProfileAndTrustRefreshTest {
     }
 
     @Test
-    fun trustImportUpdatesCrlAndSigningHistoryAndRejectsCrlRollback() {
+    fun trustImportUpdatesCrlAndSigningHistoryAndRejectsCrlRollbackAndLegacyAuthority() {
         val directory = Files.createTempDirectory("verifier-crl").toFile()
         val operator = TestLote.Operator(now)
         val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
         val (reader, _) = provisionReader()
-        val trustList = operator.sign(listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
-            now.minusSeconds(60), now.plusSeconds(86_400), 4)
-        val pin = statusPki.iaca
-        fun configuration() = VerifierTrustConfiguration(directory, reader, loader, { now },
-            packagedTrustList = { trustList }, poaTrust = trust, operatorAnchors = listOf(pin))
-        val status = token(statusList(0)).toString(Charsets.US_ASCII)
-        fun refresh(sequence: Int, crl: ByteArray, signingStart: Instant = now.minusSeconds(600)): String {
+        val trustList = operator.sign(
+            listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
+            now.minusSeconds(60), now.plusSeconds(86_400), 4,
+        )
+        val projKey = TestX509.p256()
+        val timeKey = TestX509.p256()
+        val canonicalIssuer = PoaVerifierTrust.CANONICAL_STATUS_ISSUER
+        val canonicalStatusUri = "$canonicalIssuer/poa/v1/$poaTestRun/list-7"
+        val proj0 = canonicalProjectionJws(
+            signer = projKey, sequence = 0, previousDigest = "0".repeat(64),
+            issuedAt = now.minusSeconds(300), docSigningStart = now.minusSeconds(30),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val genesisDigest = sha256Hex(proj0.toByteArray(Charsets.US_ASCII))
+        val proj1 = canonicalProjectionJws(
+            signer = projKey, sequence = 1, previousDigest = genesisDigest,
+            issuedAt = now.minusSeconds(120), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val digest1 = sha256Hex(proj1.toByteArray(Charsets.US_ASCII))
+        val proj2 = canonicalProjectionJws(
+            signer = projKey, sequence = 2, previousDigest = digest1,
+            issuedAt = now.minusSeconds(60), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val initialTrust = PoaVerifierTrust(
+            runId = poaTestRun,
+            statusIssuer = canonicalIssuer,
+            statusRoots = listOf(statusPki.iaca),
+            signingHistory = emptyList(),
+            documentSignerCrl = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCRL(poaTestCrl(issuer, now, number = 0).inputStream()) as java.security.cert.X509CRL,
+            trustProjectionSigners = listOf(
+                PoaVerifierTrust.TrustProjectionSigner(
+                    kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey.public.encoded),
+                    publicKey = projKey.public,
+                    state = "CURRENT",
+                    signingNotBefore = now.minusSeconds(3_600),
+                    signingNotAfter = now.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            initialTrustProjectionDigest = genesisDigest,
+        )
+        fun configuration() = VerifierTrustConfiguration(
+            directory, reader, loader, { now },
+            packagedTrustList = { trustList }, poaTrust = initialTrust, operatorAnchors = listOf(statusPki.iaca),
+        )
+        val status = token(statusList(0), issuerOrigin = canonicalIssuer, uri = canonicalStatusUri).toString(Charsets.US_ASCII)
+        // Finding #5: legacy bgow-verifier-poa-trust+jwt LoTE-operator trust refresh MUST be rejected!
+        fun legacyRefresh(sequence: Int, crl: ByteArray): String {
             val url = Base64.getUrlEncoder().withoutPadding()
             val header = url.encodeToString("""{"alg":"ES256","typ":"bgow-verifier-poa-trust+jwt"}""".toByteArray())
-            val projection = poaTestProjection(issuer, statusPki, statusIssuer, now, signingStart).replace("\"", "\\\"")
+            val projection = poaTestProjection(issuer, statusPki, canonicalIssuer, now).replace("\"", "\\\"")
             val payload = url.encodeToString("""{"sequence":$sequence,"projection":"$projection","document_signer_crl":"${Base64.getEncoder().encodeToString(crl)}"}""".toByteArray())
             val input = "$header.$payload"
             val signature = Signature.getInstance("SHA256withECDSA").run {
@@ -300,26 +343,192 @@ class StatusProfileAndTrustRefreshTest {
         }
         try {
             val first = configuration()
-            assertThrows(IllegalArgumentException::class.java) { first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = null))) }
-            assertThrows(IllegalArgumentException::class.java) { first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = 1, point = "$poaCrlPoint.other"))) }
-            first.importStatusBundle(refresh(1, poaTestCrl(issuer, now, number = 2), signingStart = now.minusSeconds(30)))
+            assertThrows(IllegalArgumentException::class.java) {
+                first.importStatusBundle(legacyRefresh(1, poaTestCrl(issuer, now, number = 1)))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                first.importStatusBundle("poa-trust-projection $proj0\n$status", poaTestCrl(issuer, now, number = null))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                first.importStatusBundle("poa-trust-projection $proj0\n$status", poaTestCrl(issuer, now, number = 1, point = "$poaCrlPoint.other"))
+            }
+            first.importStatusBundle("poa-trust-projection $proj0\n$status", poaTestCrl(issuer, now, number = 2))
             val device = TestX509.p256()
-            val document = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, 9L to statusUri)
+            val document = credential(device, DisclosureMinimizer.AGE_DOCUMENT_TYPE, 9L to canonicalStatusUri)
             present(document, device) { session, payload, transcript ->
                 session.documentTrustSource = { first.poaTrust }
-                val checker = offlineChecker(token(statusList(0)))
-                first.importStatusBundle(refresh(2, poaTestCrl(issuer, now, number = 3)))
+                val checker = OfflineTokenStatusListChecker({ first.poaTrust }) {
+                    VerifierStatusListBundle.parse(status)
+                }
+                first.importStatusBundle("poa-trust-projection $proj1\n$status", poaTestCrl(issuer, now, number = 3))
                 assertEquals(CheckOutcome.Verified(true), session.verifyProximityResponse(payload, transcript, statusChecker = checker).outcome)
-                first.importStatusBundle(refresh(3, poaTestCrl(issuer, now, number = 4, revoked = true)))
-                assertEquals(CheckOutcome.Refused(RefusalCode.CREDENTIAL_REVOKED),
-                    session.verifyProximityResponse(payload, transcript, statusChecker = checker).outcome)
+                first.importStatusBundle("poa-trust-projection $proj2\n$status", poaTestCrl(issuer, now, number = 4, revoked = true))
+                assertEquals(
+                    CheckOutcome.Refused(RefusalCode.CREDENTIAL_REVOKED),
+                    session.verifyProximityResponse(payload, transcript, statusChecker = checker).outcome,
+                )
             }
             val reopened = configuration()
             val latest = requireNotNull(reopened.poaTrust)
             assertEquals(4L, latest.crlHead(listOf(issuer.iaca), now).number.toLong())
-            assertThrows(bg.openwallet.verifier.proximity.CredentialRevoked::class.java) { latest.requireDocumentSigner(issuer.ds, issuer.iaca, now.minusSeconds(60), now) }
-            assertThrows(IllegalArgumentException::class.java) { reopened.importStatusBundle(refresh(2, poaTestCrl(issuer, now, number = 1))) }
+            assertThrows(bg.openwallet.verifier.proximity.CredentialRevoked::class.java) {
+                latest.requireDocumentSigner(issuer.ds, issuer.iaca, now.minusSeconds(60), now)
+            }
+            val proj3 = canonicalProjectionJws(
+                signer = projKey, sequence = 3, previousDigest = sha256Hex(proj2.toByteArray(Charsets.US_ASCII)),
+                issuedAt = now.minusSeconds(30), docSigningStart = now.minusSeconds(600),
+                timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                reopened.importStatusBundle("poa-trust-projection $proj3\n$status", poaTestCrl(issuer, now, number = 1))
+            }
             assertEquals(4L, reopened.poaTrust?.crlHead(listOf(issuer.iaca), now)?.number?.toLong())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun round24Findings7_8_9_atomicImportExpiryAcrossLifetimeAndRestartAndTrustedTimeSignerSync() {
+        val directory = Files.createTempDirectory("verifier-round24").toFile()
+        val operator = TestLote.Operator(now)
+        val (reader, _) = provisionReader()
+        val projKey = TestX509.p256()
+        val timeKeyA = TestX509.p256()
+        val timeKeyB = TestX509.p256()
+        val canonicalIssuer = PoaVerifierTrust.CANONICAL_STATUS_ISSUER
+        val canonicalStatusUri = "$canonicalIssuer/poa/v1/$poaTestRun/list-7"
+
+        var currentClock = now
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { currentClock })
+        val trustList = operator.sign(
+            listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
+            now.minusSeconds(60), now.plusSeconds(86_400 * 10L), 4,
+        )
+
+        val proj0 = canonicalProjectionJws(
+            signer = projKey, sequence = 0, previousDigest = "0".repeat(64),
+            issuedAt = now.minusSeconds(300), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKeyA, "CURRENT", 1)),
+        )
+        val d0 = sha256Hex(proj0.toByteArray(Charsets.US_ASCII))
+        val proj1 = canonicalProjectionJws(
+            signer = projKey, sequence = 1, previousDigest = d0,
+            issuedAt = now.minusSeconds(120), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKeyA, "REVOKED", 1), Triple(timeKeyB, "CURRENT", 2)),
+        )
+        val d1 = sha256Hex(proj1.toByteArray(Charsets.US_ASCII))
+        // Recovery projection after proj1 expires (>24h later)
+        val recoveryNow = now.plusSeconds(86_400 + 600)
+        val proj2 = canonicalProjectionJws(
+            signer = projKey, sequence = 2, previousDigest = d1,
+            issuedAt = recoveryNow.minusSeconds(60), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKeyA, "REVOKED", 1), Triple(timeKeyB, "CURRENT", 2)),
+        )
+
+        // Seed trustedTime with timeKeyA
+        val b64Url = Base64.getUrlEncoder().withoutPadding()
+        fun signTime(pair: KeyPair, type: String, payload: String): String {
+            val kid = bg.openwallet.verifier.proximity.VerifierTrustedTime.keyVersion(pair.public as ECPublicKey)
+            val header = """{"alg":"ES256","kid":"$kid","typ":"application/vnd.bg-open-wallet.trusted-time-$type.v1+jws"}"""
+            val input = "${b64Url.encodeToString(header.toByteArray())}.${b64Url.encodeToString(payload.toByteArray())}"
+            val sig = TestX509.derToP1363(
+                Signature.getInstance("SHA256withECDSA").run {
+                    initSign(pair.private)
+                    update(input.toByteArray(Charsets.US_ASCII))
+                    sign()
+                },
+                normalizeLowS = true,
+            )
+            return "$input.${b64Url.encodeToString(sig)}"
+        }
+        val anchor0 = signTime(
+            timeKeyA, "anchor",
+            """{"expires_at":"${now.plusSeconds(86_400)}","issued_at":"$now","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","sequence":0}""",
+        )
+        val anchorDigest0 = sha256Hex(anchor0.toByteArray(Charsets.US_ASCII))
+        var monoTick = 10_000L
+        val trustedTime = bg.openwallet.verifier.proximity.VerifierTrustedTime(
+            runId = poaTestRun,
+            signers = listOf(
+                bg.openwallet.verifier.proximity.TrustedTimeSigner(
+                    publicKey = timeKeyA.public as ECPublicKey,
+                    state = bg.openwallet.verifier.proximity.TrustedTimeSigner.STATE_CURRENT,
+                    signingNotBefore = now.minusSeconds(3_600),
+                    signingNotAfter = now.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            genesisDigest = anchorDigest0,
+            monotonicMillis = { monoTick },
+        )
+        trustedTime.captureChain(listOf(anchor0))
+        val req0 = trustedTime.begin()
+        val ch0 = Regex(""""client_challenge":"([^"]+)"""").find(req0.toString(Charsets.UTF_8))!!.groupValues[1]
+        trustedTime.accept(
+            signTime(
+                timeKeyA, "refresh-proof",
+                """{"anchor_digest":"$anchorDigest0","anchor_sequence":0,"client_challenge":"$ch0","expires_at":"${now.plusSeconds(60)}","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","server_time":"$now"}""",
+            ),
+        )
+        assertEquals(now, trustedTime.now())
+
+        val packagedTrust = PoaVerifierTrust(
+            runId = poaTestRun,
+            statusIssuer = canonicalIssuer,
+            statusRoots = listOf(statusPki.iaca),
+            signingHistory = emptyList(),
+            documentSignerCrl = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCRL(poaTestCrl(issuer, now, number = 0).inputStream()) as java.security.cert.X509CRL,
+            trustProjectionSigners = listOf(
+                PoaVerifierTrust.TrustProjectionSigner(
+                    kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey.public.encoded),
+                    publicKey = projKey.public,
+                    state = "CURRENT",
+                    signingNotBefore = now.minusSeconds(3_600),
+                    signingNotAfter = now.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            initialTrustProjectionDigest = d0,
+        )
+        fun config() = VerifierTrustConfiguration(
+            directory = directory, reader = reader, loader = loader, clock = { currentClock },
+            packagedTrustList = { trustList }, poaTrust = packagedTrust, trustedTime = trustedTime,
+        )
+
+        val validStatus0 = token(statusList(0), iat = now.minusSeconds(60), issuerOrigin = canonicalIssuer, uri = canonicalStatusUri).toString(Charsets.US_ASCII)
+        val tamperedStatus = token(statusList(0), iat = now.minusSeconds(30), tamper = true, issuerOrigin = canonicalIssuer, uri = canonicalStatusUri).toString(Charsets.US_ASCII)
+        val validStatus1 = token(statusList(0), iat = now.minusSeconds(20), issuerOrigin = canonicalIssuer, uri = canonicalStatusUri).toString(Charsets.US_ASCII)
+        try {
+            val cfg = config()
+            // Commit genesis projection (seq 0) + status
+            cfg.importStatusBundle("poa-trust-projection $proj0\n$validStatus0")
+            assertEquals(0L, cfg.currentTrustProjection()?.head?.sequence)
+
+            // Finding #7: valid proj1 paired with REJECTED status MUST NOT advance trust head or revoke trustedTime!
+            assertThrows(RuntimeException::class.java) {
+                cfg.importStatusBundle("poa-trust-projection $proj1\n$tamperedStatus")
+            }
+            assertEquals(0L, cfg.currentTrustProjection()?.head?.sequence)
+            assertEquals(now, trustedTime.now())
+
+            // Finding #9: committing valid proj1 + validStatus1 revokes timeKeyA -> trustedTime.now() immediately becomes null!
+            cfg.importStatusBundle("poa-trust-projection $proj1\n$validStatus1")
+            assertEquals(1L, cfg.currentTrustProjection()?.head?.sequence)
+            assertNull(trustedTime.now())
+
+            // Finding #8 (in-process): advance clock past proj1.expiresAt -> currentTrustProjection() and poaTrust MUST become null (never cached forever, never falling back to packagedTrust)!
+            currentClock = recoveryNow
+            assertNull(cfg.currentTrustProjection())
+            assertNull(cfg.poaTrust)
+
+            // Finding #8 (across restart): reopen from disk while expired -> MUST remain null (no fallback to packagedTrust), yet retain expired seq=1 head to authenticate valid seq=2 recovery!
+            val reopened = config()
+            assertNull(reopened.currentTrustProjection())
+            assertNull(reopened.poaTrust)
+            val recoveryStatus = token(statusList(0), iat = recoveryNow.minusSeconds(60), issuerOrigin = canonicalIssuer, uri = canonicalStatusUri).toString(Charsets.US_ASCII)
+            reopened.importStatusBundle("poa-trust-projection $proj2\n$recoveryStatus", poaTestCrl(issuer, recoveryNow, number = 1))
+            assertEquals(2L, reopened.currentTrustProjection()?.head?.sequence)
+            assertNotNull(reopened.poaTrust)
         } finally {
             directory.deleteRecursively()
         }
@@ -454,6 +663,64 @@ class StatusProfileAndTrustRefreshTest {
         assertTrue("the response reached the verifier", delivered)
     }
 
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun p256JwkJson(pub: PublicKey): String {
+        val ec = pub as ECPublicKey
+        val b64 = Base64.getUrlEncoder().withoutPadding()
+        fun coord(v: java.math.BigInteger): String {
+            val raw = v.toByteArray()
+            val fixed = ByteArray(32)
+            val srcPos = maxOf(0, raw.size - 32)
+            val len = minOf(32, raw.size)
+            System.arraycopy(raw, srcPos, fixed, 32 - len, len)
+            return b64.encodeToString(fixed)
+        }
+        return """{"crv":"P-256","kty":"EC","x":"${coord(ec.w.affineX)}","y":"${coord(ec.w.affineY)}"}"""
+    }
+
+    private fun canonicalProjectionJws(
+        signer: KeyPair,
+        sequence: Long,
+        previousDigest: String,
+        issuedAt: Instant,
+        docSigningStart: Instant,
+        timeSigners: List<Triple<KeyPair, String, Int>>,
+    ): String {
+        val b64Url = Base64.getUrlEncoder().withoutPadding()
+        fun row(logicalId: String, pub: PublicKey, certDer: ByteArray?, state: String, seq: Int, artifacts: List<String>, purpose: String, from: Instant = now.minusSeconds(3_600)): String {
+            val kid = PoaVerifierTrust.keyVersion(logicalId, pub.encoded)
+            val certSha = certDer?.let(::sha256Hex) ?: "NONE"
+            val until = now.plusSeconds(86_400 * 30L)
+            return """{"activation_sequence":$seq,"algorithm":"ES256","artifact_ids":[${artifacts.sorted().joinToString(",") { "\"$it\"" }}],"certificate_der_sha256":"$certSha","key_version_id":"$kid","logical_key_id":"$logicalId","public_jwk":${p256JwkJson(pub)},"purpose":"$purpose","signing_not_after":"$until","signing_not_before":"$from","spki_sha256":"${sha256Hex(pub.encoded)}","state":"$state","valid_from":"$from","valid_until":"$until"}"""
+        }
+        val docRow = row(PoaVerifierTrust.DOCUMENT_SIGNER, issuer.ds.publicKey, issuer.ds.encoded, "CURRENT", 1, listOf("CREDENTIAL_PROOF_OF_AGE_MDOC_ISSUER_AUTH"), "VERIFY_PROOF_OF_AGE_MDOC_ISSUER_AUTH", from = docSigningStart)
+        val statusRow = row(PoaVerifierTrust.STATUS_SIGNER, statusPki.ds.publicKey, statusPki.ds.encoded, "CURRENT", 1, listOf("STATUS_PROOF_OF_AGE_TOKEN_STATUS_LIST_JWT"), "VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT")
+        val projRow = row(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, signer.public, null, "CURRENT", 1, listOf("PROJECTION_TRUST"), "SIGN_TRUST_PROJECTION")
+        val timeRows = timeSigners.map { (kp, state, seq) ->
+            row(PoaVerifierTrust.TRUSTED_TIME_SIGNER, kp.public, null, state, seq, listOf("CONTROL_TRUSTED_TIME_REFRESH_PROOF", "TRUSTED_TIME_SIGNED_ANCHOR"), "SIGN_TRUSTED_TIME")
+        }
+        val statusRootKid = PoaVerifierTrust.keyVersion("status-root-ca", statusPki.iaca.publicKey.encoded)
+        val statusDomain = """{"leaf_records":[],"purposes":["VERIFY_PROOF_OF_AGE_STATUS_LIST_JWT"],"root_artifact_id":"ROOT_TOKEN_STATUS_LIST_CA_CERTIFICATE","root_der_sha256":"${sha256Hex(statusPki.iaca.encoded)}","root_key_version_id":"$statusRootKid","root_logical_key_id":"status-root-ca","root_spki_sha256":"${sha256Hex(statusPki.iaca.publicKey.encoded)}","status":"CURRENT","trust_domain_id":"TOKEN_STATUS_LISTS","valid_from":"${statusPki.iaca.notBefore.toInstant()}","valid_until":"${statusPki.iaca.notAfter.toInstant()}"}"""
+        val history = (listOf(docRow, statusRow, projRow) + timeRows).joinToString(",")
+        val payloadObj = """{"bootstrap_digest":"${"a".repeat(64)}","final_teardown_publication":"NONE","key_history":[$history],"profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","schema_version":1,"trust_domains":[$statusDomain]}"""
+        val payloadDigest = sha256Hex(payloadObj.toByteArray(Charsets.UTF_8))
+        val envelope = """{"expires_at":"${issuedAt.plusSeconds(86_400)}","issued_at":"$issuedAt","payload":$payloadObj,"payload_digest":"$payloadDigest","previous_digest":"$previousDigest","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","sequence":$sequence}"""
+        val kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, signer.public.encoded)
+        val header = """{"alg":"ES256","kid":"$kid","typ":"${PoaVerifierTrust.TRUST_PROJECTION_TYP}"}"""
+        val input = "${b64Url.encodeToString(header.toByteArray())}.${b64Url.encodeToString(envelope.toByteArray())}"
+        val sig = TestX509.derToP1363(
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(signer.private)
+                update(input.toByteArray(Charsets.US_ASCII))
+                sign()
+            },
+            normalizeLowS = true,
+        )
+        return "$input.${b64Url.encodeToString(sig)}"
+    }
+
     private fun token(
         list: ByteArray,
         iat: Instant = now.minusSeconds(60),
@@ -463,12 +730,13 @@ class StatusProfileAndTrustRefreshTest {
         bits: Int = 1,
         uri: String = statusUri,
         extension: Boolean = false,
+        issuerOrigin: String = statusIssuer,
     ): ByteArray {
         val b64 = Base64.getUrlEncoder().withoutPadding()
         val kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.STATUS_SIGNER, pki.ds.publicKey.encoded)
         val header = """{"alg":"ES256","kid":"$kid","typ":"statuslist+jwt","x5c":["${Base64.getEncoder().encodeToString(pki.ds.encoded)}"]}"""
         val extensionField = if (extension) ""","extension":{"ratio":0.25,"values":[1e+12,-2.5E-7]}""" else ""
-        val payload = """{"exp":${exp.epochSecond},"iat":${iat.epochSecond},"iss":"$statusIssuer","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","status_list":{"bits":$bits,"lst":"${b64.encodeToString(zlib(list))}"$extensionField},"sub":"$uri","ttl":900}"""
+        val payload = """{"exp":${exp.epochSecond},"iat":${iat.epochSecond},"iss":"$issuerOrigin","profile_id":"onboarding-synthetic-v1","run_id":"$poaTestRun","status_list":{"bits":$bits,"lst":"${b64.encodeToString(zlib(list))}"$extensionField},"sub":"$uri","ttl":900}"""
         val input = b64.encodeToString(header.toByteArray()) + "." + b64.encodeToString(payload.toByteArray())
         val der = Signature.getInstance("SHA256withECDSA").run {
             initSign(pki.dsKey.private)

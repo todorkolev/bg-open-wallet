@@ -86,13 +86,15 @@ class StatusServiceConfiguration {
         inputs: StatusRuntimeInputs,
         chain: PairSnapshotChain,
         seal: PrivateOperationSeal,
+        walletLists: WalletStatusListService,
     ): SmartInitializingSingleton = SmartInitializingSingleton {
         val heartbeat = inputs.heartbeatPublisher as? ProductionPairSnapshotHeartbeat ?: return@SmartInitializingSingleton
         heartbeat.bind(chain, seal)
         inputs.pidSnapshotGenesis?.install(chain, inputs.objectStore)
         val now = inputs.clock.instant()
         if (!now.isBefore(inputs.runStart) && now.isBefore(inputs.plannedTeardown) && seal.isOpen()) {
-            heartbeat.ensureGenesisPoaList(inputs.runStart)
+            walletLists.ensureGenesisLayouts()
+            heartbeat.ensureGenesisPoaList(now)
             heartbeat.publishGenesisIfAbsent(now)
         }
     }
@@ -125,9 +127,26 @@ class StatusServiceConfiguration {
         inputs: StatusRuntimeInputs,
         databaseClient: DatabaseClient,
         walletLists: WalletStatusListService,
+        pidStatusListReader: PidStatusListReader,
         seal: PrivateOperationSeal,
     ): StatusHttpHandler {
-        val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, databaseClient)
+        val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, databaseClient) { statusType, listUri ->
+            when (statusType) {
+                StatusListType.PID_MDOC.name -> runCatching {
+                    pidStatusListReader.loadPairSnapshot(inputs.runId, listOf(listUri), emptyList()).mdoc[listUri]?.finalLayout()
+                }.getOrNull()
+                StatusListType.PID_SD_JWT_VC.name -> runCatching {
+                    pidStatusListReader.loadPairSnapshot(inputs.runId, emptyList(), listOf(listUri)).sdJwt[listUri]?.finalLayout()
+                }.getOrNull()
+                StatusListType.WIA_CLIENT_STATUS.name -> runCatching {
+                    walletLists.reconstructLayout(StatusListType.WIA_CLIENT_STATUS, listUri)
+                }.getOrNull()
+                StatusListType.KA_KEY_STORAGE_STATUS.name -> runCatching {
+                    walletLists.reconstructLayout(StatusListType.KA_KEY_STORAGE_STATUS, listUri)
+                }.getOrNull()
+                else -> null
+            }
+        }
         return StatusHttpHandler(
             chain, inputs.runId, inputs.objectStore, inputs.issuer, inputs.clock, inputs.plannedTeardown,
             finalReader, walletLists, seal, inputs.finalTrustCommitted,
@@ -173,7 +192,7 @@ class StatusServiceConfiguration {
     @Bean fun nettyIdleTimeoutCustomizer(): WebServerFactoryCustomizer<NettyReactiveWebServerFactory> =
         WebServerFactoryCustomizer { factory ->
             factory.addServerCustomizers(NettyServerCustomizer { httpServer ->
-                httpServer.idleTimeout(Duration.ofSeconds(30))
+                installStatusH2HeaderOrderRecorder(httpServer.idleTimeout(Duration.ofSeconds(30)))
             })
         }
 
@@ -196,7 +215,17 @@ class StatusServiceConfiguration {
                 finalizeProductionStatus(inputs, persistence, seal, production, walletLists, coverage)
             }
         } else null
-        return StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal, inputs.plannedTeardown, finalize)
+        val onRunOpen: ((Instant) -> Unit)? = production?.let { prod ->
+            { openedAt ->
+                walletLists.ensureGenesisLayouts()
+                prod.ensureGenesisPoaList(openedAt)
+                prod.publishGenesisIfAbsent(openedAt)
+            }
+        }
+        return StatusHeartbeat(
+            chain, inputs.heartbeatPublisher, inputs.clock, seal, inputs.plannedTeardown, finalize,
+            runStart = inputs.runStart, onRunOpen = onRunOpen,
+        )
     }
 
     @Bean fun lifecycleCascade(
@@ -238,14 +267,18 @@ class StatusHeartbeat(
     private val seal: PrivateOperationSeal,
     private val plannedTeardown: Instant? = null,
     private val finalize: (() -> Unit)? = null,
+    private val runStart: Instant? = null,
+    private val onRunOpen: ((Instant) -> Unit)? = null,
 ) {
     private var retryNotBefore: Instant? = null
     private var consecutiveConflicts = 0
     private var finalizationComplete = false
+    private var runOpened = false
 
     @Scheduled(fixedDelay = 250)
     fun observeDue() = synchronized(chain) {
         val now = clock.instant()
+        if (runStart != null && now.isBefore(runStart)) return@synchronized
         if (plannedTeardown != null && !now.isBefore(plannedTeardown)) {
             seal.seal()
             if (!finalizationComplete && now.isBefore(plannedTeardown.plus(Duration.ofDays(31)))) {
@@ -259,6 +292,10 @@ class StatusHeartbeat(
             return@synchronized
         }
         if (!seal.isOpen()) return@synchronized
+        if (!runOpened && onRunOpen != null) {
+            onRunOpen.invoke(now)
+            runOpened = true
+        }
         if (retryNotBefore?.let(now::isBefore) == true || (!chain.heartbeatDue() && !publisher.hasPendingChanges())) return@synchronized
         try {
             seal.withOpenPublication { publisher.publish(now) }

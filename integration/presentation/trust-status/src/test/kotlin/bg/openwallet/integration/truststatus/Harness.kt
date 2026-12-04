@@ -306,7 +306,7 @@ internal fun statusPairFixture(
     val head = snapshotPublisher.publish(at, listOf(mdocPublished), listOf(sdPublished), null)
     val mdocRows = listOf(SnapshotListRow(mdocPublished.uri, digest(mdocPublished.compact.bytes())))
     val sdRows = listOf(SnapshotListRow(sdPublished.uri, digest(sdPublished.compact.bytes())))
-    val consumer = PidSnapshotConsumer(PROFILE_ID, runId, signer, store, clock)
+    val consumer = PidSnapshotConsumer(PROFILE_ID, runId, signer, store, clock, digest(head.compact.bytes()))
     check(consumer.stageAndCommit(head, mdocRows, sdRows))
     return StatusPairFixture(signer, publisher, chain, handler, store, mdoc, sd, mdocPublished, sdPublished, head, consumer, mdocRows, sdRows)
 }

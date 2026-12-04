@@ -379,7 +379,8 @@ class VerifiedHttpStatusListReader internal constructor(
         if (text("iss") != issuer || text("sub") != listUri ||
             text("profile_id") != profileId || text("run_id") != runId ||
             payload["ttl"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() != STATUS_TTL_SECONDS ||
-            exp <= now || exp <= iat || iat < now - STATUS_EXPIRY_SECONDS || iat > now + CLOCK_SKEW_SECONDS ||
+            exp <= now || exp <= iat || exp - iat != STATUS_EXPIRY_SECONDS ||
+            iat < now - STATUS_EXPIRY_SECONDS || iat > now + CLOCK_SKEW_SECONDS ||
             list == null || !list.isObject || list.propertyNames().toSet() != setOf("bits", "lst")
         ) return null
         val issuedAt = Instant.ofEpochSecond(iat)
@@ -399,7 +400,7 @@ class VerifiedHttpStatusListReader internal constructor(
     }
 
     internal companion object {
-        private const val MAX_STATUS_LIST_BYTES = 1_048_576
+        private const val MAX_STATUS_LIST_BYTES = 262_144
         private const val CLOCK_SKEW_SECONDS = 300L
         private val FETCH_DEADLINE: Duration = Duration.ofSeconds(10)
 
@@ -408,8 +409,16 @@ class VerifiedHttpStatusListReader internal constructor(
             val request = HttpRequest.newBuilder(uri).timeout(deadline).header("Accept", "application/statuslist+jwt").GET().build()
             val task = FutureTask {
                 val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+                val contentTypes = response.headers().allValues("content-type")
+                if (response.statusCode() != 200 ||
+                    contentTypes.size != 1 ||
+                    contentTypes.single().trim() != "application/statuslist+jwt"
+                ) {
+                    runCatching { response.body().close() }
+                    return@FutureTask null
+                }
                 val body = response.body().use { it.readNBytes(MAX_STATUS_LIST_BYTES + 1) }
-                body.takeIf { response.statusCode() == 200 && it.size <= MAX_STATUS_LIST_BYTES }
+                body.takeIf { it.size in 1..MAX_STATUS_LIST_BYTES }
             }
             Thread.ofVirtual().start(task)
             return try {
@@ -549,8 +558,12 @@ class ProductionPairSnapshotHeartbeat(
         bound?.poaLists?.ensureGenesisList(at)
     }
 
-    internal fun finalPoaSources(genesisAt: Instant? = null): List<StatusListSource> =
-        bound?.poaLists?.sources(genesisAt).orEmpty()
+    internal fun finalPoaSources(): List<StatusListSource> {
+        val poaLists = bound?.poaLists ?: return emptyList()
+        val sources = poaLists.sources()
+        if (sources.isEmpty()) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        return sources
+    }
 
     internal fun finalPidSources(): List<StatusListSource> {
         val pair = pidLists.loadPairSnapshot(runId, mdocUris, sdJwtUris)
@@ -588,7 +601,10 @@ class ProductionPairSnapshotHeartbeat(
                 outboxWatermark = pairSnapshot.outboxWatermark,
             )
         }
-        target.poaLists?.publishAll(at)
+        target.poaLists?.let { poa ->
+            poa.ensureGenesisList(at)
+            poa.publishAll(at)
+        }
     }
 
     private fun headMissingPublishedObjects(head: PairSnapshotHead, isFinal: Boolean): Boolean {
@@ -692,6 +708,58 @@ class WalletStatusListService(
         }
     }
 
+    /** Eagerly materializes the immutable genesis list-1 decoy layout files for both WIA and KA before admission. */
+    fun ensureGenesisLayouts() {
+        val dir = layoutDirectory ?: return
+        if (!seal.isOpen()) return
+        val random = java.security.SecureRandom()
+        for (type in listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS)) {
+            val kind = if (type == StatusListType.WIA_CLIENT_STATUS) "WIA" else "KA"
+            val uri = "${issuer.trimEnd('/')}/${kind.lowercase()}/v1/$runId/list-1"
+            if (loadFromStatusDatabase(type, uri) != null) continue
+            val digest = sha256Hex(uri.toByteArray(Charsets.UTF_8))
+            val path = dir.resolve(".${kind.lowercase()}-$digest-layout")
+            if (Files.isRegularFile(path)) continue
+            val decoys = java.util.BitSet(STATUS_ENTRY_COUNT)
+            val eligible = IntArray(STATUS_ENTRY_COUNT) { it }
+            for (i in 0 until STATUS_DECOY_COUNT) {
+                val pick = i + random.nextInt(STATUS_ENTRY_COUNT - i)
+                val chosen = eligible[pick]
+                eligible[pick] = eligible[i]
+                eligible[i] = chosen
+                decoys.set(chosen)
+            }
+            Files.createDirectories(dir)
+            val staged = Files.createTempFile(dir, ".wallet-status-", ".tmp")
+            try {
+                Files.write(staged, decoys.toByteArray().copyOf(STATUS_ENTRY_COUNT / 8))
+                java.nio.channels.FileChannel.open(staged, java.nio.file.StandardOpenOption.WRITE).use { it.force(true) }
+                try {
+                    Files.createLink(path, staged)
+                } catch (_: java.nio.file.FileAlreadyExistsException) {
+                    // Another process won the immutable genesis layout race.
+                }
+                java.nio.channels.FileChannel.open(dir, java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }
+    }
+
+    /** Returns the last committed pre-teardown ordinary status list without signing a new one. */
+    fun loadLastPublishedOrdinary(type: StatusListType, uri: String): PublishedStatusList? {
+        val cached = publicationHeads?.load(type, uri) ?: cache[uri] ?: return null
+        return cached.published
+    }
+
+    internal fun reconstructLayout(type: StatusListType, uri: String): FinalListLayout? {
+        val list = loadFromStatusDatabase(type, uri)
+            ?: loadFromWalletDatabase(type, uri, uri.substringAfterLast('/'))
+            ?: loadGenesisFromLayoutDirectory(type, uri, uri.substringAfterLast('/'))
+            ?: return null
+        return list.finalLayout()
+    }
+
     internal fun finalSources(): List<StatusListSource> = signerByType.keys.flatMap { type ->
         val kind = if (type == StatusListType.WIA_CLIENT_STATUS) "WIA" else "KA"
         val prefix = "${issuer.trimEnd('/')}/${kind.lowercase()}/v1/$runId/"
@@ -704,11 +772,26 @@ class WalletStatusListService(
         )?.bind("kind", kind)?.bind("prefix", prefix)
             ?.map { row, _ -> row.get("list_uri", String::class.java)!! }?.all()?.collectList()?.block().orEmpty()
         (statusUris + walletUris + "${prefix}list-1").distinct().sorted().map { uri ->
+            val listId = uri.substringAfterLast('/')
             val list = loadFromStatusDatabase(type, uri)
-                ?: loadFromWalletDatabase(type, uri, uri.substringAfterLast('/'))
+                ?: loadFromWalletDatabase(type, uri, listId)
+                ?: loadGenesisFromLayoutDirectory(type, uri, listId)
                 ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
             StatusListSource(list, uri)
         }
+    }
+
+    private fun loadGenesisFromLayoutDirectory(type: StatusListType, uri: String, listId: String): StatusList? {
+        if (listId != "list-1" || layoutDirectory == null) return null
+        val kind = if (type == StatusListType.WIA_CLIENT_STATUS) "WIA" else "KA"
+        val decoys = resolveWalletDecoys(kind, uri, emptySet())
+        val states = Array(STATUS_ENTRY_COUNT) { index ->
+            if (decoys[index]) IndexState.RESERVED_DECOY else IndexState.UNUSED_ALLOCATABLE
+        }
+        val values = IntArray(STATUS_ENTRY_COUNT) { index ->
+            if (decoys[index]) StatusCode.INVALID.code else StatusCode.VALID.code
+        }
+        return StatusList.restoreOneBit(uri, type, states, values, 0, false)
     }
 
     private fun loadFromStatusDatabase(type: StatusListType, uri: String): StatusList? {

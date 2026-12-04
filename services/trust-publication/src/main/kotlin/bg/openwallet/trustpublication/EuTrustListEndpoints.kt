@@ -53,6 +53,18 @@ data class EuTrustListSettings(
         const val PROPERTY_CACHE_TTL: String = "bgow.trust.eu-lotl.cache-ttl"
         const val PROPERTY_SEQUENCE_STORE_FILE: String = "bgow.trust.eu-lotl.sequence-store-file"
         const val PROPERTY_SEQUENCE_STORE_INITIALIZE: String = "bgow.trust.eu-lotl.sequence-store-initialize"
+        const val PROPERTY_RESTRICTED_EGRESS_WORKER: String = "bgow.trust.eu-lotl.restricted-egress-worker"
+
+        /**
+         * Returns settings ONLY when running in an explicit separately deployed restricted-egress
+         * EU trust-list worker process. Synthetic read-API and active publisher modes never enable
+         * live external EU LOTL retrieval.
+         */
+        fun fromRestrictedEgressWorkerProperties(property: (String) -> String?): EuTrustListSettings? {
+            if (property(PROPERTY_RESTRICTED_EGRESS_WORKER)?.trim() != "true") return null
+            if (property("bgow.trust.mode")?.trim()?.lowercase() != "eu-lotl-worker") return null
+            return fromProperties(property)
+        }
 
         /** Returns `null` (endpoints answer 503) unless both the OJ URL and the OJ certificate bundle are configured. */
         fun fromProperties(property: (String) -> String?): EuTrustListSettings? {
@@ -262,11 +274,20 @@ class EuTrustListService(
             current.certificatesDer.map { it.toList() }.toSet() == cachedSigners
     }
 
-    private companion object {
-        const val LOTL_KEY = "EU-LOTL"
-        const val MAX_BACKOFF_DOUBLINGS = 20
-        const val SHARED_WAIT_SECONDS = 120L
-        val TERRITORY = Regex("^[A-Z]{2}$")
+    companion object {
+        private const val LOTL_KEY = "EU-LOTL"
+        private const val MAX_BACKOFF_DOUBLINGS = 20
+        private const val SHARED_WAIT_SECONDS = 120L
+        private val TERRITORY = Regex("^[A-Z]{2}$")
+
+        /**
+         * Disabled instance for synthetic read-API / active publisher processes: holds no settings
+         * and no external HTTPS fetcher, guaranteeing zero request-time outbound EU LOTL fetches.
+         */
+        fun disabled(): EuTrustListService = EuTrustListService(
+            settings = null,
+            fetch = { throw EuTrustListNotConfigured() },
+        )
     }
 }
 

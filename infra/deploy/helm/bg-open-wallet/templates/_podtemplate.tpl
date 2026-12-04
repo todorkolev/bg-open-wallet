@@ -18,7 +18,7 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- if and (hasKey $svc "statefulSet") (not (kindIs "bool" $svc.statefulSet)) -}}
 {{- fail (printf "Service %s statefulSet must be a boolean (got %v)" $serviceName $svc.statefulSet) -}}
 {{- end -}}
-{{- if and (not (has $serviceName (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- if and (not (has $serviceName (list "ops-keys" "ops-keys-witness-release-operator" "ops-keys-witness-independent-review" "ops-keys-witness-audit"))) (or $svc.hsmAccess $svc.hsmSlots) -}}
 {{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $serviceName) -}}
 {{- end -}}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
@@ -138,6 +138,11 @@ spec:
         - name: http
           containerPort: {{ int $svc.port }}
           protocol: TCP
+        {{- if $svc.internalPort }}
+        - name: internal-https
+          containerPort: {{ int $svc.internalPort }}
+          protocol: TCP
+        {{- end }}
         {{- if $hasMetrics }}
         - name: metrics
           containerPort: {{ int $svc.metricsPort }}

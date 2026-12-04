@@ -148,12 +148,15 @@ struct Round23ConvergenceTests {
 
         // Valid canonical JWS projection + CRLNumber 2 succeeds and persists checkpoints.
         let crl2 = try reader.crlDER(now: now, crlNumber: 2, runID: Self.testRunID)
-        let proj0 = try reader.rpRegistryProjectionJWS(now: now, runID: Self.testRunID, sequence: 0)
+        let crl2Digest = try WalletEncoding.sha256Hex(crl2)
+        let proj0 = try reader.rpRegistryProjectionJWS(now: now, runID: Self.testRunID, sequence: 0, crlSHA256: crl2Digest)
+        let proj0Digest = try WalletEncoding.sha256Hex(Data(proj0.utf8))
         let policy2 = ProximityReaderAccessPolicy(
             accessCertificateCRLDER: crl2,
             rpRegistryProjectionJWS: proj0,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: crlStore,
             projectionCheckpointStore: projStore
         )
@@ -174,6 +177,7 @@ struct Round23ConvergenceTests {
             rpRegistryProjectionJWS: proj0,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: reopenedCrlStore,
             projectionCheckpointStore: projStore
         )
@@ -194,6 +198,7 @@ struct Round23ConvergenceTests {
             rpRegistryProjectionJWS: proj0,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: reopenedCrlStore,
             projectionCheckpointStore: projStore
         )
@@ -214,6 +219,7 @@ struct Round23ConvergenceTests {
             rpRegistryProjectionJWS: proj0,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: reopenedCrlStore,
             projectionCheckpointStore: projStore
         )
@@ -236,6 +242,7 @@ struct Round23ConvergenceTests {
             rpRegistryProjectionJWS: highSProj,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: InMemoryReaderAccessCRLCheckpointStore(),
             projectionCheckpointStore: InMemoryRPProjectionCheckpointStore()
         )
@@ -250,14 +257,15 @@ struct Round23ConvergenceTests {
         }
 
         // Finding #2: Sequence advancement works, and rollback to sequence 0 is rejected.
-        let proj0Digest = try WalletEncoding.sha256Hex(Data(proj0.utf8))
-        let proj1 = try reader.rpRegistryProjectionJWS(now: now, runID: Self.testRunID, sequence: 1, previousDigest: proj0Digest)
         let crl3 = try reader.crlDER(now: now, crlNumber: 3, runID: Self.testRunID)
+        let crl3Digest = try WalletEncoding.sha256Hex(crl3)
+        let proj1 = try reader.rpRegistryProjectionJWS(now: now, runID: Self.testRunID, sequence: 1, previousDigest: proj0Digest, crlSHA256: crl3Digest)
         let advancedPolicy = ProximityReaderAccessPolicy(
             accessCertificateCRLDER: crl3,
             rpRegistryProjectionJWS: proj1,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: reopenedCrlStore,
             projectionCheckpointStore: projStore
         )
@@ -275,6 +283,7 @@ struct Round23ConvergenceTests {
             rpRegistryProjectionJWS: proj0,
             trustedProjectionSigners: [reader.projectionSigner.publicKey],
             runID: Self.testRunID,
+            expectedGenesisDigest: proj0Digest,
             crlCheckpointStore: reopenedCrlStore,
             projectionCheckpointStore: projStore
         )
@@ -394,7 +403,7 @@ struct Round23ConvergenceTests {
         let expected = try WalletEncoding.sha256Hex(CanonicalJSON.encode([
             "issuance_request_id": "req-1",
             "ka_sha256": try WalletEncoding.sha256Hex(Data("d.e.f".utf8)),
-            "ordered_target_key_set_sha256": try WalletEncoding.sha256Hex(CanonicalJSON.encode(jwks)),
+            "ordered_target_key_set_sha256": try computePoaTargetKeySetDigest(jwks),
             "profile_id": "onboarding-synthetic-v1",
             "run_id": Self.testRunID,
             "wia_sha256": try WalletEncoding.sha256Hex(Data("a.b.c".utf8)),

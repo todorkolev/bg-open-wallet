@@ -53,6 +53,124 @@ private const val POA_PUBLIC_BATCH_SIZE = 30
 private val POA_RETIREMENT_HEADERS = listOf(
     "host", "authorization", "dpop", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
 )
+internal val POA_RETIREMENT_H2_HEADERS = listOf(
+    ":method", ":scheme", ":authority", ":path",
+    "authorization", "dpop", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
+)
+internal val STATUS_H2_WIRE_HEADER_ORDER_ATTR: io.netty.util.AttributeKey<List<String>> =
+    io.netty.util.AttributeKey.valueOf("bgow.status.h2.wireHeaderOrder")
+private val STATUS_H2_STREAM_HEADER_ORDER_ATTR: io.netty.util.AttributeKey<java.util.concurrent.ConcurrentHashMap<Int, List<String>>> =
+    io.netty.util.AttributeKey.valueOf("bgow.status.h2.streamHeaderOrders")
+
+private val STATUS_H2_CONNECTION_PREFACE: ByteArray = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(Charsets.US_ASCII)
+private const val MAX_STATUS_H2_SPY_BUFFER_BYTES = 262_144
+
+private class StatusH2WireHeaderOrderSpy : io.netty.channel.ChannelInboundHandlerAdapter() {
+    private var prefaceMatched = 0
+    private var failed = false
+    private var frameReader: io.netty.handler.codec.http2.DefaultHttp2FrameReader? = null
+    private var spyBuffer: io.netty.buffer.ByteBuf? = null
+
+    private fun releaseResources() {
+        spyBuffer?.let { if (it.refCnt() > 0) it.release() }
+        spyBuffer = null
+        frameReader?.close()
+        frameReader = null
+    }
+
+    override fun channelRead(ctx: io.netty.channel.ChannelHandlerContext, msg: Any) {
+        if (!failed && msg is io.netty.buffer.ByteBuf && msg.isReadable) {
+            val dup = msg.duplicate()
+            if (prefaceMatched < STATUS_H2_CONNECTION_PREFACE.size) {
+                while (prefaceMatched < STATUS_H2_CONNECTION_PREFACE.size && dup.isReadable) {
+                    if (dup.readByte() != STATUS_H2_CONNECTION_PREFACE[prefaceMatched]) {
+                        releaseResources()
+                        if (ctx.pipeline().context(this) != null) ctx.pipeline().remove(this)
+                        ctx.fireChannelRead(msg)
+                        return
+                    }
+                    prefaceMatched++
+                }
+            }
+            if (prefaceMatched == STATUS_H2_CONNECTION_PREFACE.size && dup.isReadable) {
+                try {
+                    val orders = ctx.channel().attr(STATUS_H2_STREAM_HEADER_ORDER_ATTR).get()
+                        ?: java.util.concurrent.ConcurrentHashMap<Int, List<String>>().also {
+                            ctx.channel().attr(STATUS_H2_STREAM_HEADER_ORDER_ATTR).set(it)
+                        }
+                    val reader = frameReader ?: io.netty.handler.codec.http2.DefaultHttp2FrameReader(false).also { frameReader = it }
+                    val buf = spyBuffer ?: ctx.alloc().buffer(minOf(dup.readableBytes(), 4096)).also { spyBuffer = it }
+                    if (buf.readableBytes() + dup.readableBytes() > MAX_STATUS_H2_SPY_BUFFER_BYTES) {
+                        failed = true
+                        releaseResources()
+                    } else {
+                        buf.writeBytes(dup)
+                        val listener = object : io.netty.handler.codec.http2.Http2FrameAdapter() {
+                            override fun onHeadersRead(
+                                lCtx: io.netty.channel.ChannelHandlerContext,
+                                streamId: Int,
+                                headers: io.netty.handler.codec.http2.Http2Headers,
+                                padding: Int,
+                                endStream: Boolean,
+                            ) {
+                                orders.putIfAbsent(streamId, headers.map { it.key.toString().lowercase() })
+                            }
+
+                            override fun onHeadersRead(
+                                lCtx: io.netty.channel.ChannelHandlerContext,
+                                streamId: Int,
+                                headers: io.netty.handler.codec.http2.Http2Headers,
+                                streamDependency: Int,
+                                weight: Short,
+                                exclusive: Boolean,
+                                padding: Int,
+                                endStream: Boolean,
+                            ) {
+                                orders.putIfAbsent(streamId, headers.map { it.key.toString().lowercase() })
+                            }
+                        }
+                        reader.readFrame(ctx, buf, listener)
+                        buf.discardSomeReadBytes()
+                    }
+                } catch (_: Throwable) {
+                    failed = true
+                    releaseResources()
+                }
+            }
+        }
+        ctx.fireChannelRead(msg)
+    }
+
+    override fun channelInactive(ctx: io.netty.channel.ChannelHandlerContext) {
+        ctx.channel().attr(STATUS_H2_STREAM_HEADER_ORDER_ATTR).get()?.clear()
+        releaseResources()
+        ctx.fireChannelInactive()
+    }
+
+    override fun handlerRemoved(ctx: io.netty.channel.ChannelHandlerContext) {
+        releaseResources()
+    }
+}
+
+internal fun installStatusH2HeaderOrderRecorder(
+    httpServer: reactor.netty.http.server.HttpServer,
+): reactor.netty.http.server.HttpServer {
+    val protocols = if (httpServer.configuration().isSecure) {
+        arrayOf(reactor.netty.http.HttpProtocol.HTTP11, reactor.netty.http.HttpProtocol.H2)
+    } else {
+        arrayOf(reactor.netty.http.HttpProtocol.HTTP11, reactor.netty.http.HttpProtocol.H2C)
+    }
+    return httpServer.protocol(*protocols).doOnChannelInit { _, channel, _ ->
+        val pipeline = channel.pipeline()
+        if (pipeline.get("bgowStatusH2WireHeaderOrderSpy") != null) return@doOnChannelInit
+        val sslCtx = pipeline.context(io.netty.handler.ssl.SslHandler::class.java)
+        if (sslCtx != null) {
+            pipeline.addAfter(sslCtx.name(), "bgowStatusH2WireHeaderOrderSpy", StatusH2WireHeaderOrderSpy())
+        } else {
+            pipeline.addFirst("bgowStatusH2WireHeaderOrderSpy", StatusH2WireHeaderOrderSpy())
+        }
+    }
+}
 private val poaRetirementWorkers = Schedulers.newBoundedElastic(16, 16, "poa-retirement")
 private val POA_LIST_NUMBER_PATTERN = Regex("^[1-9][0-9]{0,9}$")
 
@@ -109,6 +227,10 @@ internal class PoaStatusListService(
     }
 
     internal fun ensureGenesisList(at: Instant) {
+        seal.requireOpen()
+        if (plannedTeardown != null && !at.isBefore(plannedTeardown)) {
+            throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        }
         val tx = transactions ?: TransactionalOperator.create(R2dbcTransactionManager(database.connectionFactory))
         tx.execute {
             database.sql("SELECT pg_advisory_xact_lock(164884126, 201)").map { _, _ -> true }.one().then(
@@ -119,6 +241,7 @@ internal class PoaStatusListService(
                 if (count > 0L) {
                     Mono.just(true)
                 } else {
+                    seal.requireOpen()
                     val id = "$runId:poa:1"
                     val uri = "${issuer.trimEnd('/')}/poa/v1/$runId/list-1"
                     val decoys = StatusList.create(id, StatusListType.PROOF_OF_AGE_MDOC, random).decoySnapshot().keys.toList()
@@ -140,13 +263,17 @@ internal class PoaStatusListService(
         }.single().block()
     }
 
-    internal fun sources(genesisAt: Instant? = null): List<StatusListSource> {
-        var uris = queryPoaUris()
-        if (uris.isEmpty() && genesisAt != null) {
-            ensureGenesisList(genesisAt)
-            uris = queryPoaUris()
-        }
+    /** Strictly read-only collection of existing PoA status lists (never mutates DB after teardown freeze). */
+    internal fun sources(): List<StatusListSource> {
+        val uris = queryPoaUris()
         return uris.map { uri -> StatusListSource(loadList(uri) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE), uri) }
+    }
+
+    /** Loads the last committed pre-teardown ordinary PoA status list without signing or mutating state. */
+    fun loadLastPublishedOrdinary(uri: String): PublishedStatusList? {
+        val objects = R2dbcPublishedObjectStore(database)
+        return StatusListPublicationHeads(profileId, runId, database, objects)
+            .load(StatusListType.PROOF_OF_AGE_MDOC, uri)?.published
     }
 
     private fun queryPoaUris(): List<String> = database.sql(
@@ -250,11 +377,35 @@ internal class PoaPublicHttp(
     },
 ) {
     private val random = SecureRandom()
+    private val finalReader = R2dbcFinalPublicationReader(inputs.profileId, inputs.runId, database)
+    @Volatile private var verifiedFinalSnapshotDigest: String? = null
+    @Volatile private var verifiedFinalStatusDigests: List<bg.openwallet.infra.keys.FinalStatusListDigest>? = null
     private val listService: PoaStatusListService? = inputs.poaLifecycleSigner?.let { signer ->
         PoaStatusListService(
             inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
             signer, inputs.authority, database, seal, transactions,
         )
+    }
+
+    @Synchronized
+    private fun isFinalTrustCommitted(now: Instant): Boolean {
+        if (now.isBefore(inputs.plannedTeardown)) return false
+        val snapshotBytes = runCatching { finalReader.pidSnapshot().bytes() }.getOrNull() ?: return false
+        val digest = sha256Hex(snapshotBytes)
+        val statusDigests = finalReader.statusDigests()
+        if (verifiedFinalSnapshotDigest == digest && verifiedFinalStatusDigests == statusDigests) {
+            return true
+        }
+        val committed = runCatching {
+            inputs.finalTrustCommitted(digest, statusDigests)
+        }.getOrElse { false }
+        if (!committed) return false
+        if (runCatching { bg.openwallet.infra.keys.FinalStatusListDigest.requireComplete(statusDigests, inputs.runId) }.isFailure) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
+        verifiedFinalSnapshotDigest = digest
+        verifiedFinalStatusDigests = statusDigests
+        return true
     }
 
     private class CoverTransportFailure : RuntimeException()
@@ -272,7 +423,7 @@ internal class PoaPublicHttp(
         val uri = "${inputs.issuer.trimEnd('/')}/poa/v1/${inputs.runId}/list-$number"
         return Mono.fromCallable {
             val loadNow = inputs.clock.instant()
-            if (!seal.isOpen()) {
+            if (isFinalTrustCommitted(loadNow)) {
                 val tombstone = service.loadFinalTombstone(uri)
                     ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
                 val responseNow = inputs.clock.instant()
@@ -282,7 +433,15 @@ internal class PoaPublicHttp(
                 val maxAge = minOf(STATUS_TTL_SECONDS, Duration.between(responseNow, exp).seconds).coerceAtLeast(0L)
                 return@fromCallable bytes to maxAge
             }
-            if (!loadNow.isBefore(inputs.plannedTeardown)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+            if (!seal.isOpen() || !loadNow.isBefore(inputs.plannedTeardown)) {
+                // Before trust commit, ordinary public PoA URLs MUST NOT expose prepared final tombstones;
+                // continue serving still-unexpired pre-teardown ordinary bytes until finalTrustCommitted flips.
+                val ordinary = service.loadLastPublishedOrdinary(uri)
+                    ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                val responseNow = inputs.clock.instant()
+                if (!responseNow.isBefore(ordinary.expiresAt)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                return@fromCallable ordinary.compact.bytes() to 0L
+            }
             val published = service.publish(uri, loadNow) ?: return@fromCallable null
             // Resample the clock AFTER the DB load/publish completes so max-age never advertises
             // stale freshness when the database query or signing took wall time.
@@ -339,9 +498,16 @@ internal class PoaPublicHttp(
                     if (pathRunId != inputs.runId) throw WalletRetirementFailure(400, "WRONG_RUN")
                     requireRetirementOpen(requestReceivedAt)
                     val signer = inputs.poaLifecycleSigner ?: throw CoverTransportFailure()
-                    if (request.uri().rawQuery != null ||
-                        orderedHeaderNames(request) != POA_RETIREMENT_HEADERS
-                    ) throw WalletRetirementFailure(400, "INVALID_WIRE")
+                    val h2WireHeaders = h2WireHeaderNames(request)
+                    val headersValid = if (h2WireHeaders != null) {
+                        val visible = request.headers().asHttpHeaders().headerNames().mapTo(HashSet()) { it.lowercase() }
+                        h2WireHeaders.filter { it.startsWith(':') || it in visible } == POA_RETIREMENT_H2_HEADERS
+                    } else {
+                        orderedHeaderNames(request) == POA_RETIREMENT_HEADERS
+                    }
+                    if (request.uri().rawQuery != null || !headersValid) {
+                        throw WalletRetirementFailure(400, "INVALID_WIRE")
+                    }
                     val contentType = request.headers().header(HttpHeaders.CONTENT_TYPE).singleOrNull()
                     val contentEncoding = request.headers().header(HttpHeaders.CONTENT_ENCODING).singleOrNull()
                     val acceptEncoding = request.headers().header(HttpHeaders.ACCEPT_ENCODING).singleOrNull()
@@ -397,6 +563,23 @@ internal class PoaPublicHttp(
             .getNativeRequest<reactor.netty.http.server.HttpServerRequest>(request.exchange().request)
         native.withConnection { it.dispose() }
         return Mono.empty()
+    }
+
+    private fun h2WireHeaderNames(request: ServerRequest): List<String>? {
+        val native = runCatching {
+            org.springframework.http.server.reactive.ServerHttpRequestDecorator
+                .getNativeRequest<Any>(request.exchange().request)
+        }.getOrNull() as? reactor.netty.http.server.HttpServerRequest ?: return null
+        var recorded: List<String>? = null
+        native.withConnection { connection ->
+            val ch = connection.channel()
+            recorded = ch.attr(STATUS_H2_WIRE_HEADER_ORDER_ATTR).get()
+            if (recorded == null && ch is io.netty.handler.codec.http2.Http2StreamChannel) {
+                recorded = ch.parent()?.attr(STATUS_H2_STREAM_HEADER_ORDER_ATTR)?.get()?.remove(ch.stream().id())
+                    ?.also { ch.attr(STATUS_H2_WIRE_HEADER_ORDER_ATTR).set(it) }
+            }
+        }
+        return recorded
     }
 
     private fun orderedHeaderNames(request: ServerRequest): List<String> {

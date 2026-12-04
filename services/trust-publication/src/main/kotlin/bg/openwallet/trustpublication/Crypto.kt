@@ -39,10 +39,19 @@ class OpsKeysProjectionSigner(
     override val logicalKeyId: String,
     private val purpose: String,
     private val domain: String,
-    public: PreparedSignerPublic,
+    override val keyVersionId: String,
+    publicKeySpki: ByteArray,
 ) : ProjectionSigner {
-    override val keyVersionId: String = public.keyVersionId
-    private val spki = public.spki.copyOf()
+    constructor(
+        broker: OpaqueKeyOperations,
+        svid: WorkloadSvid,
+        logicalKeyId: String,
+        purpose: String,
+        domain: String,
+        public: PreparedSignerPublic,
+    ) : this(broker, svid, logicalKeyId, purpose, domain, public.keyVersionId, public.spki)
+
+    private val spki = publicKeySpki.copyOf()
 
     override fun publicKeySpki(): ByteArray = spki.copyOf()
 

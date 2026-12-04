@@ -53,6 +53,7 @@ fun main(args: Array<String>) {
         "trust-round3" to ::runTrustRound3Tests,
         "trust-round22" to ::runTrustRound22Tests,
         "trust-round23" to ::runTrustRound23Tests,
+        "trust-round24" to ::runTrustRound24Tests,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
@@ -776,16 +777,19 @@ private val FULL_ISSUER_PUBLICATIONS = listOf(
 )
 
 private class FullPublicationFixture {
-    val profile: CanonicalTrustProfile = CanonicalTrustProfile.load()
+    val profile: CanonicalTrustProfile = CanonicalTrustProfile.load().copy(
+        profileId = "synthetic-full-v1",
+        executionOverlay = "SYNTHETIC_FULL_V1",
+    )
     val issuerSigners = FULL_ISSUER_PUBLICATIONS.map { (_, keyId, _) -> TestSigner(keyId) }
     val env = TestEnvironment.create(
         profile = profile,
         extraBootstrapKeyRows = FULL_ISSUER_PUBLICATIONS.mapIndexed { index, (_, keyId, purpose) ->
-            bootstrapIssuerKeyRow(profile, issuerSigners[index], purpose, listOf("CREDENTIAL_${keyId.uppercase().replace('-', '_')}"))
+            bootstrapIssuerKeyRow(profile, issuerSigners[index], purpose, requireNotNull(profile.expectedKeyArtifactIds(keyId)))
         },
     )
     val rpAccessRoot = FullTrustPublication(profile, env.bootstrap, emptyList()).roots.single { it.trustDomainId == "RP_ACCESS" }
-    val accessPurpose: String = rpAccessRoot.purposes.single()
+    val accessPurpose: String = "VERIFY_REMOTE_JAR_ACCESS_CERTIFICATE"
 
     fun leafDigest(actorId: String): String = sha256Hex("leaf-der:$actorId".toByteArray())
 

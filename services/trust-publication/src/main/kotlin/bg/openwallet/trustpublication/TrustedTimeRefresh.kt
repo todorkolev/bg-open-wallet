@@ -96,7 +96,14 @@ class TrustedTimeRefreshService(
         val header = JSON.createObjectNode().put("alg", profile.jwsAlgorithm).put("kid", signer.keyVersionId).put("typ", profile.refreshTyp)
         val left = B64.encodeToString(Jcs.encode(header))
         val right = B64.encodeToString(Jcs.encode(payload))
-        val signature = signer.signP1363(ascii("$left.$right"))
+        val signingInput = ascii("$left.$right")
+        val signature = try {
+            signer.signP1363(signingInput)
+        } catch (failure: Exception) {
+            if (!isBrokerTimeSeedMissing(failure)) throw failure
+            anchors.resubmitCurrentHeadToBroker()
+            signer.signP1363(signingInput)
+        }
         if (signature.size != 64 || highS(signature)) reject(RefusalCode.SIGNER_UNAVAILABLE)
         return ExactBytes(ascii("$left.$right.${B64.encodeToString(signature)}"))
     }

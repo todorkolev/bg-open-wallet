@@ -62,7 +62,7 @@ internal object TrustProjectionJws {
         require(row.members.getValue("activation_sequence").integerValue() == 2L &&
             ChainWindow.timestamp(row.text("signing_not_before")) == boundary &&
             signingUntil > boundary && signingUntil == horizon.expiresAt &&
-            signingUntil <= validUntil && validFrom <= horizon.runStart && validUntil >= finalValidity)
+            signingUntil <= validUntil && validFrom == horizon.runStart && validUntil == finalValidity)
     }
 
     fun validateInitialInput(
@@ -322,6 +322,12 @@ internal object TrustProjectionJws {
             .groupBy { it.text("logical_key_id") }
         roots.zip(domains).forEach { (root, domain) ->
             require(domain.members.keys == root.members.keys + "leaf_records")
+            val domainId = domain.text("trust_domain_id")
+            val rootTemplate = RunBootstrapJws.canonicalTrustRoots.getValue(domainId)
+            require(root.text("trust_domain_id") == domainId &&
+                root.text("root_artifact_id") == rootTemplate.rootArtifactId &&
+                root.text("root_logical_key_id") == rootTemplate.rootLogicalKeyId &&
+                root.members.getValue("purposes").arrayValue().values.map(JsonValue::stringValue) == rootTemplate.purposes)
             root.members.forEach { (name, value) ->
                 require(CanonicalJson.bytes(value).contentEquals(CanonicalJson.bytes(domain.members.getValue(name))))
             }

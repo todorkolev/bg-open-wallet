@@ -6,9 +6,14 @@ run archive) so multi-megabyte archives never hit the 1 MiB Kubernetes Secret/et
 {{- if and $svc.enabled $svc.archivePvc $svc.archivePvc.enabled }}
 {{- $pvc := $svc.archivePvc }}
 {{- $claimName := tpl (required (printf "services.%s.archivePvc.claimName is required" $serviceName) $pvc.claimName) $ }}
-{{- $storageClass := tpl ($pvc.storageClassName | default $.Values.global.persistence.storageClassName | default "") $ }}
+{{- $storageClass := tpl ($pvc.storageClassName | default $.Values.global.trustArchiveStorageClass | default "") $ }}
 {{- if eq $storageClass "" }}
-{{- fail (printf "services.%s.archivePvc requires an encrypted storageClassName" $serviceName) }}
+{{- fail (printf "services.%s.archivePvc requires an encrypted multi-reader storageClassName (global.trustArchiveStorageClass)" $serviceName) }}
+{{- end }}
+{{- $rwoClass := ($.Values.global.persistence | default dict).storageClassName | default "" }}
+{{- $scLower := lower $storageClass }}
+{{- if or (and $rwoClass (eq $storageClass $rwoClass)) (contains "gp3" $scLower) (contains "ebs" $scLower) }}
+{{- fail (printf "services.%s.archivePvc ReadOnlyMany claim cannot use EBS/gp3 StorageClass %q (AWS EBS supports ReadWriteOnce only; use global.trustArchiveStorageClass / efs.csi.aws.com)" $serviceName $storageClass) }}
 {{- end }}
 {{- $accessMode := $pvc.accessMode | default "ReadOnlyMany" }}
 {{- if ne $accessMode "ReadOnlyMany" }}

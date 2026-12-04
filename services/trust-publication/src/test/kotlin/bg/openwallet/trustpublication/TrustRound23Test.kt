@@ -222,7 +222,7 @@ private fun testRound23HttpDiscoveryObjectsAndAcceptHeader() {
         // Prior PID snapshot must be discovered via /pid-pair-snapshot/v1/{runId}/current.jws with exact Accept header!
         val priorHead = requireNotNull(httpSource.priorPidSnapshotHead())
         check(priorHead.sequence == 0L && priorHead.digest == sha256Hex(priorSnapCompact))
-        check(currentPidAccept.get() == "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws") {
+        check(currentPidAccept.get() == "application/vnd.bg-open-wallet.signed-chain-object.v1+jws") {
             "expected Accept header on current.jws but got ${currentPidAccept.get()}"
         }
         // Manifest must be cached (fetched once despite discoverPreparedFinal + fetchList + priorPidSnapshotHead).

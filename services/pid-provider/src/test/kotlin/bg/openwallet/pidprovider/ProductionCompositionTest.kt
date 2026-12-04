@@ -78,9 +78,50 @@ internal fun testProductionCompositionStartup() {
         // Spring's own record of which singletons the container built, in creation order.
         "--logging.level.org.springframework.beans.factory.support.DefaultListableBeanFactory=DEBUG",
     )
-    val environment = productionEnvironment(database, scratch)
+    val callbackSecret = ByteArray(32) { (it + 7).toByte() }
+    val recordedNonces = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val wpCallbackServer = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/internal/v1/issuer-nonces") { exchange ->
+            exchange.use {
+                val body = exchange.requestBody.readAllBytes()
+                val ts = exchange.requestHeaders.getFirst("X-BGOW-Issuer-Timestamp")
+                val sig = exchange.requestHeaders.getFirst("X-BGOW-Issuer-Signature")
+                val mac = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                    init(javax.crypto.spec.SecretKeySpec(callbackSecret, "HmacSHA256"))
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body))
+                }
+                val parsed = JSON.readTree(body)
+                if (sig != mac || parsed["pid_nonce"] == null) {
+                    exchange.sendResponseHeaders(401, -1)
+                } else {
+                    recordedNonces += parsed["pid_nonce"].asString()
+                    val reply = "{\"receipt_id\":\"ok\",\"expires_at\":\"${parsed["expires_at"].asString()}\"}"
+                        .toByteArray(Charsets.UTF_8)
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(200, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
+            }
+        }
+        start()
+    }
+    val environment = productionEnvironment(
+        database, scratch,
+        wpInternalBaseUrl = "http://127.0.0.1:${wpCallbackServer.address.port}",
+        wpCallbackSecret = callbackSecret,
+    )
     fun start(log: Path, env: Map<String, String>) = ProcessBuilder(command).redirectErrorStream(true)
         .redirectOutput(log.toFile()).also { builder -> builder.environment().apply { clear(); putAll(env) } }.start()
+    val missingCallbackLog = scratch.resolve("missing-wp-callback.log")
+    val missingCallback = start(missingCallbackLog, environment - "BGOW_WP_INTERNAL_BASE_URL")
+    try {
+        check(missingCallback.waitFor(30, TimeUnit.SECONDS) && missingCallback.exitValue() != 0 && !portAccepts(servicePort))
+        check("BGOW_WP_INTERNAL_BASE_URL" in Files.readString(missingCallbackLog)) {
+            "production entrypoint must fail closed without BGOW_WP_INTERNAL_BASE_URL: ${Files.readString(missingCallbackLog)}"
+        }
+    } finally {
+        if (missingCallback.isAlive) missingCallback.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
+    }
     val invalidLog = scratch.resolve("invalid-teardown.log")
     val invalid = start(invalidLog, environment + ("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT" to
         environment.getValue("BGOW_PLANNED_TEARDOWN")))
@@ -120,6 +161,7 @@ internal fun testProductionCompositionStartup() {
             val nonce = call(noncePath, "POST", "192.0.2.5")
             check(nonce.statusCode() == 200 && nonce.headers().firstValue("Cache-Control").orElse("") == "no-store")
             val nonceValue = JSON.readTree(nonce.body())["c_nonce"].asString()
+            check(nonceValue in recordedNonces) { "production PID nonce must be handed off to SVC-WP before returning to client" }
             DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
                 connection.prepareStatement("SELECT source_ip FROM pid_issuer_nonce WHERE nonce=?").use {
                     it.setString(1, nonceValue)
@@ -184,6 +226,7 @@ internal fun testProductionCompositionStartup() {
             ),
         )
     } finally {
+        wpCallbackServer.stop(0)
         if (child.isAlive) {
             child.destroy()
             if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().also { it.waitFor(5, TimeUnit.SECONDS) }
@@ -234,7 +277,12 @@ private fun createdSingletons(log: String): List<String> {
  * only through the child process environment, so the composition parses its own inputs exactly as
  * it does in production; nothing is injected into the child.
  */
-private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Map<String, String> {
+private fun productionEnvironment(
+    database: EmbeddedPostgres,
+    scratch: Path,
+    wpInternalBaseUrl: String,
+    wpCallbackSecret: ByteArray,
+): Map<String, String> {
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val signer = certificates(now)
     val walletRoot = attestationCertificates(now)
@@ -291,6 +339,8 @@ private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Ma
         put("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509", spki(cleanupAuthority))
         put("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509", spki(consentAuthority))
         put("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509", spki(unitInvalidationAuthority))
+        put("BGOW_WP_INTERNAL_BASE_URL", wpInternalBaseUrl)
+        put("BGOW_WP_ISSUER_CALLBACK_SECRET", Base64.getUrlEncoder().withoutPadding().encodeToString(wpCallbackSecret))
     }
 }
 

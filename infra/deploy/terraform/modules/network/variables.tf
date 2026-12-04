@@ -1,7 +1,7 @@
 variable "witness_service_port" {
-  description = "TCP listener port of the witness workload."
+  description = "TCP listener port of the witness OPS-KEYS broker workload (8443)."
   type        = number
-  default     = 8080
+  default     = 8443
   nullable    = false
 
   validation {

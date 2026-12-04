@@ -1,12 +1,15 @@
 {{- /*
-Encrypted EBS gp3 StorageClass for StatefulSet volumeClaimTemplates (EBS CSI driver managed
-add-on provisioned by Terraform). Production requires the customer-managed KMS key
-(terraform output kubernetes_pv_kms_key_arn); staging falls back to the account EBS key.
+1. Encrypted EBS gp3 StorageClass for single-writer StatefulSet volumeClaimTemplates (ReadWriteOnce;
+   EBS CSI driver managed add-on provisioned by Terraform). Production requires the customer-managed
+   KMS key (terraform output kubernetes_pv_kms_key_arn); staging falls back to the account EBS key.
+2. Dedicated KMS-encrypted Amazon EFS CSI StorageClass (efs.csi.aws.com, TLS in transit) for the
+   multi-reader ReadOnlyMany 5-file sealed trust archive (trust-publication). AWS EBS gp3 supports
+   ReadWriteOnce only and cannot bind ReadOnlyMany archives across multiple replicas.
 */ -}}
 {{- $p := .Values.global.persistence | default dict }}
 {{- $sc := $p.storageClass | default dict }}
-{{- if $sc.create }}
 {{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" }}
+{{- if $sc.create }}
 {{- $kms := $sc.kmsKeyId | default "" }}
 {{- if and $prod (not (regexMatch "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$" $kms)) }}
 {{- fail (printf "global.persistence.storageClass.kmsKeyId must be a customer-managed KMS key ARN in production (terraform output kubernetes_pv_kms_key_arn); got '%s'" $kms) }}
@@ -33,4 +36,54 @@ parameters:
 reclaimPolicy: Retain
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+{{- end }}
+{{- $archiveScName := .Values.global.trustArchiveStorageClass | default "" }}
+{{- $archiveCfg := .Values.global.trustArchiveStorage | default dict }}
+{{- if $archiveCfg.create }}
+{{- if or (eq $archiveScName "") (eq $archiveScName ($p.storageClassName | default "")) }}
+{{- fail (printf "global.trustArchiveStorageClass (%q) must be a dedicated multi-reader StorageClass distinct from global.persistence.storageClassName (%q)" $archiveScName ($p.storageClassName | default "")) }}
+{{- end }}
+{{- $archiveProvisioner := $archiveCfg.provisioner | default "efs.csi.aws.com" }}
+{{- if ne $archiveProvisioner "efs.csi.aws.com" }}
+{{- fail (printf "global.trustArchiveStorage.provisioner must be 'efs.csi.aws.com' for ReadOnlyMany sealed trust archives (got %q; ebs.csi.aws.com/gp3 supports ReadWriteOnce only)" $archiveProvisioner) }}
+{{- end }}
+{{- if not ($archiveCfg.tlsInTransit | default false) }}
+{{- fail "global.trustArchiveStorage.tlsInTransit must be true (EFS mountOptions must enforce TLS in transit)" }}
+{{- end }}
+{{- $efsId := $archiveCfg.fileSystemId | default "" }}
+{{- if not (regexMatch "^fs-[0-9a-f]{8,17}$" $efsId) }}
+{{- fail (printf "global.trustArchiveStorage.fileSystemId must be an encrypted AWS EFS filesystem ID matching ^fs-[0-9a-f]{8,17}$ (terraform output trust_archive_efs_id); got %q" $efsId) }}
+{{- end }}
+{{- $archiveKms := $archiveCfg.kmsKeyId | default "" }}
+{{- if and $prod (not (regexMatch "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$" $archiveKms)) }}
+{{- fail (printf "global.trustArchiveStorage.kmsKeyId must be a customer-managed KMS key ARN in production; got '%s'" $archiveKms) }}
+{{- end }}
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ $archiveScName | quote }}
+  labels:
+    app.kubernetes.io/part-of: "bg-open-wallet"
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
+    helm.sh/resource-policy: "keep"
+    bgow.eudi.bg/encryption-at-rest: "kms"
+    {{- if $archiveKms }}
+    bgow.eudi.bg/kms-key-id: {{ $archiveKms | quote }}
+    {{- end }}
+provisioner: {{ $archiveProvisioner | quote }}
+parameters:
+  provisioningMode: "efs-ap"
+  fileSystemId: {{ $efsId | quote }}
+  directoryPerms: {{ $archiveCfg.directoryPerms | default "0550" | quote }}
+  gidRangeStart: "10001"
+  gidRangeEnd: "10001"
+  basePath: {{ $archiveCfg.basePath | default "/trust-archive" | quote }}
+mountOptions:
+  - tls
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
 {{- end }}

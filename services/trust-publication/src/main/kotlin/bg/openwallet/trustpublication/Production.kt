@@ -1,8 +1,11 @@
 package bg.openwallet.trustpublication
 
+import bg.openwallet.infra.keys.RemoteKeyBrokerClient
+import bg.openwallet.infra.keys.WorkloadSvid
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.net.InetSocketAddress
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.nio.channels.FileChannel
@@ -11,32 +14,69 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import java.time.Clock
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import kotlin.concurrent.withLock
+
+enum class TrustRuntimeMode { ACTIVE, ARCHIVE }
 
 /**
  * Production composition deliberately has no source-fetch, catalogue or provider-registry client.
- * The sealed deployment must supply one [TrustRuntimeInputs] bean whose signers are
- * [OpsKeysProjectionSigner] instances bound to typed CTR-036 broker operations. This
- * removes external ingestion, egress credentials and the bootstrap private signer
- * from the service's representable runtime rather than detecting their later use.
+ * Supports both `BGOW_TRUST_MODE=active` (wiring typed mTLS CTR-036 [RemoteKeyBrokerClient] /
+ * [OpsKeysProjectionSigner] instances, durable [FileChainPersistence] stores and optional status
+ * finalization source) and `BGOW_TRUST_MODE=archive` (read-only finalized archive serving with
+ * public verification keys only). External EU trust-list ingestion, egress credentials and the
+ * bootstrap private signer remain absent from the service's representable runtime.
  */
 object ProductionTrustRuntime {
+    fun resolveMode(environment: Map<String, String>, readOnly: Boolean): TrustRuntimeMode {
+        val declared = environment["BGOW_TRUST_MODE"]?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+        return when (declared) {
+            "active" -> {
+                require(!readOnly) { "BGOW_TRUST_MODE=active conflicts with read-only mode" }
+                TrustRuntimeMode.ACTIVE
+            }
+            "archive" -> TrustRuntimeMode.ARCHIVE
+            null -> if (readOnly) TrustRuntimeMode.ARCHIVE else TrustRuntimeMode.ACTIVE
+            else -> throw IllegalArgumentException("unsupported BGOW_TRUST_MODE: $declared")
+        }
+    }
+
     fun load(
         profile: CanonicalTrustProfile,
         environment: Map<String, String>,
         readOnly: Boolean,
         clock: Clock = Clock.systemUTC(),
     ): TrustRuntimeInputs {
-        require(environment.keys.none { key -> key.contains("EU_TRUST", true) || key.contains("CATALOG", true) ||
-            key.contains("PROVIDER_REGISTRY", true) || key.contains("EGRESS_CREDENTIAL", true) }) {
+        require(environment.keys.none { key ->
+            key.contains("EU_TRUST", true) || key.contains("EU_LOTL", true) ||
+                key.contains("CATALOG", true) || key.contains("PROVIDER_REGISTRY", true) ||
+                key.contains("EGRESS_CREDENTIAL", true)
+        }) {
             "external trust/catalogue/provider inputs are prohibited in the active profile"
         }
-        check(readOnly) { "active composition must inject typed OPS-KEYS TrustRuntimeInputs" }
-        fun configured(key: String): String = requireNotNull(environment["BGOW_TRUST_$key"]) { "missing BGOW_TRUST_$key" }
+        return when (resolveMode(environment, readOnly)) {
+            TrustRuntimeMode.ARCHIVE -> loadArchive(profile, environment, clock)
+            TrustRuntimeMode.ACTIVE -> loadActive(profile, environment, clock)
+        }
+    }
+
+    private fun loadArchive(
+        profile: CanonicalTrustProfile,
+        environment: Map<String, String>,
+        clock: Clock,
+    ): TrustRuntimeInputs {
+        fun configured(key: String): String = requireNotNull(environment["BGOW_TRUST_$key"]?.takeIf(String::isNotBlank)) {
+            "missing BGOW_TRUST_$key"
+        }
         val verifier = BootstrapVerifier(profile)
         val bootstrapSpki = readExact(Path.of(configured("BOOTSTRAP_SIGNER_SPKI_PATH")), 1_024)
         val bootstrap = verifier.verify(readExact(Path.of(configured("BOOTSTRAP_PATH")), 262_144),
@@ -73,15 +113,191 @@ object ProductionTrustRuntime {
         return TrustRuntimeInputs(bootstrap, initialSigner, successor, timeSigner, decision, projectionStore, timeStore, clock)
     }
 
-    private fun signer(logicalKeyId: String, versionId: String, history: ArrayNode, verifier: BootstrapVerifier): ProjectionSigner {
+    private fun loadActive(
+        profile: CanonicalTrustProfile,
+        environment: Map<String, String>,
+        clock: Clock,
+    ): TrustRuntimeInputs {
+        fun configured(key: String): String = requireNotNull(environment["BGOW_TRUST_$key"]?.takeIf(String::isNotBlank)) {
+            "missing BGOW_TRUST_$key"
+        }
+        val verifier = BootstrapVerifier(profile)
+        val bootstrapSpki = readExact(Path.of(configured("BOOTSTRAP_SIGNER_SPKI_PATH")), 1_024)
+        val bootstrap = verifier.verify(readExact(Path.of(configured("BOOTSTRAP_PATH")), 262_144),
+            configured("BOOTSTRAP_SIGNER_SPKI_SHA256"), publicKey(bootstrapSpki))
+        val context = bootstrap.context
+        require(configured("RUN_ID") == context.runId) { "BGOW_TRUST_RUN_ID does not match bootstrap run_id" }
+
+        val projectionStore = FileChainPersistence(Path.of(configured("PROJECTION_CHAIN_PATH")))
+        val timeStore = FileChainPersistence(Path.of(configured("TIME_CHAIN_PATH")))
+        val projectionNamespace = ProjectionNamespace(profile.projection.artifactId, context.profileId, context.runId)
+        val timeNamespace = ProjectionNamespace(profile.trustedTime.artifactId, context.profileId, context.runId)
+
+        if (timeStore.load(timeNamespace) == null) {
+            val genesisPath = Path.of(configured("TIME_GENESIS_PATH"))
+            val genesisBytes = readExact(genesisPath, profile.chainObjectMaximumBytes)
+            val expectedGenesis = bootstrap.genesisDigests.getValue(profile.trustedTime.artifactId)
+            if (sha256Hex(genesisBytes) != expectedGenesis) {
+                throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            }
+            check(timeStore.compareAndSwap(timeNamespace, null, null, PersistedChain(listOf(ExactBytes(genesisBytes))))) {
+                "failed to seed pre-staged sequence-0 trusted-time anchor"
+            }
+        }
+
+        val bootstrapHistory = JSON.readTree(bootstrap.keyHistory.bytes()) as ArrayNode
+        val currentVersionId = bootstrap.initialProjectionSignerKeyVersionId
+        val currentPublic = verifiedSignerPublic(profile.projection.logicalKeyId, currentVersionId, bootstrapHistory, verifier)
+        val timeRow = bootstrapHistory.filterIsInstance<ObjectNode>().single {
+            it.text("logical_key_id") == profile.trustedTime.logicalKeyId && it.text("state") == "CURRENT"
+        }
+        val timePublic = verifiedSignerPublic(profile.trustedTime.logicalKeyId, timeRow.text("key_version_id"), bootstrapHistory, verifier)
+
+        val initialDecisionPath = environment["BGOW_TRUST_INITIAL_DECISION_PATH"]?.takeIf(String::isNotBlank)
+        val initialDecision: ObjectNode = if (initialDecisionPath != null) {
+            val raw = readExact(Path.of(initialDecisionPath), profile.chainObjectMaximumBytes)
+            JSON.readTree(raw) as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        } else {
+            val persistedProjection = projectionStore.load(projectionNamespace)
+                ?: throw IllegalArgumentException("missing BGOW_TRUST_INITIAL_DECISION_PATH")
+            val firstBytes = persistedProjection.objects.firstOrNull()?.bytes()
+                ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            val verifyOnlyCurrent = signer(profile.projection.logicalKeyId, currentVersionId, bootstrapHistory, verifier)
+            val (firstEnvelope, _) = ProjectionCodec(profile, profile.projection, listOf(verifyOnlyCurrent)).verify(firstBytes)
+            firstEnvelope["payload"] as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+
+        val decisionHistory = initialDecision["key_history"] as? ArrayNode
+            ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val nextRow = decisionHistory.filterIsInstance<ObjectNode>().singleOrNull {
+            it.text("logical_key_id") == profile.projection.logicalKeyId &&
+                it["activation_sequence"]?.asLong() == 2L
+        } ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val nextPublic = verifiedSignerPublic(profile.projection.logicalKeyId, nextRow.text("key_version_id"), decisionHistory, verifier)
+
+        val (brokerTls, svid) = loadWorkloadMtls(
+            keystorePath = Path.of(configured("WORKLOAD_TLS_KEYSTORE")),
+            passwordPath = environment["BGOW_TRUST_WORKLOAD_TLS_PASSWORD_FILE"]?.takeIf(String::isNotBlank)?.let(Path::of),
+            trustRootDerPath = Path.of(configured("WORKLOAD_TRUST_ROOT_DER")),
+        )
+        val spiffeTrustDomain = environment["BGOW_SPIFFE_TRUST_DOMAIN"]?.takeIf(String::isNotBlank)
+            ?: "bg-open-wallet.test"
+        val brokerServerSpiffeId = environment["BGOW_TRUST_BROKER_SERVER_SPIFFE_ID"]?.takeIf(String::isNotBlank)
+            ?: "spiffe://$spiffeTrustDomain/ops-keys"
+        val trustBroker = RemoteKeyBrokerClient(
+            brokerTls,
+            parseHostPort(configured("BROKER_TRUST_ADDRESS"), "BGOW_TRUST_BROKER_TRUST_ADDRESS"),
+            brokerServerSpiffeId,
+        )
+        val timeBroker = RemoteKeyBrokerClient(
+            brokerTls,
+            parseHostPort(configured("BROKER_TIME_ADDRESS"), "BGOW_TRUST_BROKER_TIME_ADDRESS"),
+            brokerServerSpiffeId,
+        )
+
+        val currentSigner = OpsKeysProjectionSigner(
+            broker = trustBroker,
+            svid = svid,
+            logicalKeyId = profile.projection.logicalKeyId,
+            purpose = profile.keyPurposes.getValue(profile.projection.logicalKeyId),
+            domain = "trust",
+            keyVersionId = currentPublic.first,
+            publicKeySpki = currentPublic.second,
+        )
+        val successorSigner = OpsKeysProjectionSigner(
+            broker = trustBroker,
+            svid = svid,
+            logicalKeyId = profile.projection.logicalKeyId,
+            purpose = profile.keyPurposes.getValue(profile.projection.logicalKeyId),
+            domain = "trust",
+            keyVersionId = nextPublic.first,
+            publicKeySpki = nextPublic.second,
+        )
+        val timeSigner = OpsKeysProjectionSigner(
+            broker = timeBroker,
+            svid = svid,
+            logicalKeyId = profile.trustedTime.logicalKeyId,
+            purpose = profile.keyPurposes.getValue(profile.trustedTime.logicalKeyId),
+            domain = "trusted-time",
+            keyVersionId = timePublic.first,
+            publicKeySpki = timePublic.second,
+        )
+        val finalStatus = RuntimeFinalStatusPublicationSource.fromEnvironmentOrNull(profile, context, environment)
+        return TrustRuntimeInputs(
+            bootstrap = bootstrap,
+            currentTrustSigner = currentSigner,
+            successorTrustSigner = successorSigner,
+            trustedTimeSigner = timeSigner,
+            initialTrustDecision = initialDecision,
+            projectionPersistence = projectionStore,
+            timePersistence = timeStore,
+            clock = clock,
+            finalStatus = finalStatus,
+        )
+    }
+
+    private fun verifiedSignerPublic(
+        logicalKeyId: String,
+        versionId: String,
+        history: ArrayNode,
+        verifier: BootstrapVerifier,
+    ): Pair<String, ByteArray> {
         val row = history.filterIsInstance<ObjectNode>().single {
             it.text("logical_key_id") == logicalKeyId && it.text("key_version_id") == versionId
         }
         val spki = verifier.verifyJwk(row["public_jwk"] as ObjectNode)
         require(sha256Hex(spki) == row.text("spki_sha256"))
+        return versionId to spki
+    }
+
+    private fun loadWorkloadMtls(
+        keystorePath: Path,
+        passwordPath: Path?,
+        trustRootDerPath: Path,
+    ): Pair<SSLContext, WorkloadSvid> {
+        val password = passwordPath?.let { path ->
+            readExact(path, 1_024).toString(Charsets.UTF_8).trimEnd('\r', '\n').toCharArray()
+        } ?: charArrayOf()
+        val keystoreBytes = readExact(keystorePath, 65_536)
+        val keyStore = KeyStore.getInstance("PKCS12").apply {
+            keystoreBytes.inputStream().use { load(it, password) }
+        }
+        val alias = keyStore.aliases().asSequence().firstOrNull { keyStore.isKeyEntry(it) }
+            ?: throw IllegalArgumentException("workload TLS keystore has no key entry: $keystorePath")
+        val chain = keyStore.getCertificateChain(alias)
+            ?.map { (it as? X509Certificate)?.encoded ?: throw IllegalArgumentException("non-X509 workload certificate") }
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("workload TLS keystore missing certificate chain: $keystorePath")
+        val trustRootBytes = readExact(trustRootDerPath, 65_536)
+        val trustRoot = trustRootBytes.inputStream().use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+        }
+        val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setCertificateEntry("spiffe-root", trustRoot)
+        }
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustStore) }
+        val ssl = SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, tmf.trustManagers, null) }
+        return ssl to WorkloadSvid(chain)
+    }
+
+    private fun parseHostPort(raw: String, label: String): InetSocketAddress {
+        val trimmed = raw.trim()
+        val split = trimmed.lastIndexOf(':')
+        require(split > 0 && split < trimmed.lastIndex) { "$label must be host:port" }
+        val host = trimmed.substring(0, split).removePrefix("[").removeSuffix("]")
+        val port = trimmed.substring(split + 1).toIntOrNull()
+            ?: throw IllegalArgumentException("$label has invalid port")
+        require(host.isNotBlank() && port in 1..65_535) { "$label must have valid host and port" }
+        return InetSocketAddress(host, port)
+    }
+
+    private fun signer(logicalKeyId: String, versionId: String, history: ArrayNode, verifier: BootstrapVerifier): ProjectionSigner {
+        val (resolvedVersion, spki) = verifiedSignerPublic(logicalKeyId, versionId, history, verifier)
         return object : ProjectionSigner {
             override val logicalKeyId = logicalKeyId
-            override val keyVersionId = versionId
+            override val keyVersionId = resolvedVersion
             override fun publicKeySpki() = spki.copyOf()
             override fun signP1363(signingInput: ByteArray): ByteArray = throw TrustRefusal(RefusalCode.FINALIZED)
         }

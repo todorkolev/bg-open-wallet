@@ -87,10 +87,11 @@ private const val GRANT_RECOVERY_WINDOW_SECONDS = 300L
 /** A daily cutover commits only when the full draining barrier and the retirement window still fit. */
 private const val CUTOVER_BUDGET_SECONDS = ProofOfAgeContract.DAILY_DRAINING_BARRIER_SECONDS + RETIREMENT_WINDOW_SECONDS
 
-/** Remaining time before the planned teardown; with no planned teardown every budget fits. */
+/** Remaining time before the planned teardown; fails closed when planned teardown is absent. */
 private class PoaTeardownClock(private val teardown: Instant?, private val trustedNow: () -> Instant) {
     fun fits(budgetSeconds: Long, strictlyGreater: Boolean = false): Boolean {
-        val remaining = teardown?.let { it.epochSecond - trustedNow().epochSecond } ?: return true
+        val deadline = teardown ?: return false
+        val remaining = deadline.epochSecond - trustedNow().epochSecond
         return remaining > 0L && if (strictlyGreater) remaining > budgetSeconds else remaining >= budgetSeconds
     }
 
@@ -186,14 +187,18 @@ internal suspend fun issueLiveProofOfAge(
     }
 
     fun requireDependencyDeadlines(leg: PoaLeg, cleanupOnFailure: Boolean = true) {
-        val depBudget = leg.initialBudgetSeconds
+        val depBudget = leg.teardownBudget(isDaily)
         val activeDeadlines = buildList<Instant> {
-            if (leg != PoaLeg.RETIREMENT) {
+            effectiveTeardown?.let(::add)
+            if (leg == PoaLeg.RETIREMENT) {
+                flow.instant(PoaField.RETIREMENT_EXP)?.let(::add)
+            } else {
                 flow.instant(PoaField.NONCE_EXP)?.let(::add)
                 flow.instant(PoaField.WIA_EXP)?.let(::add)
                 flow.instant(PoaField.KA_EXP)?.let(::add)
                 flow.instant(PoaField.ACCESS_EXP)?.let(::add)
                 flow.instant(PoaField.GRANT_EXP)?.let(::add)
+                flow.instant(PoaField.RETIREMENT_EXP)?.let(::add)
                 if (leg == PoaLeg.DERIVATION_GRANT) {
                     flow.instant(PoaField.GRANT_FIRST_ATTEMPT_AT)
                         ?.plusSeconds(GRANT_RECOVERY_WINDOW_SECONDS)
@@ -202,7 +207,7 @@ internal suspend fun issueLiveProofOfAge(
             }
         }
         val earliest = activeDeadlines.minOrNull()
-        if (!teardown.fitsDeadline(earliest, depBudget)) {
+        if (earliest == null || !teardown.fitsDeadline(earliest, depBudget)) {
             refuse(cleanupOnFailure && flow[PoaLeg.BATCH.attemptsKey] == null)
         }
     }
@@ -548,11 +553,14 @@ internal suspend fun issueLiveProofOfAge(
             trust.requireRetirementReceipt(receipt, run, activeGeneration, requireNotNull(previous), familyKey, statusOrigin, now)
             requireBudget(CUTOVER_BUDGET_SECONDS, cleanupOnFailure = false)
             // Persist retirement metadata & padded request body BEFORE atomic pool cutover so crash recovery never reopens successor keys.
-            flow.put(
-                PoaField.RETIREMENT_RECEIPT to receipt,
-                PoaField.SUCCESSOR_COUNT to instances.size.toString(),
-                PoaField.SUCCESSOR_VALID_UNTIL to successorValidUntilEpochSecond.toString(),
-            )
+            val receiptExp = parseJwtExp(receipt)
+            val preCutover = buildList {
+                add(PoaField.RETIREMENT_RECEIPT to receipt)
+                add(PoaField.SUCCESSOR_COUNT to instances.size.toString())
+                add(PoaField.SUCCESSOR_VALID_UNTIL to successorValidUntilEpochSecond.toString())
+                receiptExp?.let { add(PoaField.RETIREMENT_EXP to it.toString()) }
+            }.toTypedArray()
+            flow.put(*preCutover)
             flow.putPayload(PoaField.SUCCESSOR_REFERENCES, successorReferencesJson)
             flow.request(PoaLeg.RETIREMENT, 32_768) {
                 json(
@@ -600,6 +608,9 @@ internal suspend fun issueLiveProofOfAge(
             if (trustedNow().isBefore(retirementDeadline)) refuse(cleanup = false)
             requireLegBudget(PoaLeg.RETIREMENT, cleanupOnFailure = false)
             flow.attempt(PoaLeg.RETIREMENT)
+            // Finding #16: durably block successor presentations BEFORE sending the outgoing retirement request
+            // so abrupt process death in flight can never leave successor presentations enabled on restart.
+            withContext(NonCancellable) { vault.markPoaRetirementBlocked(true) }
             val reply = try {
                 lane.send(
                     endpoint, paddedBody.copyOf(), 32_768,
@@ -633,6 +644,35 @@ internal suspend fun issueLiveProofOfAge(
     )
 }
 
+internal fun computePoaTargetKeySetDigest(orderedTargetJwks: List<Map<String, Any>>): String {
+    val rows = orderedTargetJwks.mapIndexed { ordinal, jwk ->
+        val thumbprint = LiveWalletCredentialAuthorization.b64url(
+            LiveWalletCredentialAuthorization.sha256(
+                json(
+                    mapOf(
+                        "crv" to requireNotNull(jwk["crv"]),
+                        "kty" to requireNotNull(jwk["kty"]),
+                        "x" to requireNotNull(jwk["x"]),
+                        "y" to requireNotNull(jwk["y"]),
+                    ),
+                ),
+            ),
+        )
+        mapOf(
+            "credential_ordinal" to ordinal.toLong(),
+            "rfc7638_jkt" to thumbprint,
+        )
+    }
+    return LivePidPairActivation.sha256Hex(
+        json(
+            mapOf(
+                "domain" to "BGOW_POA_TARGET_KEY_SET_V1",
+                "keys" to rows,
+            ),
+        ),
+    )
+}
+
 internal fun computeDerivationGrantBindingDigest(
     profileId: String,
     issuanceRequestId: String,
@@ -645,13 +685,74 @@ internal fun computeDerivationGrantBindingDigest(
         mapOf(
             "issuance_request_id" to issuanceRequestId,
             "ka_sha256" to LivePidPairActivation.sha256Hex(kaCompactJwt.toByteArray(Charsets.US_ASCII)),
-            "ordered_target_key_set_sha256" to LivePidPairActivation.sha256Hex(json(orderedTargetJwks)),
+            "ordered_target_key_set_sha256" to computePoaTargetKeySetDigest(orderedTargetJwks),
             "profile_id" to profileId,
             "run_id" to runId,
             "wia_sha256" to LivePidPairActivation.sha256Hex(wiaCompactJwt.toByteArray(Charsets.US_ASCII)),
         ),
     ),
 )
+
+/** Reconciles startup retirement-recovery block from any unresolved journaled retirement attempt. */
+internal suspend fun enforcePoaRetirementBlockIfPending(
+    authorization: LiveWalletCredentialAuthorization,
+    grant: PidReplenishmentGrant,
+    vault: LiveIssuedCredentialVault,
+) {
+    val fields = authorization.poaFlow(grant)
+    if (fields[PoaLeg.RETIREMENT.attemptsKey] != null) {
+        vault.markPoaRetirementBlocked(true)
+    }
+}
+
+/**
+ * Computes the next scheduled PoA epoch or durable leg-recovery slot (UTC epoch seconds) from the
+ * persisted schedule/journal alone, independent of pool consumption or UI activity.
+ * Returns `null` if no slot is pending or if planned teardown has already passed.
+ */
+internal fun nextPoaScheduledEpochSecond(
+    authorization: LiveWalletCredentialAuthorization,
+    grant: PidReplenishmentGrant,
+    trustedNow: Instant,
+    plannedTeardown: Instant?,
+): Long? {
+    val teardown = plannedTeardown ?: return null
+    val nowSec = trustedNow.epochSecond
+    if (nowSec >= teardown.epochSecond) return null
+    val fields = authorization.poaFlow(grant)
+    // Check in-flight leg recovery slots first (retirement -> batch -> grant -> refresh -> wia_ka -> nonce).
+    val pendingLegNext = listOf(
+        PoaLeg.RETIREMENT, PoaLeg.BATCH, PoaLeg.DERIVATION_GRANT,
+        PoaLeg.REFRESH, PoaLeg.ATTESTATION, PoaLeg.NONCE,
+    ).firstNotNullOfOrNull { leg -> fields[leg.nextKey]?.toLongOrNull() }
+    if (pendingLegNext != null) {
+        return pendingLegNext.takeIf { it < teardown.epochSecond }
+    }
+    // Check cutover barrier completion waiting for first retirement attempt.
+    val cutoverMillis = fields[PoaField.CUTOVER_AT]?.toLongOrNull()
+    if (cutoverMillis != null) {
+        val barrierEnd = Instant.ofEpochMilli(cutoverMillis)
+            .plusSeconds(ProofOfAgeContract.DAILY_DRAINING_BARRIER_SECONDS).epochSecond
+        return barrierEnd.takeIf { it < teardown.epochSecond }
+    }
+    val generation = fields[PoaField.ACTIVE_GENERATION]?.toLongOrNull() ?: 0L
+    if (generation == 0L) {
+        val armedSlot = fields[PoaField.INITIAL_ARMED_SLOT]?.toLongOrNull() ?: return null
+        return armedSlot.takeIf { it < teardown.epochSecond - PoaLeg.NONCE.initialBudgetSeconds }
+    }
+    val offset = fields[PoaField.DAILY_OFFSET_SECONDS]?.toLongOrNull()
+        ?.takeIf { it in 0L until PoaDailySchedule.DAY_SECONDS } ?: return null
+    val lastDueDay = fields[PoaField.LAST_DUE_EPOCH_DAY]?.toLongOrNull()
+    val today = PoaDailySchedule.utcDayStart(nowSec)
+    val todaySlot = today + offset
+    val nextSlot = when {
+        lastDueDay != null && today <= lastDueDay -> today + PoaDailySchedule.DAY_SECONDS + offset
+        nowSec < todaySlot + PoaDailySchedule.DAILY_ADMISSION_WINDOW_SECONDS -> maxOf(nowSec, todaySlot)
+        else -> today + PoaDailySchedule.DAY_SECONDS + offset
+    }
+    val dailyBudget = PoaLeg.NONCE.teardownBudget(daily = true)
+    return nextSlot.takeIf { it < teardown.epochSecond - dailyBudget }
+}
 
 private fun parseJwtExp(compactJwt: String): Instant? = runCatching {
     val parts = compactJwt.split('.')
@@ -722,6 +823,7 @@ internal object PoaField {
     const val BATCH_RESPONSE = "batch_response"
     const val CUTOVER_AT = "cutover_at"
     const val RETIREMENT_RECEIPT = "retirement_receipt"
+    const val RETIREMENT_EXP = "retirement_exp"
     const val SUCCESSOR_REFERENCES = "successor_references"
     const val SUCCESSOR_COUNT = "successor_count"
     const val SUCCESSOR_VALID_UNTIL = "successor_valid_until"

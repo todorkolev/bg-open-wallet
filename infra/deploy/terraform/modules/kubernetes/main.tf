@@ -548,6 +548,25 @@ resource "aws_eks_addon" "ebs_csi" {
   ]
 }
 
+# Customer-managed KMS-encrypted Amazon EFS filesystem backing the ReadOnlyMany sealed trust
+# archive (trust-publication, 5-file run archive mounted across multiple replicas via EFS CSI
+# with TLS in transit; EBS gp3 supports ReadWriteOnce only).
+resource "aws_efs_file_system" "trust_archive" {
+  encrypted  = true
+  kms_key_id = aws_kms_key.pv_ebs.arn
+
+  tags = {
+    Name = "${var.name_prefix}-trust-archive-efs"
+  }
+}
+
+resource "aws_efs_mount_target" "trust_archive" {
+  count           = length(var.service_subnet_ids)
+  file_system_id  = aws_efs_file_system.trust_archive.id
+  subnet_id       = var.service_subnet_ids[count.index]
+  security_groups = [var.cluster_security_grp]
+}
+
 output "service_ipv4_cidr" {
   value = aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr
 }
@@ -586,4 +605,9 @@ output "pv_kms_key_arn" {
 
 output "ebs_csi_addon_version" {
   value = aws_eks_addon.ebs_csi.addon_version
+}
+
+output "trust_archive_efs_id" {
+  description = "KMS-encrypted Amazon EFS filesystem ID for the ReadOnlyMany sealed trust archive StorageClass (Helm global.trustArchiveStorage.fileSystemId)."
+  value       = aws_efs_file_system.trust_archive.id
 }

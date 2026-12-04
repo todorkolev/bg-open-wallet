@@ -58,6 +58,7 @@ interface StatusLifecycleCounterpart {
     fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus
     fun findAllocationValidity(runId: String, associationId: String): Instant? =
         throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+    fun findAllocationReferences(runId: String, associationId: String): List<StatusReference>? = null
     fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference>
     fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String
     fun commitAssociation(association: StatusAssociation, prior: RetirementCommand?, preparedRetirementReceipt: String): StatusCommitEvidence

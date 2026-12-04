@@ -422,6 +422,46 @@ private class SignedCleanupCounterpart(
     }
 }
 
+private val TEST_PID_NONCE_CALLBACK_SECRET = ByteArray(32) { (it + 77).toByte() }
+private val TEST_PID_NONCE_CALLBACK_SERVER = AtomicReference<com.sun.net.httpserver.HttpServer?>(null)
+
+private fun defaultTestPidNonceCallbackEnvironment(): Map<String, String> {
+    var server = TEST_PID_NONCE_CALLBACK_SERVER.get()
+    if (server == null) {
+        val created = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        created.createContext("/internal/v1/issuer-nonces") { exchange ->
+            exchange.use {
+                val ts = exchange.requestHeaders.getFirst("X-BGOW-Issuer-Timestamp")
+                val sig = exchange.requestHeaders.getFirst("X-BGOW-Issuer-Signature")
+                val body = exchange.requestBody.readAllBytes()
+                val expected = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                    init(javax.crypto.spec.SecretKeySpec(TEST_PID_NONCE_CALLBACK_SECRET, "HmacSHA256"))
+                    B64.encodeToString(doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body))
+                }
+                if (ts.isNullOrBlank() || sig != expected) {
+                    exchange.sendResponseHeaders(401, -1)
+                    return@use
+                }
+                val resp = "{\"receipt_id\":\"test-nonce-receipt\",\"expires_at\":\"2099-01-01T00:00:00Z\"}".toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, resp.size.toLong())
+                exchange.responseBody.write(resp)
+            }
+        }
+        created.start()
+        if (TEST_PID_NONCE_CALLBACK_SERVER.compareAndSet(null, created)) {
+            server = created
+        } else {
+            created.stop(0)
+            server = TEST_PID_NONCE_CALLBACK_SERVER.get()!!
+        }
+    }
+    return mapOf(
+        "BGOW_WP_INTERNAL_BASE_URL" to "http://127.0.0.1:${server.address.port}",
+        "BGOW_WP_ISSUER_CALLBACK_SECRET" to B64.encodeToString(TEST_PID_NONCE_CALLBACK_SECRET),
+    )
+}
+
 private class Fixture(
     private val stateStore: PidStateStore = PidStateStore(MemoryPidPersistence()),
     val receiptKey: KeyPair = ecKey(),
@@ -520,7 +560,13 @@ private class Fixture(
 
     private val deployedCleanup = runtimeCleanup?.invoke(cleanupKey, clock) ?: cleanupCounterpart
 
-    private fun configuredService() = PidProviderApplication().composePidIssuanceService(
+    private fun configuredService(): PidIssuanceService {
+        val effectiveEnv = if ("BGOW_WP_INTERNAL_BASE_URL" in runtimeEnvironment || "BGOW_WP_ISSUER_CALLBACK_SECRET" in runtimeEnvironment) {
+            runtimeEnvironment
+        } else {
+            runtimeEnvironment + defaultTestPidNonceCallbackEnvironment()
+        }
+        return PidProviderApplication().composePidIssuanceService(
             clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
             MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), stateStore,
@@ -530,11 +576,12 @@ private class Fixture(
             teardownAt, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
             cleanupKey.public, deployedCleanup, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
-            environment = runtimeEnvironment,
+            environment = effectiveEnv,
             // EAUTH_REGIX composes its own adapter-backed source: an injected source would be refused.
             canonicalSource = canonicalSource.takeIf { runtimeEnvironment[PidIdentityMode.ENVIRONMENT] != "EAUTH_REGIX" &&
                 (deployedCleanup !== cleanupCounterpart || runtimeEnvironment.isNotEmpty()) },
         )
+    }
 
     fun newService(environment: Map<String, String>, store: PidStateStore = stateStore) =
         PidIssuanceService(
@@ -2203,7 +2250,7 @@ private fun testPostgresOAuthLookupAndSagaEncryption() {
                 .bind("jti", "wia:https://pid.bg-open-wallet.test/oauth/${legacy.runId}/$endpoint:pop-id")
                 .bind("until", persistenceResult.expiresAt.plusSeconds(index.toLong())).fetch().rowsUpdated().block() == 1L)
         }
-        check(migration().load().migrate().migrations.map { it.version } == listOf("5", "6", "7"))
+        check(migration().load().migrate().migrations.map { it.version } == listOf("5", "6", "7", "8"))
         val migrated = checkNotNull(persistence.findByCode(checkNotNull(legacy.authorizationCode)))
         check(migrated.record?.claims?.get("given_name") == claim && migrated.accessToken == token)
         check(migrated.authorizationCodeExpiresAt == null && migrated.revision == legacy.revision)
@@ -2578,7 +2625,7 @@ private fun upgradeSealedPidStatusList(schema: String): Set<Int> {
             .fetch().rowsUpdated().block() == STATUS_LIST_ASSIGNMENT_LIMIT.toLong())
 
         val upgrade = migration().load().migrate()
-        check(upgrade.migrations.map { it.version } == listOf("3", "4", "5", "6", "7"))
+        check(upgrade.migrations.map { it.version } == listOf("3", "4", "5", "6", "7", "8"))
         val reader = PidStatusListReader(database)
         val sealed = checkNotNull(reader.load(listUri))
         check(sealed.sealed && sealed.assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
@@ -4558,6 +4605,7 @@ private fun testObligationMap() {
         "postgres-sealed-status-list-upgrade",
         "postgres-attestation-status-rollback-after-restart",
         "postgres-standalone-pid-batch-refused-after-disable",
+        "postgres-dpop-nonce-across-replicas",
     )) { "database-backed declared-gate tests or their required order changed: ${SPECIAL_TESTS.keys}" }
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
@@ -4799,6 +4847,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "production-composition-startup" to ::testProductionCompositionStartup,
     "happy-path" to ::testHappyPath,
     "r23-dpop-nonce-header-order-and-nonce-metadata" to ::testR23DpopNonceHeaderOrderAndNonceMetadata,
+    "r24-pid-mtls-nonce-handoff-and-h2-pseudo-headers" to ::testR24PidMtlsNonceHandoffAndH2PseudoHeaders,
     "typed-rejections" to ::testTypedRejections,
     "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
     "oauth-replay-and-artifact-deadlines" to ::testOAuthReplayAndArtifactDeadlines,
@@ -5524,6 +5573,311 @@ private fun testR23DpopNonceHeaderOrderAndNonceMetadata() {
     println("PROOF R23-#2/#5/#6/#16 pid_nonce_e2e_wp_handoff=real_service dpop_nonce=enforced cover_order=strict nonce_metadata=rejected")
 }
 
+private fun testR24PidMtlsNonceHandoffAndH2PseudoHeaders() {
+    // 1. Finding #2: configuredPidNonceCallback and requirePidNonceCallback fail closed when absent.
+    val missingUrlErr = runCatching { PidProviderApplication().configuredPidNonceCallback(emptyMap()) }.exceptionOrNull()
+    check(missingUrlErr is IllegalStateException && "BGOW_WP_INTERNAL_BASE_URL" in (missingUrlErr.message ?: ""))
+    val missingSecretErr = runCatching {
+        PidProviderApplication().configuredPidNonceCallback(mapOf("BGOW_WP_INTERNAL_BASE_URL" to "https://127.0.0.1:8444"))
+    }.exceptionOrNull()
+    check(missingSecretErr is IllegalStateException && "BGOW_WP_ISSUER_CALLBACK_SECRET" in (missingSecretErr.message ?: ""))
+
+    // 2. Cross-Zone Contract #2: real TLS 1.3 mTLS handshake from PID IssuerNonceCallback -> real WalletProviderInternalTlsServer!
+    val dir = Files.createTempDirectory("bgow-pid-r24-mtls-")
+    try {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        fun issueBcCert(
+            subject: String,
+            pub: java.security.PublicKey,
+            issuer: String,
+            signerKey: PrivateKey,
+            serial: BigInteger,
+            isCa: Boolean,
+            loopbackSan: Boolean = false,
+        ): X509Certificate {
+            val builder = JcaX509v3CertificateBuilder(
+                X500Name(issuer), serial,
+                Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(86_400)),
+                X500Name(subject), pub,
+            )
+            if (isCa) {
+                builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+                builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+            }
+            if (loopbackSan) {
+                builder.addExtension(
+                    Extension.subjectAlternativeName, false,
+                    org.bouncycastle.asn1.x509.GeneralNames(arrayOf(
+                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1"),
+                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost"),
+                    )),
+                )
+            }
+            val signer = JcaContentSignerBuilder("SHA256withECDSA").build(signerKey)
+            return JcaX509CertificateConverter().getCertificate(builder.build(signer))
+        }
+        val caKey = ecKey()
+        val caCert = issueBcCert("CN=BGOW Internal Test CA", caKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.ONE, isCa = true)
+        val serverKey = ecKey()
+        val serverCert = issueBcCert("CN=wallet-provider-internal", serverKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
+        val clientKey = ecKey()
+        val clientCert = issueBcCert("CN=svc-pid-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3), isCa = false)
+
+        fun pem(type: String, der: ByteArray) =
+            "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
+        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, pem("CERTIFICATE", caCert.encoded)) }
+        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, pem("CERTIFICATE", serverCert.encoded)) }
+        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pem("PRIVATE KEY", serverKey.private.encoded)) }
+        val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pem("CERTIFICATE", clientCert.encoded)) }
+        val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pem("PRIVATE KEY", clientKey.private.encoded)) }
+
+        val callbackSecret = ByteArray(32) { (it + 33).toByte() }
+        val f = Fixture(initialNow = now)
+        val wpRepo = InMemoryWalletRepository()
+        val wpNow = f.clock.instant()
+        fun wpBinding(logicalId: String, chain: AttestationCertFixture) = SignerBinding(
+            logicalId, listOf(Base64.getEncoder().encodeToString(chain.leaf.encoded)),
+            Base64.getEncoder().encodeToString(chain.root.encoded),
+        )
+        val wpKeyOps = object : KeyOperations {
+            override fun ready(): Boolean = true
+            override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray = when (logicalKeyId) {
+                "wp-ka-signer" -> Jose.signEvidence(signingInput, f.kaCertificates.leafKey)
+                "wp-wia-signer" -> Jose.signEvidence(signingInput, f.walletCertificates.leafKey)
+                else -> error("unexpected key $logicalKeyId")
+            }
+        }
+        val realWallet = WalletProviderService(
+            wpRepo, WebAuthnVerifier(f.clock), DeviceEvidenceVerifier(ecKey().public), wpKeyOps,
+            WalletProviderConfig(
+                BaselineOracle.profileId, BaselineOracle.clientId, f.runId, wpNow.plus(Duration.ofDays(10)),
+                wpNow.plus(Duration.ofDays(41)), f.statusUri(AttestationSignerRole.WIA),
+                f.statusUri(AttestationSignerRole.KA), BaselineOracle.keyCertificationUri, BaselineOracle.walletCertificationUri,
+                "1.0.0-test", "https://wallet.bg-open-wallet.test/info",
+                wpBinding("wp-wia-signer", f.walletCertificates), wpBinding("wp-ka-signer", f.kaCertificates),
+                wpBinding("wp-wia-signer", f.walletCertificates),
+                mapOf(IssuanceKind.PID_MDOC to CanonicalPidProfile.credentialIssuer, IssuanceKind.PID_SD_JWT_VC to CanonicalPidProfile.credentialIssuer),
+                callbackSecret,
+            ),
+            f.clock,
+        )
+        val wpTlsConfig = bg.openwallet.walletprovider.internalTlsListenerConfigFromEnvironment(mapOf(
+            "BGOW_WP_INTERNAL_TLS_ENABLED" to "true",
+            "BGOW_WP_INTERNAL_BIND_HOST" to "127.0.0.1",
+            "BGOW_WP_INTERNAL_PORT" to "8444",
+            "BGOW_WP_INTERNAL_TLS_CERT_FILE" to serverCertFile.toString(),
+            "BGOW_WP_INTERNAL_TLS_KEY_FILE" to serverKeyFile.toString(),
+            "BGOW_WP_INTERNAL_TLS_CLIENT_CA_FILE" to caFile.toString(),
+        ))!!
+        val wpSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(wpTlsConfig.certFile, wpTlsConfig.keyFile, wpTlsConfig.clientCaFile)
+        bg.openwallet.walletprovider.WalletProviderInternalTlsServer.start(realWallet, wpSsl, host = "127.0.0.1", port = 0).use { wpServer ->
+            val mtlsClient = internalTlsHttpClientFromEnvironment(mapOf(
+                ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
+                ENV_INTERNAL_TLS_CERT_FILE to clientCertFile.toString(),
+                ENV_INTERNAL_TLS_KEY_FILE to clientKeyFile.toString(),
+            ))
+            val pidCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, mtlsClient)
+            val synced = Fixture(initialNow = f.clock.instant(), pidNonceCallback = pidCallback)
+            val issued = synced.service.nonce(synced.runId)
+            val expectedDigest = bg.openwallet.walletprovider.pidNonceDigest(synced.runId, issued.nonce)
+            check(wpRepo.findPidNonce(expectedDigest) != null) { "mTLS PID nonce callback must persist nonce in SVC-WP" }
+
+            // Without client cert, TLS 1.3 mTLS handshake must fail closed!
+            val noClientCertCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret)
+            expectReason(FailureReason.SIGNER_UNAVAILABLE) {
+                noClientCertCallback.registerPid(synced.runId, issued, f.clock.instant())
+            }
+        }
+    } finally {
+        dir.toFile().deleteRecursively()
+    }
+
+    // 3. Finding #4: REAL HTTP/2 (h2c prior knowledge) wire test against HttpContractHarness proving
+    // swapped pseudo-header order (:path before :authority) is REJECTED while canonical order SUCCEEDS!
+    val fH2 = Fixture()
+    val epoch = activePoaEpoch(fH2)
+    val (grantCmd, _) = poaGrantRequest(fH2, epoch)
+    val grantPath = URI(grantCmd.endpoint).rawPath
+    val paddedGrant = grantCmd.exactPaddedRequest.bytes()
+
+    fun sendH2cGrant(pseudoHeaders: List<Pair<String, String>>, dpopProof: String): Pair<Int, ByteArray> {
+        fun encodeNeverIndexed(headers: List<Pair<String, String>>): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            for ((name, value) in headers) {
+                out.write(0x10)
+                fun writeStr(s: String) {
+                    val bytes = s.toByteArray(Charsets.US_ASCII)
+                    if (bytes.size < 127) out.write(bytes.size) else {
+                        out.write(127)
+                        var rem = bytes.size - 127
+                        while (rem >= 128) { out.write((rem and 0x7f) or 0x80); rem = rem ushr 7 }
+                        out.write(rem)
+                    }
+                    out.write(bytes)
+                }
+                writeStr(name); writeStr(value)
+            }
+            return out.toByteArray()
+        }
+        fun writeFrame(out: java.io.OutputStream, type: Int, flags: Int, stream: Int, payload: ByteArray) {
+            out.write(byteArrayOf(
+                ((payload.size ushr 16) and 0xff).toByte(),
+                ((payload.size ushr 8) and 0xff).toByte(),
+                (payload.size and 0xff).toByte(),
+                type.toByte(), flags.toByte(),
+                ((stream ushr 24) and 0x7f).toByte(), ((stream ushr 16) and 0xff).toByte(),
+                ((stream ushr 8) and 0xff).toByte(), (stream and 0xff).toByte(),
+            ))
+            out.write(payload)
+        }
+        val regularHeaders = listOf(
+            "authorization" to "DPoP ${epoch.accessToken}",
+            "dpop" to dpopProof,
+            "content-type" to "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
+            "content-encoding" to "bgow-pad-v1",
+            "accept-encoding" to "bgow-pad-v1",
+            "content-length" to paddedGrant.size.toString(),
+            "cache-control" to "no-store",
+            "forwarded" to "proto=https;host=pid.bg-open-wallet.test",
+        )
+        java.net.Socket("127.0.0.1", fH2.http.localPort).use { sock ->
+            sock.soTimeout = 10_000
+            val out = java.io.BufferedOutputStream(sock.getOutputStream())
+            val inp = java.io.BufferedInputStream(sock.getInputStream())
+            out.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            writeFrame(out, 4, 0, 0, byteArrayOf(0, 1, 0, 0, 0, 0))
+            writeFrame(out, 1, 4, 1, encodeNeverIndexed(pseudoHeaders + regularHeaders))
+            var off = 0
+            while (off < paddedGrant.size) {
+                val chunk = minOf(16_384, paddedGrant.size - off)
+                val end = off + chunk == paddedGrant.size
+                writeFrame(out, 0, if (end) 1 else 0, 1, paddedGrant.copyOfRange(off, off + chunk))
+                off += chunk
+            }
+            out.flush()
+            var status = -1
+            val respBody = java.io.ByteArrayOutputStream()
+            while (true) {
+                val hdr = ByteArray(9)
+                var r = 0
+                while (r < 9) { val n = inp.read(hdr, r, 9 - r); check(n >= 0); r += n }
+                val len = ((hdr[0].toInt() and 0xff) shl 16) or ((hdr[1].toInt() and 0xff) shl 8) or (hdr[2].toInt() and 0xff)
+                val type = hdr[3].toInt() and 0xff
+                val flags = hdr[4].toInt() and 0xff
+                val payload = ByteArray(len)
+                var pr = 0
+                while (pr < len) { val n = inp.read(payload, pr, len - pr); check(n >= 0); pr += n }
+                when (type) {
+                    4 -> if (flags and 1 == 0) { writeFrame(out, 4, 1, 0, ByteArray(0)); out.flush() }
+                    1 -> {
+                        val decoded = io.netty.handler.codec.http2.DefaultHttp2HeadersDecoder(false)
+                            .decodeHeaders(1, io.netty.buffer.Unpooled.wrappedBuffer(payload))
+                        status = decoded.status().toString().toInt()
+                    }
+                    0 -> {
+                        respBody.write(payload)
+                        if (flags and 1 != 0) return status to respBody.toByteArray()
+                    }
+                }
+            }
+        }
+    }
+
+    // Swapped pseudo-header order (:path before :authority) MUST be rejected with padded 400!
+    val swappedDpop = fH2.dpop(epoch.flow.poaDpop, grantCmd.endpoint, epoch.accessToken)
+    val (swappedStatus, swappedBody) = sendH2cGrant(
+        listOf(":method" to "POST", ":scheme" to "https", ":path" to grantPath, ":authority" to "pid.bg-open-wallet.test"),
+        swappedDpop,
+    )
+    check(swappedStatus == 400 && swappedBody.size == CanonicalPidProfile.poaGrantResponseBytes) {
+        "Swapped HTTP/2 pseudo-header order must return padded 400, got $swappedStatus (${swappedBody.size} bytes)"
+    }
+    val swappedError = JSON.readTree(oracleUnpad(swappedBody, CanonicalPidProfile.poaGrantResponseBytes))["error"].asString()
+    check(swappedError == FailureReason.WRONG_HEADER.name) {
+        "Swapped HTTP/2 pseudo-header order must fail with WRONG_HEADER, got $swappedError"
+    }
+
+    // Exact canonical pseudo-header order (:method, :scheme, :authority, :path) MUST succeed with padded 200!
+    val canonicalDpop = fH2.dpop(epoch.flow.poaDpop, grantCmd.endpoint, epoch.accessToken)
+    val (okStatus, okBody) = sendH2cGrant(
+        listOf(":method" to "POST", ":scheme" to "https", ":authority" to "pid.bg-open-wallet.test", ":path" to grantPath),
+        canonicalDpop,
+    )
+    check(okStatus == 200 && okBody.size == CanonicalPidProfile.poaGrantResponseBytes) {
+        val decoded = runCatching { String(oracleUnpad(okBody, CanonicalPidProfile.poaGrantResponseBytes), Charsets.UTF_8) }.getOrDefault("<unpadded>")
+        "Canonical HTTP/2 pseudo-header order must return padded 200, got $okStatus (${okBody.size} bytes): $decoded"
+    }
+    println("PROOF R24-#2/#4/CZ#2 pid_nonce_callback_required=true mtls_handshake=200 h2_pseudo_order_swapped=400 h2_pseudo_order_canonical=200")
+}
+
+private fun testPostgresDpopNonceAcrossReplicas() {
+    val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
+    val database = DatabaseClient.create(connections)
+    val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val sharedClock = MutableClock(now)
+    fun newStore(): PidStateStore = PidStateStore(
+        R2dbcPidPersistence(
+            database, TransactionalOperator.create(R2dbcTransactionManager(connections)),
+            sharedClock, testSagaCipher,
+        ),
+    )
+    database.sql("DELETE FROM pid_dpop_nonce").fetch().rowsUpdated().block()
+    try {
+        val storeA = newStore()
+        val storeB = newStore()
+        val replicaA = Fixture(stateStore = storeA, initialNow = now)
+        val serviceB = replicaA.newService(emptyMap(), storeB)
+
+        // 1. Replica A issues a DPoP-Nonce; Replica B (completely separate service + store) consumes it atomically!
+        val issuedA = replicaA.service.nonce(replicaA.runId)
+        val dpopNonce = checkNotNull(issuedA.dpopNonce)
+        check(storeB.consumeDpopNonce(dpopNonce, sharedClock.instant())) {
+            "DPoP-Nonce issued by Replica A must be consumable by Replica B via PostgreSQL"
+        }
+
+        // 2. Single-use enforcement across BOTH replicas: replaying the same DPoP-Nonce fails on both!
+        check(!storeA.consumeDpopNonce(dpopNonce, sharedClock.instant())) { "Replayed DPoP-Nonce must fail on Replica A" }
+        check(!storeB.consumeDpopNonce(dpopNonce, sharedClock.instant())) { "Replayed DPoP-Nonce must fail on Replica B" }
+
+        // 3. Full credential issuance with DPoP-Nonce across replicas:
+        // Replica A issues a DPoP-Nonce, Replica B accepts it on credential endpoint, and replaying it on Replica A challenges!
+        val flow = replicaA.begin("r24-cross-replica-dpop")
+        val credEndpoint = replicaA.service.credentialEndpoint(replicaA.runId)
+        val issuedForCred = replicaA.service.nonce(replicaA.runId)
+        val crossReplicaDpopNonce = checkNotNull(issuedForCred.dpopNonce)
+        val mdocKey = ecKey()
+        val credRes = serviceB.credential(CredentialCommand(
+            replicaA.runId, flow.issuanceId, credEndpoint, flow.token.accessToken,
+            replicaA.dpop(flow.ordinaryDpop, credEndpoint, flow.token.accessToken, nonce = crossReplicaDpopNonce),
+            listOf(PidConfiguration.MDOC.wireId),
+            replicaA.credentialProof(mdocKey, issuedForCred.nonce),
+        ))
+        check(credRes.encoded.bytes().isNotEmpty())
+        val replayErr = runCatching {
+            replicaA.service.credential(CredentialCommand(
+                replicaA.runId, flow.issuanceId, credEndpoint, flow.token.accessToken,
+                replicaA.dpop(flow.ordinaryDpop, credEndpoint, flow.token.accessToken, nonce = crossReplicaDpopNonce),
+                listOf(PidConfiguration.SD_JWT.wireId),
+                replicaA.credentialProof(ecKey(), replicaA.service.nonce(replicaA.runId).nonce),
+            ))
+        }.exceptionOrNull()
+        check(replayErr is DpopNonceChallengeException) { "Consumed DPoP-Nonce replay must challenge, got $replayErr" }
+
+        // 4. Expiry enforcement: a DPoP-Nonce past its 300s lifetime is rejected across replicas.
+        val expiring = checkNotNull(replicaA.service.nonce(replicaA.runId).dpopNonce)
+        sharedClock.advance(Duration.ofSeconds(300))
+        check(!storeB.consumeDpopNonce(expiring, sharedClock.instant())) { "Expired DPoP-Nonce must be rejected" }
+
+        // 5. Teardown purge clears pid_dpop_nonce rows.
+        val beforePurge = checkNotNull(replicaA.service.nonce(replicaA.runId).dpopNonce)
+        storeA.purgeIdentityMaterial()
+        check(!storeB.consumeDpopNonce(beforePurge, sharedClock.instant())) { "Teardown purge must clear pid_dpop_nonce" }
+        println("PROOF R24-#3 postgres_dpop_nonce_cross_replica=verified single_use=enforced expiry=enforced purge=verified")
+    } finally {
+        database.sql("DELETE FROM pid_dpop_nonce").fetch().rowsUpdated().block()
+    }
+}
+
 private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "durability-seed" to ::testDurabilitySeed,
     "durability-verify" to ::testDurabilityVerify,
@@ -5537,6 +5891,7 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "postgres-sealed-status-list-upgrade" to ::testUpgradeWithSealedPidStatusList,
     "postgres-attestation-status-rollback-after-restart" to ::testPostgresAttestationStatusRollbackAfterRestart,
     "postgres-standalone-pid-batch-refused-after-disable" to ::testPostgresStandalonePidBatchRefusedAfterDisable,
+    "postgres-dpop-nonce-across-replicas" to ::testPostgresDpopNonceAcrossReplicas,
 )
 
 private fun runDatabaseChild(database: EmbeddedPostgres, name: String, marker: Path, scratch: Path): Pair<Int, String> {
@@ -5616,7 +5971,10 @@ fun main(args: Array<String>) {
         } else {
             execute()
         }
-    } finally { HttpContractHarness.closeAll() }
+    } finally {
+        HttpContractHarness.closeAll()
+        TEST_PID_NONCE_CALLBACK_SERVER.getAndSet(null)?.stop(0)
+    }
 }
 
 private fun expectRefreshOAuthError(expectedStatus: Int, expectedError: String, block: () -> Unit): PoaRefreshOAuthError {

@@ -248,9 +248,19 @@ private fun zeroNetworkTerminationGuardsAc3() {
 
     val cacheGuard = presentationOrchestrator()
     val realTrust = freshTrustStatus(cacheGuard)
-    val blockedFlow = preparedProximityFlow(cacheGuard, realTrust)
+    val retainedFlow = preparedProximityFlow(cacheGuard, realTrust)
     val badCandidate = realTrust.status.candidate(realTrust.seed).copy(pidMdocLists = emptyList())
     expectCache(CacheRejectionReason.PARTIAL) { cacheGuard.commitTrustStatus(realTrust.cache, badCandidate) }
+    // Failed refresh must preserve authorization using the still-valid prior complete snapshot!
+    val retainedCallback = AtomicInteger()
+    retainedFlow.respond(callback = { retainedCallback.incrementAndGet() })
+    checkThat(retainedCallback.get() == 1, "rejected refresh preserves still-valid prior proximity cache")
+
+    // Unpopulated cache whose commit was rejected remains unauthorizable and blocks before respond callback.
+    val unpopulatedGuard = presentationOrchestrator()
+    val unpopulatedCache = AtomicTrustStatusCache(Canon.PROFILE_ID, Canon.RUN_ID, realTrust.clock)
+    val blockedFlow = preparedProximityFlow(unpopulatedGuard, realTrust.copy(cache = unpopulatedCache))
+    expectCache(CacheRejectionReason.PARTIAL) { unpopulatedGuard.commitTrustStatus(unpopulatedCache, badCandidate) }
     val cacheCallback = AtomicInteger()
     expectFailure<IllegalArgumentException>("TRUST_STATUS_CACHE_NOT_AUTHORIZABLE", { "NOT_AUTHORIZABLE" in (it.message ?: "") }) {
         blockedFlow.respond(callback = { cacheCallback.incrementAndGet() })

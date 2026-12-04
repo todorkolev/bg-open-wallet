@@ -38,25 +38,41 @@ internal class VerifierTrustConfiguration(
     private val operatorAnchors: List<X509Certificate> = emptyList(),
     val trustedTime: VerifierTrustedTime? = null,
     private val trustProjectionSigners: List<PoaVerifierTrust.TrustProjectionSigner> = poaTrust?.trustProjectionSigners.orEmpty(),
+    private val expectedTrustProjectionGenesisDigest: String? = poaTrust?.initialTrustProjectionDigest,
 ) {
     private val trustList = FileTextStore(File(directory, "iaca-trust-list.jws"))
     private val trustSequence = FileTextStore(File(directory, "iaca-trust-list.sequence"))
-    private val trustProjectionStore = FileTextStore(File(directory, "trust-projection-chain.jws"), MAX_TRUST_REFRESH_BYTES)
+    private val epochStore = FileTextStore(File(directory, "trust-status-epoch.json"), MAX_STATUS_IMPORT_BYTES)
     private var cached: LoadedIacaTrustList? = null
     private val packagedPoaTrust = poaTrust
-    private val statusBundle = FileTextStore(File(directory, "status-lists.jws"), MAX_STATUS_IMPORT_BYTES)
-    private var cachedStatus: StatusEpoch? = null
-    private var statusBundleLoaded = false
-    private var cachedProjection: PoaVerifierTrust.Companion.SignedTrustProjection? = null
-    private var projectionLoaded = false
+    private var epochLoaded = false
+    private var hasPersistedProjection = false
+    private var persistedProjection: PoaVerifierTrust.Companion.SignedTrustProjection? = null
+    private var persistedChainLines: List<String> = emptyList()
+    private var persistedCrlDer: ByteArray? = null
+    private var cachedStatusBundle: VerifierStatusListBundle? = null
+    private var cachedStatusText: String? = null
 
-    private class StatusEpoch(val bundle: VerifierStatusListBundle, val refresh: String?)
+    private class ParsedStatusImport(
+        val bundle: VerifierStatusListBundle,
+        val statusText: String,
+        val projectionChain: List<String>?,
+    )
+
+    private class StagedTrustProjection(
+        val verified: PoaVerifierTrust.Companion.SignedTrustProjection,
+        val persistedChain: List<String>,
+        val crlDer: ByteArray?,
+    )
 
     val poaTrust: PoaVerifierTrust?
         @Synchronized get() = runCatching {
-            currentTrustProjection()?.trust
-                ?: resolveTrust(currentStatus()?.refresh)?.trust
-                ?: packagedPoaTrust
+            ensureEpochLoaded()
+            if (hasPersistedProjection) {
+                currentTrustProjection()?.trust
+            } else {
+                packagedPoaTrust
+            }
         }.getOrNull()
 
     @Synchronized
@@ -82,27 +98,117 @@ internal class VerifierTrustConfiguration(
 
     /**
      * Imports a canonical `trust-projection-signer` compact JWS chain (`PROJECTION_TRUST`), enforcing
-     * contiguous sequence and `previous_digest` links against any previously accepted head and CRL
-     * rollback protection against the current baseline.
+     * genesis pin, contiguous sequence and `previous_digest` links against any previously accepted
+     * head (including an expired persisted head on recovery), CRL rollback protection, atomic
+     * generation persistence, and immediate trusted-time signer history refresh.
      */
     @Synchronized
     fun importTrustProjectionChain(
         chain: List<String>,
         documentSignerCrlDer: ByteArray? = null,
     ): PoaVerifierTrust.Companion.SignedTrustProjection {
-        val current = currentTrustProjection()
-        val baseline = current?.trust ?: packagedPoaTrust
-        val activeSigners = current?.trust?.trustProjectionSigners?.takeIf { it.isNotEmpty() }
+        ensureEpochLoaded()
+        val now = clock()
+        val staged = stageTrustProjectionChain(chain, documentSignerCrlDer, now)
+        commitEpochLocked(
+            stagedProjection = staged,
+            nextStatusBundle = cachedStatusBundle,
+            nextStatusText = cachedStatusText,
+        )
+        return staged.verified
+    }
+
+    /**
+     * Returns the currently active, verified, and UNEXPIRED trust projection head at the current
+     * trusted time. Rechecks `head.expiresAt` on every call; expired persisted checkpoints are
+     * retained internally solely to authenticate a valid successor chain on recovery.
+     */
+    @Synchronized
+    fun currentTrustProjection(): PoaVerifierTrust.Companion.SignedTrustProjection? {
+        ensureEpochLoaded()
+        val persisted = persistedProjection ?: return null
+        val now = runCatching { clock() }.getOrNull() ?: return null
+        return persisted.takeIf { !it.head.issuedAt.isAfter(now.plusSeconds(300L)) && now.isBefore(it.head.expiresAt) }
+    }
+
+    /**
+     * Atomically stages and validates any accompanying canonical `PROJECTION_TRUST` chain AND the
+     * incoming status list bundle before committing BOTH as one generation. Any rejected status
+     * bundle or crash between writes leaves the previous trust head and status bundle untouched.
+     */
+    @Synchronized
+    fun importStatusBundle(text: String, documentSignerCrlDer: ByteArray? = null) {
+        ensureEpochLoaded()
+        val now = clock()
+        val previousBundle = currentStatusBundleLocked()
+        val parsed = parseStatusImport(text)
+        val staged = parsed.projectionChain?.let { links ->
+            stageTrustProjectionChain(links, documentSignerCrlDer, now)
+        }
+        val activeTrust = staged?.verified?.trust
+            ?: if (hasPersistedProjection) {
+                currentTrustProjection()?.trust
+            } else {
+                packagedPoaTrust
+            }
+            ?: throw IllegalArgumentException("Proof-of-age status trust is unconfigured or expired")
+
+        val roots = iacaRoots()
+        require(roots.none { iaca -> activeTrust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } }) {
+            "Status roots must remain distinct from IACA roots"
+        }
+        parsed.bundle.authenticate(activeTrust, now)
+        previousBundle?.let(parsed.bundle::requireSuccessor)
+
+        commitEpochLocked(
+            stagedProjection = staged,
+            nextStatusBundle = parsed.bundle,
+            nextStatusText = parsed.statusText,
+        )
+    }
+
+    @Synchronized
+    fun currentStatusBundle(): VerifierStatusListBundle? = runCatching {
+        ensureEpochLoaded()
+        currentStatusBundleLocked()
+    }.getOrNull()
+
+    private fun currentStatusBundleLocked(): VerifierStatusListBundle? {
+        cachedStatusBundle?.let { return it }
+        val packaged = packagedStatusBundle() ?: return null
+        val parsed = parseStatusImport(packaged)
+        require(parsed.projectionChain == null) { "Packaged status bundle must not carry inline trust refresh" }
+        cachedStatusBundle = parsed.bundle
+        cachedStatusText = parsed.statusText
+        return parsed.bundle
+    }
+
+    private fun stageTrustProjectionChain(
+        chain: List<String>,
+        documentSignerCrlDer: ByteArray?,
+        now: Instant,
+    ): StagedTrustProjection {
+        // Use the persisted checkpoint (even if expired) ONLY to authenticate a valid successor chain.
+        val checkpoint = persistedProjection
+        val baseline = checkpoint?.trust ?: packagedPoaTrust
+        val activeSigners = checkpoint?.trust?.trustProjectionSigners?.takeIf { it.isNotEmpty() }
             ?: trustProjectionSigners.takeIf { it.isNotEmpty() }
             ?: baseline?.trustProjectionSigners.orEmpty()
+        val knownStatusRoots = baseline?.statusRoots.orEmpty()
+        val effectiveCrl = documentSignerCrlDer ?: persistedCrlDer ?: baseline?.documentSignerCrlEncoded()
+        val genesisPin = expectedTrustProjectionGenesisDigest ?: baseline?.initialTrustProjectionDigest
         val verified = PoaVerifierTrust.importTrustProjectionChain(
             chain = chain,
             trustedSigners = activeSigners,
-            now = clock(),
-            priorHead = current?.head,
+            knownStatusRoots = knownStatusRoots,
+            now = now,
+            expectedGenesisDigest = if (checkpoint == null) genesisPin else null,
+            priorHead = checkpoint?.head,
             expectedRunId = baseline?.runId,
+            expectedBootstrapDigest = checkpoint?.head?.bootstrapDigest ?: baseline?.bootstrapDigest,
             plannedTeardown = trustedTime?.plannedTeardown ?: baseline?.plannedTeardown,
-            fallbackCrlBytes = documentSignerCrlDer,
+            documentSignerCrlDer = effectiveCrl,
+            allowExpiredHead = false,
         )
         val roots = iacaRoots()
         require(roots.none { iaca -> verified.trust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } }) {
@@ -112,9 +218,9 @@ internal class VerifierTrustConfiguration(
             require(verified.trust.runId == baseline.runId && verified.trust.statusIssuer == baseline.statusIssuer) {
                 "Trust projection changed run_id or status_issuer"
             }
-            if (roots.isNotEmpty()) {
+            if (roots.isNotEmpty() && baseline.documentSignerCrlEncoded() != null && verified.trust.documentSignerCrlEncoded() != null) {
                 val oldCrl = baseline.crlHead(roots)
-                val newCrl = verified.trust.crlHead(roots, clock())
+                val newCrl = verified.trust.crlHead(roots, now)
                 require(oldCrl.issuerSpki == newCrl.issuerSpki && oldCrl.point == newCrl.point) {
                     "Document signer CRL issuer or distribution point changed"
                 }
@@ -124,9 +230,8 @@ internal class VerifierTrustConfiguration(
             }
         }
         val persistedChain = buildList {
-            val existing = trustProjectionStore.load()?.lineSequence()?.map(String::trim)?.filter(String::isNotEmpty)?.toList().orEmpty()
-            if (current != null && existing.isNotEmpty()) {
-                addAll(existing)
+            if (checkpoint != null && persistedChainLines.isNotEmpty()) {
+                addAll(persistedChainLines)
                 for (entry in chain.map(String::trim)) {
                     if (lastOrNull() != entry) add(entry)
                 }
@@ -134,116 +239,119 @@ internal class VerifierTrustConfiguration(
                 addAll(chain.map(String::trim))
             }
         }
-        val encodedChain = persistedChain.joinToString("\n")
-        require(encodedChain.toByteArray(Charsets.UTF_8).size <= MAX_TRUST_REFRESH_BYTES) {
+        val encodedChainBytes = persistedChain.joinToString("\n").toByteArray(Charsets.UTF_8).size
+        require(encodedChainBytes <= MAX_TRUST_REFRESH_BYTES) {
             "Trust projection chain exceeds storage limit"
         }
-        trustProjectionStore.save(encodedChain)
-        cachedProjection = verified
-        projectionLoaded = true
-        return verified
+        return StagedTrustProjection(verified, persistedChain, effectiveCrl)
     }
 
-    @Synchronized
-    fun currentTrustProjection(): PoaVerifierTrust.Companion.SignedTrustProjection? {
-        if (!projectionLoaded) {
-            val stored = trustProjectionStore.load()?.lineSequence()?.map(String::trim)?.filter(String::isNotEmpty)?.toList().orEmpty()
-            if (stored.isNotEmpty()) {
-                val activeSigners = trustProjectionSigners.takeIf { it.isNotEmpty() }
-                    ?: packagedPoaTrust?.trustProjectionSigners.orEmpty()
-                cachedProjection = runCatching {
-                    PoaVerifierTrust.importTrustProjectionChain(
-                        chain = stored,
-                        trustedSigners = activeSigners,
-                        now = clock(),
-                        priorHead = null,
-                        expectedRunId = packagedPoaTrust?.runId,
-                        plannedTeardown = trustedTime?.plannedTeardown ?: packagedPoaTrust?.plannedTeardown,
-                    )
-                }.getOrNull()
-            }
-            projectionLoaded = true
+    private fun commitEpochLocked(
+        stagedProjection: StagedTrustProjection?,
+        nextStatusBundle: VerifierStatusListBundle?,
+        nextStatusText: String?,
+    ) {
+        val chainToPersist = stagedProjection?.persistedChain ?: persistedChainLines
+        val crlToPersist = stagedProjection?.crlDer ?: persistedCrlDer
+        val encoded = PoaVerifierTrust.encodeAtomicEpochState(
+            projectionChain = chainToPersist,
+            documentSignerCrlDer = crlToPersist,
+            statusBundleText = nextStatusText,
+        )
+        require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES) {
+            "Combined trust/status epoch exceeds storage limit"
         }
-        return cachedProjection
-    }
+        // Single atomic file write (staging + rename) commits trust projection and status bundle together.
+        epochStore.save(encoded)
 
-    @Synchronized
-    fun importStatusBundle(text: String) {
-        val previous = currentStatus()
-        val candidate = parseStatus(text)
-        val refresh = candidate.refresh ?: previous?.refresh
-        val isCanonicalProjection = candidate.refresh?.let { raw ->
-            raw.split(' ').filter(String::isNotBlank).all(PoaVerifierTrust::isCanonicalTrustProjectionJws)
-        } == true
-
-        val trust: PoaVerifierTrust
-        if (isCanonicalProjection) {
-            val chainLinks = checkNotNull(candidate.refresh).split(' ').filter(String::isNotBlank)
-            val updated = importTrustProjectionChain(chainLinks)
-            trust = updated.trust
-        } else {
-            val updated = resolveTrust(refresh)
-            trust = requireNotNull(updated?.trust ?: currentTrustProjection()?.trust ?: packagedPoaTrust) {
-                "Proof-of-age status trust is unconfigured"
-            }
-            val roots = iacaRoots()
-            require(roots.none { iaca -> trust.statusRoots.any { it.encoded.contentEquals(iaca.encoded) } })
-            if (candidate.refresh != null) {
-                val current = resolveTrust(previous?.refresh)
-                val baseline = requireNotNull(current?.trust ?: currentTrustProjection()?.trust ?: packagedPoaTrust)
-                require(trust.runId == baseline.runId && trust.statusIssuer == baseline.statusIssuer)
-                if (current != null) {
-                    val sequence = checkNotNull(updated).sequence
-                    require(
-                        sequence == current.sequence + 1 ||
-                            (sequence == current.sequence && refresh == previous?.refresh),
-                    ) {
-                        "Proof-of-age trust refresh rollback, gap, or fork"
-                    }
-                }
-                val oldCrl = baseline.crlHead(roots)
-                val newCrl = trust.crlHead(roots, clock())
-                require(oldCrl.issuerSpki == newCrl.issuerSpki && oldCrl.point == newCrl.point)
-                require(newCrl.number > oldCrl.number || newCrl == oldCrl) { "Document signer CRL rollback or fork" }
+        if (stagedProjection != null) {
+            persistedProjection = stagedProjection.verified
+            hasPersistedProjection = true
+            persistedChainLines = stagedProjection.persistedChain
+            persistedCrlDer = stagedProjection.crlDer
+            if (stagedProjection.verified.trust.trustedTimeSigners.isNotEmpty()) {
+                trustedTime?.updateSigners(stagedProjection.verified.trust.trustedTimeSigners)
             }
         }
-        candidate.bundle.authenticate(trust, clock())
-        previous?.bundle?.let(candidate.bundle::requireSuccessor)
-        val statusText = if (candidate.refresh == null) text.trim() else text.trim().substringAfter('\n')
-        val persistedRefresh = if (isCanonicalProjection) null else refresh
-        val next = if (persistedRefresh == null) statusText else "$TRUST_REFRESH_PREFIX$persistedRefresh\n$statusText"
-        require(next.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES)
-        statusBundle.save(next)
-        cachedStatus = StatusEpoch(candidate.bundle, persistedRefresh)
-        statusBundleLoaded = true
-    }
-
-    @Synchronized
-    fun currentStatusBundle(): VerifierStatusListBundle? = runCatching { currentStatus()?.bundle }.getOrNull()
-
-    private fun currentStatus(): StatusEpoch? {
-        if (!statusBundleLoaded) {
-            cachedStatus = (statusBundle.load() ?: packagedStatusBundle())?.let(::parseStatus)
-            statusBundleLoaded = true
+        if (nextStatusBundle != null && nextStatusText != null) {
+            cachedStatusBundle = nextStatusBundle
+            cachedStatusText = nextStatusText
         }
-        return cachedStatus
+        epochLoaded = true
     }
 
-    private fun parseStatus(text: String): StatusEpoch {
-        require(text.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES)
+    private fun ensureEpochLoaded() {
+        if (epochLoaded) return
+        epochLoaded = true
+        val raw = epochStore.load()?.takeIf(String::isNotBlank) ?: return
+        val decoded = PoaVerifierTrust.decodeAtomicEpochState(raw) ?: return
+
+        val chain = decoded.projectionChain
+        val crlBytes = decoded.documentSignerCrlDer ?: packagedPoaTrust?.documentSignerCrlEncoded()
+
+        if (chain.isNotEmpty()) {
+            // Once a projection has been persisted, never clear it or fall back to packaged trust on expiry.
+            hasPersistedProjection = true
+            persistedChainLines = chain
+            persistedCrlDer = crlBytes
+            val activeSigners = trustProjectionSigners.takeIf { it.isNotEmpty() }
+                ?: packagedPoaTrust?.trustProjectionSigners.orEmpty()
+            val knownStatusRoots = packagedPoaTrust?.statusRoots.orEmpty()
+            val genesisPin = expectedTrustProjectionGenesisDigest ?: packagedPoaTrust?.initialTrustProjectionDigest
+            val now = runCatching { clock() }.getOrNull() ?: Instant.EPOCH
+            val reloaded = runCatching {
+                PoaVerifierTrust.importTrustProjectionChain(
+                    chain = chain,
+                    trustedSigners = activeSigners,
+                    knownStatusRoots = knownStatusRoots,
+                    now = now,
+                    expectedGenesisDigest = genesisPin,
+                    priorHead = null,
+                    expectedRunId = packagedPoaTrust?.runId,
+                    expectedBootstrapDigest = packagedPoaTrust?.bootstrapDigest,
+                    plannedTeardown = trustedTime?.plannedTeardown ?: packagedPoaTrust?.plannedTeardown,
+                    documentSignerCrlDer = crlBytes,
+                    allowExpiredHead = true,
+                )
+            }.getOrNull()
+            persistedProjection = reloaded
+            if (reloaded != null && reloaded.trust.trustedTimeSigners.isNotEmpty()) {
+                trustedTime?.updateSigners(reloaded.trust.trustedTimeSigners)
+            }
+        }
+
+        val statusText = decoded.statusBundleText
+        if (statusText != null) {
+            runCatching { VerifierStatusListBundle.parse(statusText) }.getOrNull()?.let { bundle ->
+                cachedStatusBundle = bundle
+                cachedStatusText = statusText
+            }
+        }
+    }
+
+    private fun parseStatusImport(text: String): ParsedStatusImport {
+        require(text.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES) {
+            "Status import exceeds size limit"
+        }
         val input = text.trim()
-        val prefix = when {
-            input.startsWith(TRUST_PROJECTION_PREFIX) -> TRUST_PROJECTION_PREFIX
-            input.startsWith(TRUST_REFRESH_PREFIX) -> TRUST_REFRESH_PREFIX
-            else -> return StatusEpoch(VerifierStatusListBundle.parse(input), null)
+        require(!input.startsWith(LEGACY_TRUST_REFRESH_PREFIX)) {
+            "Legacy LoTE operator trust refresh authority is prohibited; use canonical PROJECTION_TRUST"
         }
-        val refresh = input.substringBefore('\n').removePrefix(prefix).trim()
-        require(refresh.isNotBlank() && refresh.length <= MAX_TRUST_REFRESH_BYTES && '\n' in input)
-        return StatusEpoch(VerifierStatusListBundle.parse(input.substringAfter('\n')), refresh)
+        if (!input.startsWith(TRUST_PROJECTION_PREFIX)) {
+            return ParsedStatusImport(VerifierStatusListBundle.parse(input), input, null)
+        }
+        require('\n' in input) { "Trust projection import must be followed by a status bundle" }
+        val headerLine = input.substringBefore('\n').removePrefix(TRUST_PROJECTION_PREFIX).trim()
+        val links = headerLine.split(' ').filter(String::isNotBlank)
+        require(links.isNotEmpty() && headerLine.length <= MAX_TRUST_REFRESH_BYTES) {
+            "Trust projection header is empty or exceeds limit"
+        }
+        require(links.all(PoaVerifierTrust::isCanonicalTrustProjectionJws)) {
+            "Only canonical trust-projection-signer PROJECTION_TRUST JWS links are accepted"
+        }
+        val statusText = input.substringAfter('\n').trim()
+        return ParsedStatusImport(VerifierStatusListBundle.parse(statusText), statusText, links)
     }
-
-    private fun resolveTrust(refresh: String?): PoaVerifierTrust.Companion.SignedRefresh? =
-        refresh?.let { PoaVerifierTrust.importRefresh(it, operatorAnchors, clock()) }
 
     fun readerSigner(): ReaderRequestSigner? = reader.signer()
 
@@ -253,7 +361,7 @@ internal class VerifierTrustConfiguration(
         const val MAX_TRUST_LIST_BYTES = 1024 * 1024
         private const val MAX_TRUST_REFRESH_BYTES = 2 * 1024 * 1024
         const val MAX_STATUS_IMPORT_BYTES = VerifierStatusListBundle.MAX_BYTES + MAX_TRUST_REFRESH_BYTES
-        private const val TRUST_REFRESH_PREFIX = "poa-trust-refresh "
+        private const val LEGACY_TRUST_REFRESH_PREFIX = "poa-trust-refresh "
         private const val TRUST_PROJECTION_PREFIX = "poa-trust-projection "
 
         fun create(context: Context): VerifierTrustConfiguration {

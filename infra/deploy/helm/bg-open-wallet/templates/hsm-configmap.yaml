@@ -18,6 +18,8 @@ metadata:
   annotations:
     bgow.eudi.bg/hsm-provider: {{ $.Values.global.hsm.provider | quote }}
     bgow.eudi.bg/hsm-cluster: {{ $cluster | quote }}
+    bgow.eudi.bg/hsm-cluster-mode: {{ ternary "NON_FIPS" "FIPS" (eq $cluster "witness") | quote }}
+    bgow.eudi.bg/hsm-ed25519-capable: {{ ternary "true" "false" (eq $cluster "witness") | quote }}
 data:
   {{- if eq $.Values.global.hsm.provider "cloudhsm" }}
   {{- $endpoints := $hsmCluster.endpoints | default list }}

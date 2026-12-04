@@ -103,7 +103,9 @@ object CanonicalPidProfile {
     val poaRefreshRequestBytes = source.scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_REQUEST").toInt()
     val poaRefreshResponseBytes = source.scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_RESPONSE").toInt()
     val poaRefreshRequestHeaderNames = source.messageHeaderNames(poaRequestHeaders, "SVC_PID_TOKEN_REFRESH")
+    val poaRefreshRequestH2HeaderNames = source.messageH2HeaderNames(poaRequestHeaders, "SVC_PID_TOKEN_REFRESH")
     val poaGrantRequestHeaderNames = source.messageHeaderNames(poaRequestHeaders, "SVC_PID_DERIVATION_GRANT")
+    val poaGrantRequestH2HeaderNames = source.messageH2HeaderNames(poaRequestHeaders, "SVC_PID_DERIVATION_GRANT")
     private val poaReleaseWindow = Regex(
         "^SAME_EXACT_ENCODED_BODY_SIZE_DATA_FRAME_PROFILE_AND_(\\d+)_TO_(\\d+)_MILLISECOND_RELEASE_WINDOW_AS_THE_MESSAGE_CLASS_SUCCESS_RESPONSE$",
     ).matchEntire(source.scalar(poaTransport, "error_padding_and_timing"))
@@ -208,7 +210,19 @@ private class CanonicalProfileText private constructor(val lines: List<String>) 
             ?.substringAfter(':')?.trim() ?: error("canonical key ID is absent for purpose: $purpose")
     }
 
-    fun messageHeaderNames(rows: List<String>, messageClass: String): List<String> {
+    fun messageHeaderNames(rows: List<String>, messageClass: String): List<String> =
+        messageH2HeaderNames(rows, messageClass)
+            .mapNotNull { name -> when (name) {
+                ":authority" -> "host"
+                ":method", ":scheme", ":path" -> null
+                else -> name
+            } }.also {
+                check(it.isNotEmpty() && it.distinct().size == it.size) {
+                    "canonical message header list is empty or has duplicates: $messageClass"
+                }
+            }
+
+    fun messageH2HeaderNames(rows: List<String>, messageClass: String): List<String> {
         val start = rows.indexOfFirst { it.trim() == "$messageClass:" }
         check(start >= 0) { "canonical message header class is absent: $messageClass" }
         val indent = rows[start].indexOfFirst { !it.isWhitespace() }
@@ -216,11 +230,7 @@ private class CanonicalProfileText private constructor(val lines: List<String>) 
             it.isBlank() || it.indexOfFirst { character -> !character.isWhitespace() } > indent
         }.map(String::trim).filter { it.startsWith("- ") }
             .map { it.removePrefix("- ").trim().removeSurrounding("'").substringBefore('=').lowercase() }
-            .mapNotNull { name -> when (name) {
-                ":authority" -> "host"
-                ":method", ":scheme", ":path" -> null
-                else -> name
-            } }.also {
+            .also {
                 check(it.isNotEmpty() && it.distinct().size == it.size) {
                     "canonical message header list is empty or has duplicates: $messageClass"
                 }

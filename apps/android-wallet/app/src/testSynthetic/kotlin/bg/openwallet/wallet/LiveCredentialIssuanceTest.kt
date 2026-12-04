@@ -271,8 +271,12 @@ class LiveCredentialIssuanceTest {
         var tokenLifetimeJson = "600"
         var extendedValidFrom: Instant = now.minusSeconds(60)
         var extendedValidUntil: Instant = now.plusSeconds(30L * 86_400)
-        var pidValidFrom: Instant = now.minusSeconds(60)
-        var pidValidUntil: Instant = now.plusSeconds(90L * 86_400)
+        var pidValidFrom: Instant = pki.ds.notBefore.toInstant()
+        var pidValidUntil: Instant = minOf(
+            pidValidFrom.plusSeconds(30L * 86_400),
+            pki.ds.notAfter.toInstant(),
+            pki.iaca.notAfter.toInstant(),
+        )
         var wiaClaimsTransform: (ByteArray) -> ByteArray = { it }
         var ehicHeaderTransform: (ByteArray) -> ByteArray = { it }
         var ehicPayloadTransform: (ByteArray) -> ByteArray = { it }
@@ -1207,8 +1211,10 @@ class LiveCredentialIssuanceTest {
             settings, services.transport, MemoryCatalogueCheckpoint(), clock = clock,
             credentialAuthorization = restoredAuthorization ?: authorization.takeIf { authorized }, credentialKeys = keys, credentialVault = vault,
             activationStore = activation, lostUnitReplacement = replacement, proofOfAge = poa,
-            poaIssuerTrust = bg.openwallet.wallet.net.PoaIssuerTrust { encoded, target, _, at ->
-                MdocIssuerSignedVerifier.verify(encoded, listOf(services.pki.iaca), target, setOf(MdocIssuerSignedVerifier.AGE_DOC_TYPE), at)
+            poaIssuerTrust = object : bg.openwallet.wallet.net.PoaIssuerTrust {
+                override val plannedTeardown: Instant = NOW.plusSeconds(30L * 86_400)
+                override fun verify(encoded: ByteArray, target: java.security.PublicKey, run: String, at: Instant) =
+                    MdocIssuerSignedVerifier.verify(encoded, listOf(services.pki.iaca), target, setOf(MdocIssuerSignedVerifier.AGE_DOC_TYPE), at)
             },
             pidActivationReceiptKey = receiptSigner, pidSdJwtRoots = listOf(services.sdJwtPki.iaca), pidSigningHistory = signingHistory,
             physicalWalletKeys = AndroidHardwareKeyStore(EnrolledUnitKey(services.enrolledUnitKey), { true }, {}),
@@ -2484,13 +2490,13 @@ class LiveCredentialIssuanceTest {
             val pid = wallet.gateway.snapshot().credentials.single()
             assertEquals(CredentialKind.PID, pid.kind)
             assertEquals(NOW.epochSecond, pid.validFrom)
-            assertEquals(NOW.plusSeconds(90L * 86_400).epochSecond, pid.validUntil)
+            assertEquals(services.pidValidUntil.epochSecond, pid.validUntil)
             assertFalse(isCredentialExpired(pid.validUntil, NOW.epochSecond))
-            assertTrue(isCredentialExpired(pid.validUntil, NOW.plusSeconds(90L * 86_400).epochSecond))
+            assertTrue(isCredentialExpired(pid.validUntil, services.pidValidUntil.epochSecond))
 
             val dateLabel = formatEpochSeconds(pid.validUntil, dateOnly = true, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
             val dateTimeLabel = formatEpochSeconds(pid.validFrom, dateOnly = false, locale = java.util.Locale.US, zoneId = ZoneOffset.UTC)
-            assertTrue("expected 2027 expiry label, got $dateLabel", "2027" in dateLabel)
+            assertTrue("expected 2026 expiry label, got $dateLabel", "2026" in dateLabel)
             assertTrue("expected 2026 issue label, got $dateTimeLabel", "2026" in dateTimeLabel)
 
             // Defensive UI date formatting never throws DateTimeException on extreme or legacy millis timestamps.
@@ -2759,13 +2765,20 @@ class LiveCredentialIssuanceTest {
             services.extendedValidFrom = issuedAt.minusSeconds(60)
             services.extendedValidUntil = shortExpiry
             val wallet = Wallet(services, now = issuedAt)
+            wallet.signingHistory = wallet.signingHistory.copy(
+                rows = wallet.signingHistory.rows.map { row ->
+                    if (row.logicalKeyId == PidSigningHistory.MDOC) row.copy(signingNotBefore = services.pidValidFrom) else row
+                },
+                plannedTeardown = shortExpiry,
+            )
+            var activeGateway = wallet.reopenGateway()
 
-            wallet.gateway.issuePidBatch(2)
-            wallet.gateway.issueDrivingLicence()
-            wallet.gateway.issueHealthCard()
+            activeGateway.issuePidBatch(2)
+            activeGateway.issueDrivingLicence()
+            activeGateway.issueHealthCard()
 
             // Before expiry: all 3 credentials are valid and renewal buttons are disabled.
-            val activeCredentials = wallet.gateway.snapshot().credentials
+            val activeCredentials = activeGateway.snapshot().credentials
             assertEquals(1, wallet.pool.availableCountAt(issuedAt))
             assertTrue(wallet.pool.hasAvailableAt(issuedAt))
             assertFalse(canIssueCredential(activeCredentials, CredentialKind.PID, live = true, pidAvailableCount = wallet.pool.availableCountAt(issuedAt), nowEpochSeconds = issuedAt.epochSecond))
@@ -2779,7 +2792,7 @@ class LiveCredentialIssuanceTest {
             assertFalse(wallet.pool.hasAvailableAt(afterExpiry))
             assertTrue(wallet.pool.needsReplenishmentAt(afterExpiry))
 
-            val expiredCredentials = wallet.gateway.snapshot().credentials
+            val expiredCredentials = activeGateway.snapshot().credentials
             val expiredPid = expiredCredentials.single { it.kind == CredentialKind.PID }
             val expiredMdl = expiredCredentials.single { it.kind == CredentialKind.MDL }
             val expiredEhic = expiredCredentials.single { it.kind == CredentialKind.EHIC }
@@ -2801,14 +2814,25 @@ class LiveCredentialIssuanceTest {
             // Renew all three live credentials cleanly at afterExpiry.
             val renewedExpiry = afterExpiry.plusSeconds(30L * 86_400)
             services.pidValidFrom = afterExpiry.minusSeconds(60)
-            services.pidValidUntil = renewedExpiry
+            services.pidValidUntil = minOf(
+                services.pidValidFrom.plusSeconds(30L * 86_400),
+                services.pki.ds.notAfter.toInstant(),
+                services.pki.iaca.notAfter.toInstant(),
+            )
             services.extendedValidFrom = afterExpiry.minusSeconds(60)
             services.extendedValidUntil = renewedExpiry
-            wallet.gateway.issuePidBatch(2)
-            wallet.gateway.issueDrivingLicence()
-            wallet.gateway.issueHealthCard()
+            wallet.signingHistory = wallet.signingHistory.copy(
+                rows = wallet.signingHistory.rows.map { row ->
+                    if (row.logicalKeyId == PidSigningHistory.MDOC) row.copy(signingNotBefore = services.pidValidFrom) else row
+                },
+                plannedTeardown = services.pidValidUntil,
+            )
+            activeGateway = wallet.reopenGateway()
+            activeGateway.issuePidBatch(2)
+            activeGateway.issueDrivingLicence()
+            activeGateway.issueHealthCard()
 
-            val renewedCredentials = wallet.gateway.snapshot().credentials
+            val renewedCredentials = activeGateway.snapshot().credentials
             val renewedPid = renewedCredentials.single { it.kind == CredentialKind.PID }
             val renewedMdl = renewedCredentials.single { it.kind == CredentialKind.MDL }
             val renewedEhic = renewedCredentials.single { it.kind == CredentialKind.EHIC }
@@ -3651,7 +3675,13 @@ class LiveCredentialIssuanceTest {
             services.pidValidFrom = NOW.minusSeconds(60)
             services.pidValidUntil = NOW.plusSeconds(3_600)
             val wallet = Wallet(services)
-            assertEquals(1, wallet.gateway.issuePidBatch(1))
+            wallet.signingHistory = wallet.signingHistory.copy(
+                rows = wallet.signingHistory.rows.map { row ->
+                    if (row.logicalKeyId == PidSigningHistory.MDOC) row.copy(signingNotBefore = services.pidValidFrom) else row
+                },
+                plannedTeardown = services.pidValidUntil,
+            )
+            assertEquals(1, wallet.reopenGateway().issuePidBatch(1))
             assertNotNull("batch 1 summary must be persisted", wallet.sealed)
             wallet.pool.consumeNextForPresentation(NOW).close()
 
@@ -3661,7 +3691,13 @@ class LiveCredentialIssuanceTest {
             wallet.clock.current = NOW.plusSeconds(1_800)
             services.pidValidFrom = NOW.plusSeconds(1_740)
             services.pidValidUntil = NOW.plusSeconds(86_400)
-            assertEquals(1, wallet.gateway.issuePidBatch(1))
+            wallet.signingHistory = wallet.signingHistory.copy(
+                rows = wallet.signingHistory.rows.map { row ->
+                    if (row.logicalKeyId == PidSigningHistory.MDOC) row.copy(signingNotBefore = services.pidValidFrom) else row
+                },
+                plannedTeardown = services.pidValidUntil,
+            )
+            assertEquals(1, wallet.reopenGateway().issuePidBatch(1))
             wallet.pool.consumeNextForPresentation(wallet.clock.instant()).close()
             assertEquals(0, wallet.pool.availableCountAt(wallet.clock.instant()))
 

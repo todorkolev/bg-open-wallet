@@ -387,7 +387,7 @@ private struct FailingPidPoolStore: PidBatchPoolPersistence {
     ])
     let pki = try TestReaderPKI(now: baseDate)
     let model = WalletViewModel(
-        demo: gateway, live: gateway, locale: .en, clock: { baseDate }, pidBatchPool: pool,
+        demo: gateway, live: gateway, locale: .en, clock: { baseDate }, trustedTime: { baseDate }, pidBatchPool: pool,
         readerTrustRoots: [pki.rootDER], readerAccessPolicy: try pki.accessPolicy(now: baseDate))
 
     func makeIncoming() throws -> (pending: IncomingMdocSessionRequest, reader: TestReaderSession) {

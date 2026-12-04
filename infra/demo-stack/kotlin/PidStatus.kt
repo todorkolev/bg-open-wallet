@@ -16,18 +16,73 @@ import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.verifier.PidStatusProjection
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyPair
 import java.security.PublicKey
 import java.security.Signature
 import java.sql.DriverManager
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private const val statusType = "application/vnd.bg-open-wallet.demo-pid-status.v3+jws"
+private const val canonicalPidSnapshotType = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
+private const val signedChainObjectMediaType = "application/vnd.bg-open-wallet.signed-chain-object.v1+jws"
 private const val statusSigner = "demo-pid-status"
 private const val maxProjectionBytes = 524_288
 private const val projectionLifetime = 10L
 private val projectionPath = Path.of("/run/pid-status/current.jws")
+internal val pidSnapshotGenesisPath = Path.of("/run/pid-status/snapshot-genesis.jws")
 private val pidList = Regex("https://status\\.bg-open-wallet\\.test/(pid-sd-jwt|pid-mdoc)/v1/([A-Za-z0-9_-]{22})/list-[1-9][0-9]*")
+
+internal fun ensurePidSnapshotGenesis(
+    key: KeyPair,
+    runId: String,
+    runStart: Instant,
+    profileId: String = "onboarding-synthetic-v1",
+    genesisPath: Path = pidSnapshotGenesisPath,
+): String {
+    if (Files.isRegularFile(genesisPath)) {
+        val existing = Files.readString(genesisPath)
+        verifyPidSnapshotGenesis(existing, key.public, runId, profileId)
+        return existing
+    }
+    val startSecond = runStart.truncatedTo(ChronoUnit.SECONDS)
+    val envelope = json.createObjectNode()
+        .put("profile_id", profileId)
+        .put("run_id", runId)
+        .put("sequence", 0)
+        .put("issued_at", startSecond.toString())
+        .put("expires_at", startSecond.plusSeconds(86_400).toString())
+        .put("previous_digest", "0".repeat(64))
+        .set("pid_mdoc_lists", json.createArrayNode())
+        .set("pid_sd_jwt_vc_lists", json.createArrayNode())
+    val compact = jws(
+        mapOf("alg" to "ES256", "kid" to kid("pid-status-signer", key.public), "typ" to canonicalPidSnapshotType),
+        envelope,
+        key,
+    )
+    replaceProjection(genesisPath, compact, durable = true)
+    return compact
+}
+
+internal fun verifyPidSnapshotGenesis(compact: String, key: PublicKey, runId: String, profileId: String) {
+    val parts = compact.split('.')
+    require(parts.size == 3) { "invalid PID snapshot genesis compact JWS" }
+    val header = parseJson(decodeBase64Url(parts[0]))
+    require(header["alg"] == "ES256" && header["typ"] == canonicalPidSnapshotType &&
+        header["kid"] == kid("pid-status-signer", key)) { "invalid PID snapshot genesis header" }
+    val signature = decodeBase64Url(parts[2])
+    require(signature.size == 64 && Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initVerify(key)
+        update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
+        verify(signature)
+    }) { "invalid PID snapshot genesis signature" }
+    val claims = parseJson(decodeBase64Url(parts[1]))
+    require(claims["profile_id"] == profileId && claims["run_id"] == runId &&
+        jsonInteger(claims["sequence"]) == 0L && claims["previous_digest"] == "0".repeat(64)) {
+        "invalid PID snapshot genesis payload"
+    }
+}
 
 internal fun pidStatus() {
     val key = keyPair(statusSigner)
@@ -35,6 +90,27 @@ internal fun pidStatus() {
     val password = env("BGOW_PID_STATUS_DATABASE_PASSWORD")
     val runId = run
     val plannedTeardown = Instant.parse(env("BGOW_PLANNED_TEARDOWN"))
+    val runStart = System.getenv("BGOW_RUN_START")?.takeIf(String::isNotBlank)?.let(Instant::parse)
+        ?: now
+    val snapshotGenesis = ensurePidSnapshotGenesis(key, runId, runStart)
+    val httpServer = server()
+    httpServer.health()
+    httpServer.createContext("/pid-pair-snapshot/v1/$runId/") { exchange ->
+        val reqPath = exchange.requestURI.rawPath
+        if ((exchange.requestMethod != "GET" && exchange.requestMethod != "HEAD") ||
+            exchange.requestURI.rawQuery != null
+        ) {
+            exchange.send("""{"reason":"METHOD_NOT_ALLOWED"}""", 405)
+            return@createContext
+        }
+        if (reqPath == "/pid-pair-snapshot/v1/$runId/current.jws" || reqPath == "/pid-pair-snapshot/v1/$runId/genesis.jws") {
+            exchange.send(snapshotGenesis, 200, signedChainObjectMediaType)
+        } else {
+            exchange.send("""{"reason":"NOT_FOUND"}""", 404)
+        }
+    }
+    httpServer.start()
+    Runtime.getRuntime().addShutdownHook(Thread { httpServer.stop(0) })
     while (clock.instant().isBefore(plannedTeardown)) {
         try {
             // One database snapshot of anonymous publication slots, with no access to issuance data.

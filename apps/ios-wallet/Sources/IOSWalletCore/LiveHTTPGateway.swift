@@ -334,6 +334,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
     private let plannedTeardown: Date?
     private let trustedTime: (@Sendable () -> Date?)?
+    private let trustedTimeClient: WalletTrustedTime?
+    private let trustedTimeOrigin: String
+    private var poaSchedulerTask: Task<Void, Never>?
 
     private var storedMembership: MembershipState?
     private var membershipStageNeedsSave = false
@@ -365,6 +368,8 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 poaHardwareAttester: (any LiveHolderHardwareAttester)? = nil,
                 plannedTeardown: Date? = nil,
                 trustedTime: (@Sendable () -> Date?)? = nil,
+                trustedTimeClient: WalletTrustedTime? = nil,
+                trustedTimeOrigin: String? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -377,7 +382,9 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.poaIssuerTrust = poaIssuerTrust
         self.poaHardwareAttester = poaHardwareAttester
         self.plannedTeardown = plannedTeardown ?? poaIssuerTrust?.plannedTeardown ?? pidSigningHistory?.plannedTeardown
-        self.trustedTime = trustedTime
+        self.trustedTimeClient = trustedTimeClient
+        self.trustedTime = trustedTime ?? trustedTimeClient.map { client in { @Sendable in client.now() } }
+        self.trustedTimeOrigin = trustedTimeOrigin ?? domains.issuerIdentifier("trust")
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
         self.activationStore = activationStore
@@ -396,6 +403,10 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.clock = clock
     }
 
+    deinit {
+        poaSchedulerTask?.cancel()
+    }
+
     public func clearSession() async {
         revision += 1
         sessionRevision += 1
@@ -404,6 +415,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     }
 
     public func snapshot() async -> WalletSnapshot {
+        await reconcilePoaRetirementBlockOnStartup()
         let state = try? activationState()
         let step: WalletActivationStep
         if state?.unit != nil { step = .active }
@@ -1565,8 +1577,18 @@ extension LiveWalletHTTPGateway {
         guard verifiedMdoc.issuerSigningKeySPKI != receiptKey.spkiDER,
               let index = verifiedMdoc.statusIndex, let statusURI = verifiedMdoc.statusURI else { throw WalletIssue.invalidSignature }
         try LiveCredentialWire.pidStatusReference(statusURI, index: index, format: "pid-mdoc", runID: runID, origin: pidStatusOrigin)
-        try pidSigningHistory.requireAuthorized(runID: runID, role: .mdoc, certificate: verifiedMdoc.issuerSigningCertificate,
-                                                spki: verifiedMdoc.issuerSigningKeySPKI, issuedAt: verifiedMdoc.validFrom)
+        let pidSignerRow = try pidSigningHistory.requireAuthorizedRow(
+            runID: runID, role: .mdoc, certificate: verifiedMdoc.issuerSigningCertificate,
+            spki: verifiedMdoc.issuerSigningKeySPKI, issuedAt: verifiedMdoc.validFrom
+        )
+        try MdocIssuerSignedVerifier.requireDeterministicValidity(
+            validFrom: verifiedMdoc.validFrom,
+            validUntil: verifiedMdoc.validUntil,
+            expectedActivation: pidSignerRow.signingNotBefore,
+            signerCertificate: verifiedMdoc.issuerSigningCertificate,
+            rootCertificate: verifiedMdoc.matchedRootCertificate,
+            plannedTeardown: plannedTeardown ?? pidSigningHistory.plannedTeardown
+        )
 
         let (sdJwt, sdJwtKey, sdJwtIssuanceID) = try await issueSinglePIDCredential(LiveCredentialWire.pidSdJwtConfiguration,
             alias: sdJwtAlias, issuer: issuer,
@@ -1744,13 +1766,112 @@ extension LiveWalletHTTPGateway {
         return admitted
     }
 
+    public func refreshTrustedTime() async throws -> Date? {
+        if let existing = trustedTime?() { return existing }
+        guard let client = trustedTimeClient else { return nil }
+        let base = trustedTimeOrigin.hasSuffix("/") ? String(trustedTimeOrigin.dropLast()) : trustedTimeOrigin
+        guard let chainURL = URL(string: "\(base)/trusted-time/\(client.runID)/chain"),
+              let refreshURL = URL(string: "\(base)/trusted-time/\(client.runID)/refresh") else {
+            throw LiveWalletError.trustRequired
+        }
+        var chainRequest = URLRequest(url: chainURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        chainRequest.httpMethod = "GET"
+        let chainResponse = try await transport.exchange(chainRequest, limit: 262_144)
+        guard chainResponse.status == 200,
+              let chainText = String(data: chainResponse.body, encoding: .utf8) else {
+            throw LiveWalletError.trustRequired
+        }
+        let anchorLinks = chainText
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        try client.captureChain(anchorLinks)
+        let requestBody = try client.begin()
+        var refreshRequest = URLRequest(url: refreshURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        refreshRequest.httpMethod = "POST"
+        refreshRequest.httpBody = requestBody
+        refreshRequest.setValue(WalletTrustedTime.refreshRequestMediaType, forHTTPHeaderField: "Content-Type")
+        refreshRequest.setValue(WalletTrustedTime.refreshProofMediaType, forHTTPHeaderField: "Accept")
+        refreshRequest.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let proofResponse = try await transport.exchange(refreshRequest, limit: 16_384)
+        guard proofResponse.status == 200,
+              let proofText = String(data: proofResponse.body, encoding: .utf8) else {
+            throw LiveWalletError.trustRequired
+        }
+        try client.accept(proofText)
+        return client.now()
+    }
+
+    public func reconcilePoaRetirementBlockOnStartup() async {
+        guard let pool = pidBatchPool,
+              let pair = pool.latestActivatedPair,
+              let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer,
+              let grant = try? await authorizer.replenishmentGrant(issuanceID: pair.issuanceID) else { return }
+        await enforcePoaRetirementBlockIfPending(authorization: authorizer, grant: grant, pool: pool, clock: clock)
+    }
+
+    public func nextScheduledPoaEpochSecond() async -> Int64? {
+        guard let pool = pidBatchPool,
+              let pair = pool.latestActivatedPair,
+              let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer,
+              let grant = try? await authorizer.replenishmentGrant(issuanceID: pair.issuanceID),
+              let accepted = trustedTime?() else { return nil }
+        return await nextPoaScheduledEpochSecond(
+            authorization: authorizer,
+            grant: grant,
+            trustedNow: accepted,
+            plannedTeardown: plannedTeardown
+        )
+    }
+
+    @discardableResult
+    public func runScheduledPoaSlotIfDue() async -> Bool {
+        await reconcilePoaRetirementBlockOnStartup()
+        guard !issuanceBusy else { return false }
+        if trustedTime?() == nil {
+            _ = try? await refreshTrustedTime()
+        }
+        guard let accepted = trustedTime?(),
+              let dueSec = await nextScheduledPoaEpochSecond() else { return false }
+        let nowSec = Int64(accepted.timeIntervalSince1970)
+        guard nowSec >= dueSec else { return false }
+        do {
+            _ = try await issueAge()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func startPoaReplenishmentScheduler(pollIntervalSeconds: UInt64 = 15) {
+        poaSchedulerTask?.cancel()
+        let intervalNanos = max(1, pollIntervalSeconds) * 1_000_000_000
+        poaSchedulerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                _ = await self.runScheduledPoaSlotIfDue()
+                try? await Task.sleep(nanoseconds: intervalNanos)
+            }
+        }
+    }
+
+    public func stopPoaReplenishmentScheduler() {
+        poaSchedulerTask?.cancel()
+        poaSchedulerTask = nil
+    }
+
     private func autoBootstrapProofOfAgeAfterPIDActivation(issuanceID: String) async {
         guard let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer else { return }
         guard let grant = try? await authorizer.replenishmentGrant(issuanceID: issuanceID) else { return }
         let scheduleClock: @Sendable () -> Date
-        if let trustedTime {
-            guard let accepted = trustedTime() else { return }
-            scheduleClock = { trustedTime() ?? accepted }
+        if trustedTime != nil || trustedTimeClient != nil {
+            var accepted = trustedTime?()
+            if accepted == nil {
+                accepted = try? await refreshTrustedTime()
+            }
+            guard let verifiedNow = accepted else { return }
+            let provider = trustedTime
+            scheduleClock = { provider?() ?? verifiedNow }
         } else {
             scheduleClock = clock
         }

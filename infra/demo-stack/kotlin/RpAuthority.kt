@@ -35,6 +35,7 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 internal val rpProjectionPath = Path.of("/run/rp-projection/chain.json")
+internal val rpProjectionGenesisPath = Path.of("/run/rp-projection/genesis.jws")
 
 /** The Docker Operator hosts the two canonical SVC-RPREG profiles in separate namespaces. */
 internal class DemoRpAuthority(directory: Path, pins: OperatorApprovalPins) {
@@ -164,9 +165,17 @@ private class RpLane(directory: Path, private val profile: CanonicalRpProfile, p
 
     fun publish() {
         val chain = store.loadRegistry(namespace)!!.projections.map { it.bytes().toString(Charsets.US_ASCII) }
+        val genesis = chain.first()
+        if (!Files.exists(rpProjectionGenesisPath)) {
+            replaceProjection(rpProjectionGenesisPath, genesis, durable = true)
+        } else {
+            check(Files.readString(rpProjectionGenesisPath) == genesis) {
+                "RP projection sequence-0 genesis drifted from durable staged genesis"
+            }
+        }
         val encoded = json.writeValueAsString(chain)
         if (!Files.exists(rpProjectionPath) || Files.readString(rpProjectionPath) != encoded) {
-            replaceProjection(rpProjectionPath, encoded)
+            replaceProjection(rpProjectionPath, encoded, durable = true)
         }
     }
 

@@ -384,6 +384,7 @@ class InMemoryWalletRepository internal constructor(
         teardown: Instant,
     ): Unit = synchronized(this) {
         val lockedNow = currentTime()
+        if (!lockedNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
         requireOpen { requireBeforeTeardown(lockedNow, teardown) }
         poaNonces.values.removeIf { it.first.expiresAt <= lockedNow }
         poaNonces.putIfAbsent(nonce.digest, nonce to false)
@@ -400,6 +401,7 @@ class InMemoryWalletRepository internal constructor(
         teardown: Instant,
     ): Unit = synchronized(this) {
         val lockedNow = currentTime()
+        if (!lockedNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
         requireOpen { requireBeforeTeardown(lockedNow, teardown) }
         pidNonces.values.removeIf { it.first.expiresAt <= lockedNow }
         pidNonces.putIfAbsent(nonce.digest, nonce to false)
@@ -1234,6 +1236,7 @@ class JdbcWalletRepository internal constructor(
                 lockRecoveryKeys(connection)
                 val lockedNow = currentTime()
                 requireOpen(connection) { requireBeforeTeardown(lockedNow, teardown) }
+                if (!lockedNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
                 connection.prepareStatement("DELETE FROM wp_poa_issuer_nonce WHERE expires_at <= ?").use {
                     it.setTimestamp(1, Timestamp.from(lockedNow))
                     it.executeUpdate()
@@ -1248,7 +1251,9 @@ class JdbcWalletRepository internal constructor(
                     it.setTimestamp(3, Timestamp.from(nonce.expiresAt))
                     it.executeUpdate()
                 }
-                requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
+                val commitNow = currentTime()
+                requireOpen(connection) { requireBeforeTeardown(commitNow, teardown) }
+                if (!commitNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
                 connection.commit()
             } catch (failure: Exception) {
                 connection.rollback()
@@ -1276,6 +1281,7 @@ class JdbcWalletRepository internal constructor(
                 lockRecoveryKeys(connection)
                 val lockedNow = currentTime()
                 requireOpen(connection) { requireBeforeTeardown(lockedNow, teardown) }
+                if (!lockedNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
                 connection.prepareStatement("DELETE FROM wp_pid_issuer_nonce WHERE expires_at <= ?").use {
                     it.setTimestamp(1, Timestamp.from(lockedNow))
                     it.executeUpdate()
@@ -1290,7 +1296,9 @@ class JdbcWalletRepository internal constructor(
                     it.setTimestamp(3, Timestamp.from(nonce.expiresAt))
                     it.executeUpdate()
                 }
-                requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
+                val commitNow = currentTime()
+                requireOpen(connection) { requireBeforeTeardown(commitNow, teardown) }
+                if (!commitNow.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
                 connection.commit()
             } catch (failure: Exception) {
                 connection.rollback()

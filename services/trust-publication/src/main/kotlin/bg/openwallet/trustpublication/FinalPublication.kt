@@ -67,11 +67,15 @@ object RuntimeFinalStatusPublicationSource {
         }
         val url = environment["BGOW_TRUST_FINAL_STATUS_URL"]?.takeIf(String::isNotBlank)
         if (url != null) {
+            val client = httpClient ?: environment["BGOW_TRUST_FINAL_STATUS_CA_CERT_PATH"]
+                ?.takeIf(String::isNotBlank)
+                ?.let { caPath -> finalStatusHttpClientWithCa(Path.of(caPath)) }
+                ?: defaultFinalStatusHttpClient()
             return HttpFinalStatusPublicationSource(
                 baseUri = URI(url),
                 runId = context.runId,
                 profile = profile,
-                httpClient = httpClient ?: defaultFinalStatusHttpClient(),
+                httpClient = client,
             )
         }
         return null
@@ -242,7 +246,7 @@ class HttpFinalStatusPublicationSource(
         val bytes = getBytes(
             "/pid-pair-snapshot/v1/$runId/current.jws",
             profile.chainObjectMaximumBytes,
-            accept = PID_SNAPSHOT_MEDIA_TYPE,
+            accept = profile.currentResponseMediaType,
         ) ?: return null
         return runCatching {
             val parts = bytes.toString(Charsets.US_ASCII).split('.')
@@ -269,7 +273,8 @@ class HttpFinalStatusPublicationSource(
     }
 }
 
-private const val PID_SNAPSHOT_MEDIA_TYPE = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
+private const val PACKED_LAYOUT_ENCODING = "packed-2bit-v1"
+private const val PACKED_LAYOUT_BYTES = 4_096
 
 private const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
@@ -291,6 +296,33 @@ private fun defaultFinalStatusHttpClient(): HttpClient = HttpClient.newBuilder()
         endpointIdentificationAlgorithm = "HTTPS"
     })
     .build()
+
+private fun finalStatusHttpClientWithCa(caPath: Path): HttpClient {
+    val resolved = resolveContainedRegularFile(caPath, allowContainedSymlink = true)
+        ?: throw IllegalArgumentException("status CA certificate absent: $caPath")
+    val bytes = readBoundedNoFollow(resolved, 65_536)
+        ?: throw IllegalArgumentException("status CA certificate unreadable: $caPath")
+    val factory = java.security.cert.CertificateFactory.getInstance("X.509")
+    val certs = bytes.inputStream().use { factory.generateCertificates(it) }
+    require(certs.isNotEmpty()) { "status CA certificate bundle is empty: $caPath" }
+    val trustStore = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()).apply {
+        load(null, null)
+        certs.forEachIndexed { index, cert -> setCertificateEntry("status-ca-$index", cert) }
+    }
+    val tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply {
+        init(trustStore)
+    }
+    val ssl = SSLContext.getInstance("TLSv1.3").apply { init(null, tmf.trustManagers, null) }
+    return HttpClient.newBuilder()
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(Duration.ofSeconds(2))
+        .sslContext(ssl)
+        .sslParameters(SSLParameters().apply {
+            protocols = arrayOf("TLSv1.3")
+            endpointIdentificationAlgorithm = "HTTPS"
+        })
+        .build()
+}
 
 private fun resolveSameOrigin(baseUri: URI, path: String): URI? {
     if (!path.startsWith("/") || path.startsWith("//") || '?' in path || '#' in path || ".." in path) return null
@@ -362,7 +394,35 @@ private fun parseFinalManifest(
     return ParsedFinalManifest(entries, ordered, snapshotDigest, snapshotLocation, priorHead)
 }
 
-private fun parseLayout(node: ObjectNode): FrozenFinalListLayout {
+internal fun parseLayout(node: ObjectNode): FrozenFinalListLayout {
+    if (node.has("encoding") || node.has("bitmap")) {
+        require(node.propertyNames().toSet() == setOf("encoding", "bitmap"))
+        require(node.text("encoding") == PACKED_LAYOUT_ENCODING)
+        val bitmapText = node.text("bitmap")
+        val packed = try {
+            decodeB64(bitmapText)
+        } catch (failure: TrustRefusal) {
+            throw IllegalArgumentException("invalid packed layout bitmap", failure)
+        }
+        require(packed.size == PACKED_LAYOUT_BYTES)
+        val assigned = HashSet<Int>()
+        val decoyInvalid = HashSet<Int>()
+        val decoySuspended = HashSet<Int>()
+        for (i in 0 until 16_384) {
+            when ((packed[i / 4].toInt() ushr ((i % 4) * 2)) and 3) {
+                0 -> Unit
+                1 -> assigned.add(i)
+                2 -> decoyInvalid.add(i)
+                3 -> decoySuspended.add(i)
+            }
+        }
+        return FrozenFinalListLayout(
+            assignedIndices = assigned,
+            decoyValidIndices = emptySet(),
+            decoyInvalidIndices = decoyInvalid,
+            decoySuspendedIndices = decoySuspended,
+        )
+    }
     val allowed = setOf("assigned_indices", "decoy_valid_indices", "decoy_invalid_indices", "decoy_suspended_indices")
     require(node.propertyNames().toSet().all { it in allowed })
     fun indexSet(name: String, required: Boolean = true): Set<Int> {

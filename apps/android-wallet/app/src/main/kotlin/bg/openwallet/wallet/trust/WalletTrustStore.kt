@@ -218,7 +218,10 @@ internal class WalletTrustStore(
      * been provisioned yet, the returned policy carries empty material so ReaderAuth fails closed.
      */
     @Synchronized
-    fun proximityReaderAccessPolicy(expectedRunId: String? = null): ProximityReaderAccessPolicy {
+    fun proximityReaderAccessPolicy(
+        expectedRunId: String? = null,
+        expectedGenesisDigest: String? = null,
+    ): ProximityReaderAccessPolicy {
         val persisted = runCatching {
             val raw = readerAccessVault?.read()?.takeIf(String::isNotBlank) ?: return@runCatching null
             val obj = WalletWireJson.decodeResponseObject(raw.toByteArray(Charsets.UTF_8))
@@ -233,6 +236,8 @@ internal class WalletTrustStore(
         val crlDer = persisted?.first ?: runCatching { bundledReaderAccessCrl() }.getOrNull() ?: ByteArray(0)
         val rpJws = persisted?.second ?: runCatching { bundledRpRegistryProjection() }.getOrNull().orEmpty().trim()
         val signers = persisted?.third ?: runCatching { bundledRpProjectionSigners() }.getOrDefault(emptyList())
+        val resolvedGenesis = expectedGenesisDigest?.takeIf(String::isNotBlank)
+            ?: bg.openwallet.wallet.BuildConfig.RP_PROJECTION_GENESIS_SHA256.takeIf(String::isNotBlank)
         return ProximityReaderAccessPolicy(
             accessCertificateCrlDer = crlDer,
             rpRegistryProjectionJws = rpJws,
@@ -240,6 +245,7 @@ internal class WalletTrustStore(
             expectedRunId = expectedRunId,
             crlCheckpointStore = crlCheckpointStore,
             projectionCheckpointStore = projectionCheckpointStore,
+            expectedGenesisDigest = resolvedGenesis,
         )
     }
 

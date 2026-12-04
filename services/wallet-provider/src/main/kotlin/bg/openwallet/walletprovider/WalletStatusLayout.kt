@@ -36,6 +36,12 @@ class WalletStatusLayout(
         return IntArray(WALLET_STATUS_ENTRY_COUNT) { if (decoys[it]) 1 else 0 }
     }
 
+    /** Eagerly materializes the immutable genesis list-1 decoy layouts for both WIA and KA before admission. */
+    fun ensureGenesisLayouts(wiaListUri: String, kaListUri: String) {
+        layout(WalletStatusKind.WIA, wiaListUri)
+        layout(WalletStatusKind.KA, kaListUri)
+    }
+
     private fun layout(kind: WalletStatusKind, listUri: String): Layout = layouts.computeIfAbsent(kind to listUri) {
         val digest = Encoding.sha256Hex(listUri.toByteArray(Charsets.UTF_8))
         val path = directory.resolve(".${kind.name.lowercase()}-$digest-layout")

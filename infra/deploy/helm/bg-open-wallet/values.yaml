@@ -40,7 +40,7 @@ global:
     socketPath: /run/spire/sockets/agent.sock
   persistence:
     # StatefulSet volumeClaimTemplates use this encrypted StorageClass (EBS CSI driver,
-    # provisioned by Terraform with a customer-managed KMS key).
+    # provisioned by Terraform with a customer-managed KMS key; ReadWriteOnce only).
     storageClassName: bgow-encrypted-gp3
     storageClass:
       create: true
@@ -48,6 +48,19 @@ global:
       type: gp3
       # Customer-managed KMS key ARN (terraform output kubernetes_pv_kms_key_arn). Required in production.
       kmsKeyId: ""
+  # Dedicated encrypted multi-reader StorageClass (Amazon EFS CSI with KMS encryption at rest and
+  # TLS in transit) for the ReadOnlyMany 5-file sealed trust archive (trust-publication).
+  # AWS EBS gp3 supports ReadWriteOnce only and MUST NOT be used for ReadOnlyMany archives.
+  trustArchiveStorageClass: bgow-efs-encrypted
+  trustArchiveStorage:
+    create: true
+    provisioner: efs.csi.aws.com
+    # Encrypted Amazon EFS filesystem ID (terraform output trust_archive_efs_id).
+    fileSystemId: fs-0123456789abcdef0
+    basePath: /trust-archive
+    directoryPerms: "0550"
+    kmsKeyId: ""
+    tlsInTransit: true
   postgres:
     # Writer endpoint HOSTNAME only (terraform output postgres_endpoint without ":port").
     host: postgres-ha.bgow-data.svc.cluster.local
@@ -176,10 +189,17 @@ global:
     # Selfcare's nginx launcher accepts a single CIDR. The workload NetworkPolicy
     # restricts ingress to the ingress controller pods.
     selfcareTrustedProxyCidr: 10.40.8.0/21
-    # Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes instead of Ingress objects.
+    # Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes + BackendTLSPolicy instead of Ingress.
     # TLS (1.3-only) terminates on the referenced Gateway listener.
+    # HTTPRouteRule.sessionPersistence requires Gateway API >= v1.2 experimental channel (or v1.4+).
+    # Operator BFF mTLS (OPERATOR_TLS_CLIENT_AUTH=require) requires Gateway backend client cert
+    # presentation (Gateway.spec.backendTLS.clientCertificateRef / controller ClientTrafficPolicy).
     gatewayApi:
       enabled: false
+      crdVersion: "v1.2.1"
+      channel: "experimental"
+      sessionPersistenceSupported: true
+      backendMtlsClientCertRef: "bgow-gateway/bgow-operator-backend-client"
       gatewayName: bgow-gateway
       gatewayNamespace: bgow-gateway
       sectionName: https
@@ -199,6 +219,9 @@ services:
     statefulSet: false
     replicaCount: 2
     port: 8080
+    # Dedicated internal TLS 1.3 + mTLS listener for issuer nonce callbacks (/internal/v1/issuer-nonces);
+    # excluded from public Ingress/HTTPRoute and reachable only from pid-provider and attestation-provider.
+    internalPort: 8444
     metricsPort: null
     image:
       repository: wallet-provider
@@ -215,6 +238,11 @@ services:
     trustedProxyCidrsEnv: BGOW_WP_TRUSTED_PROXY_CIDRS
     env:
       BGOW_WP_PORT: '{{ (index .Values.services "wallet-provider").port }}'
+      BGOW_WP_INTERNAL_PORT: '{{ (index .Values.services "wallet-provider").internalPort }}'
+      BGOW_WP_INTERNAL_TLS_ENABLED: 'true'
+      BGOW_WP_INTERNAL_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
+      BGOW_WP_INTERNAL_TLS_KEY_FILE: /etc/bgow/tls/tls.key
+      BGOW_WP_INTERNAL_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
       BGOW_WP_STATUS_LAYOUT_DIR: /var/lib/bgow/wallet-provider/wallet-status
     requiredEnv:
     - BGOW_RUN_ID
@@ -233,6 +261,8 @@ services:
     - BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS
     extraEnv: []
     envFrom: []
+    tls:
+      enabled: true
     extraEgress: []
     egressExternalHttps: false
     probes:
@@ -269,9 +299,13 @@ services:
       - /v1/lifecycle/
       tlsSecretName: wallet-provider-tls
     allowedIngressServices:
-    - operator-portal
+    - operator-portal-audit
+    - operator-portal-incident-review
+    - operator-portal-approval
     - selfcare-portal
     - incident-orchestration
+    allowedInternalIngressServices:
+    - pid-provider
     - attestation-provider
     egressTargets:
     - service: ops-keys
@@ -307,6 +341,10 @@ services:
     trustedProxyCidrsEnv: BGOW_PID_TRUSTED_PROXY_CIDRS
     env:
       SERVER_PORT: '{{ (index .Values.services "pid-provider").port }}'
+      BGOW_WP_INTERNAL_BASE_URL: 'https://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "wallet-provider") }}:{{ (index .Values.services "wallet-provider").internalPort }}'
+      BGOW_INTERNAL_TLS_CA_FILE: /etc/bgow/internal-tls-client/ca.crt
+      BGOW_INTERNAL_TLS_CERT_FILE: /etc/bgow/internal-tls-client/tls.crt
+      BGOW_INTERNAL_TLS_KEY_FILE: /etc/bgow/internal-tls-client/tls.key
     requiredEnv:
     - BGOW_PID_IDENTITY_MODE
     - BGOW_RUN_ID
@@ -322,8 +360,13 @@ services:
     - BGOW_PID_STATUS_ROOT_CERTIFICATE_DER
     - BGOW_PID_WALLET_ROOT_CERTIFICATE_DER
     - BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509
+    - BGOW_WP_ISSUER_CALLBACK_SECRET
     extraEnv: []
     envFrom: []
+    secretMounts:
+    - name: internal-tls-client
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "pid-provider-internal-tls-client") }}'
+      mountPath: /etc/bgow/internal-tls-client
     extraEgress: []
     egressExternalHttps: false
     probes:
@@ -353,6 +396,8 @@ services:
       tlsSecretName: pid-provider-tls
     allowedIngressServices: []
     egressTargets:
+    - service: wallet-provider
+      port: 8444
     - service: status-service
     - service: wallet-unit-services
     - service: trust-publication
@@ -378,7 +423,10 @@ services:
     env:
       BGOW_ATTEST_PORT: '{{ (index .Values.services "attestation-provider").port }}'
       BGOW_ATTEST_STATE_PATH: /var/lib/bgow/attestation-provider/state
-      BGOW_WP_INTERNAL_BASE_URL: https://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "wallet-provider") }}
+      BGOW_WP_INTERNAL_BASE_URL: 'https://{{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "wallet-provider") }}:{{ (index .Values.services "wallet-provider").internalPort }}'
+      BGOW_INTERNAL_TLS_CA_FILE: /etc/bgow/internal-tls-client/ca.crt
+      BGOW_INTERNAL_TLS_CERT_FILE: /etc/bgow/internal-tls-client/tls.crt
+      BGOW_INTERNAL_TLS_KEY_FILE: /etc/bgow/internal-tls-client/tls.key
     requiredEnv:
     - BGOW_RUN_ID
     - BGOW_PLANNED_TEARDOWN
@@ -392,6 +440,10 @@ services:
     - BGOW_WP_ISSUER_CALLBACK_SECRET
     extraEnv: []
     envFrom: []
+    secretMounts:
+    - name: internal-tls-client
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "attestation-provider-internal-tls-client") }}'
+      mountPath: /etc/bgow/internal-tls-client
     tls:
       enabled: true
     extraEgress: []
@@ -423,6 +475,7 @@ services:
     egressTargets:
     - service: ops-keys
     - service: wallet-provider
+      port: 8444
     - service: status-service
     - service: wallet-unit-services
     - service: trust-publication
@@ -468,7 +521,7 @@ services:
     archivePvc:
       enabled: true
       claimName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
-      storageClassName: '{{ .Values.global.persistence.storageClassName }}'
+      storageClassName: '{{ .Values.global.trustArchiveStorageClass }}'
       accessMode: ReadOnlyMany
       size: 2Gi
       mountPath: /etc/bgow/trust-archive
@@ -671,7 +724,9 @@ services:
       tlsSecretName: rp-registry-tls
       backendProtocol: HTTPS
     allowedIngressServices:
-    - operator-portal
+    - operator-portal-rp-registrar
+    - operator-portal-audit
+    - operator-portal-approval
     - validation-service
     - verifier
     egressTargets:
@@ -726,7 +781,7 @@ services:
       tlsSecretName: ''
     allowedIngressServices:
     - verifier
-    - operator-portal
+    - operator-portal-audit
     egressTargets:
     - service: trust-publication
     - service: status-service
@@ -919,6 +974,12 @@ services:
     - transparency-service
     egressTargets:
     - service: transparency-service
+    - service: ops-keys-witness-release-operator
+      port: 8443
+    - service: ops-keys-witness-independent-review
+      port: 8443
+    - service: ops-keys-witness-audit
+      port: 8443
 
   catalogue:
     enabled: false
@@ -969,7 +1030,9 @@ services:
       path: /
       tlsSecretName: catalogue-tls
     allowedIngressServices:
-    - operator-portal
+    - operator-portal-provider-registrar
+    - operator-portal-audit
+    - operator-portal-approval
     egressTargets:
     - service: provider-registry
 
@@ -1021,7 +1084,9 @@ services:
       path: /
       tlsSecretName: ''
     allowedIngressServices:
-    - operator-portal
+    - operator-portal-provider-registrar
+    - operator-portal-audit
+    - operator-portal-approval
     - catalogue
     egressTargets: []
 
@@ -1053,9 +1118,55 @@ services:
       OPERATOR_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
       OPERATOR_TLS_CLIENT_AUTH: require
     requiredEnv:
-    - OPERATOR_MODULE
     - OPERATOR_ISSUER
     - OPERATOR_BACKEND_ORIGIN
+    # 5 isolated per-module operator BFF Deployments/Services (docs/components/app-operator.md).
+    # Each module renders its own Deployment, Service, ServiceAccount, NetworkPolicy, Ingress/HTTPRoute,
+    # exact OPERATOR_MODULE, OPERATOR_ORIGIN, OPERATOR_BACKEND_WRITES, and module-scoped cookie/secrets.
+    modules:
+      approval:
+        module: approval
+        host: approval.operator.bg-open-wallet.test
+        backendWrites: "true"
+        egressTargets:
+        - service: wallet-provider
+        - service: wallet-unit-services
+        - service: rp-registry
+        - service: catalogue
+        - service: provider-registry
+        - service: incident-orchestration
+      audit:
+        module: audit
+        host: audit.operator.bg-open-wallet.test
+        backendWrites: "false"
+        egressTargets:
+        - service: wallet-provider
+        - service: wallet-unit-services
+        - service: rp-registry
+        - service: validation-service
+        - service: catalogue
+        - service: provider-registry
+        - service: incident-orchestration
+      incident-review:
+        module: incident
+        host: incident-review.operator.bg-open-wallet.test
+        backendWrites: "true"
+        egressTargets:
+        - service: incident-orchestration
+        - service: wallet-provider
+      provider-registrar:
+        module: provider-registrar
+        host: provider-registrar.operator.bg-open-wallet.test
+        backendWrites: "true"
+        egressTargets:
+        - service: provider-registry
+        - service: catalogue
+      rp-registrar:
+        module: rp-registrar
+        host: rp-registrar.operator.bg-open-wallet.test
+        backendWrites: "true"
+        egressTargets:
+        - service: rp-registry
     extraEnv: []
     envFrom: []
     tls:
@@ -1205,13 +1316,13 @@ services:
     - attestation-provider
     egressTargets: []
 
-  ops-keys-witness:
+  ops-keys-witness-release-operator:
     enabled: true
     # Not production-ready until the same OPS-KEYS broker prerequisites hold on the independent
     # witness HSM cluster (rendering fails if enabled in production).
     productionReady: false
-    pendingReason: 'Prerequisites outstanding: (1) witness-service callers must speak the mutual-TLS binary broker RPC on 8443; (2) bootstrap-retired init step for SPIRE ceremony; (3) SPIFFE ID layout alignment; (4) automated <24h X.509-SVID rotation across the 3 independent witness domains.'
-    signer: 'Independent witness OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed signing on the independent witness cluster for release-operator, independent-review, and audit witness domains (paired P-256 ES256 + Ed25519 C2SP keys).'
+    pendingReason: 'Prerequisites outstanding: (1) witness-service callers must speak the mutual-TLS binary broker RPC on 8443; (2) bootstrap-retired init step for SPIRE ceremony; (3) SPIFFE ID layout alignment; (4) automated <24h X.509-SVID rotation for release-operator witness domain.'
+    signer: 'Independent release-operator witness OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed signing on the independent NON_FIPS hsm2m.medium witness cluster (paired P-256 ES256 + Ed25519 C2SP keys, CU cu_bgow_wit_release).'
     statefulSet: true
     replicaCount: 1
     port: 8443
@@ -1223,38 +1334,176 @@ services:
     hsmSlots:
     - name: witness-release-operator
       slotIndex: 8
-    - name: witness-independent-review
-      slotIndex: 9
-    - name: witness-audit
-      slotIndex: 10
     hsmCluster: witness
     databaseAccess: false
     env:
       BGOW_BROKER_MODE: normal
-      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness/state
-      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness/tokens
+      BGOW_BROKER_DOMAIN: release-operator
+      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-release-operator/state
+      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-release-operator/tokens
       BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
       BGOW_PKCS11_SLOT: '{{ if eq .Values.global.hsm.provider "cloudhsm" }}0{{ else }}8{{ end }}'
       BGOW_TOKEN_PIN_FILE: /run/secrets/hsm/pin
       BGOW_SPIFFE_TRUST_DOMAIN: '{{ .Values.global.spire.trustDomain }}'
-      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys-witness/trust-root.der
-      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys-witness/tls.p12
-      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys-witness/tls.password
-      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys-witness/operator-approval-keys.json
+      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys-witness-release-operator/trust-root.der
+      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys-witness-release-operator/tls.p12
+      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys-witness-release-operator/tls.password
+      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys-witness-release-operator/operator-approval-keys.json
     requiredEnv:
     - BGOW_PROFILE_ID
     - BGOW_RUN_ID
-    - BGOW_BROKER_DOMAIN
     - BGOW_PKCS11_LIBRARY_SHA256
     - BGOW_PKCS11_TOKEN_LABEL
     extraEnv: []
     envFrom: []
     secretMounts:
     - name: broker
-      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-witness-broker") }}'
-      mountPath: /etc/bgow/ops-keys-witness
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-witness-release-operator-broker") }}'
+      mountPath: /etc/bgow/ops-keys-witness-release-operator
     persistence:
-      mountPath: /var/lib/bgow/ops-keys-witness
+      mountPath: /var/lib/bgow/ops-keys-witness-release-operator
+      size: 5Gi
+    extraEgress: []
+    egressExternalHttps: false
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: '1'
+        memory: 768Mi
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 1
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    ingress:
+      exposed: false
+      host: ''
+      path: /
+      tlsSecretName: ''
+    allowedIngressServices:
+    - witness-service
+    egressTargets: []
+
+  ops-keys-witness-independent-review:
+    enabled: true
+    productionReady: false
+    pendingReason: 'Prerequisites outstanding: (1) witness-service callers must speak the mutual-TLS binary broker RPC on 8443; (2) bootstrap-retired init step for SPIRE ceremony; (3) SPIFFE ID layout alignment; (4) automated <24h X.509-SVID rotation for independent-review witness domain.'
+    signer: 'Independent independent-review witness OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed signing on the independent NON_FIPS hsm2m.medium witness cluster (paired P-256 ES256 + Ed25519 C2SP keys, CU cu_bgow_wit_review).'
+    statefulSet: true
+    replicaCount: 1
+    port: 8443
+    metricsPort: null
+    image:
+      repository: ops-keys
+      digest: sha256:0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c
+    hsmAccess: true
+    hsmSlots:
+    - name: witness-independent-review
+      slotIndex: 9
+    hsmCluster: witness
+    databaseAccess: false
+    env:
+      BGOW_BROKER_MODE: normal
+      BGOW_BROKER_DOMAIN: independent-review
+      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-independent-review/state
+      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-independent-review/tokens
+      BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
+      BGOW_PKCS11_SLOT: '{{ if eq .Values.global.hsm.provider "cloudhsm" }}0{{ else }}9{{ end }}'
+      BGOW_TOKEN_PIN_FILE: /run/secrets/hsm/pin
+      BGOW_SPIFFE_TRUST_DOMAIN: '{{ .Values.global.spire.trustDomain }}'
+      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys-witness-independent-review/trust-root.der
+      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys-witness-independent-review/tls.p12
+      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys-witness-independent-review/tls.password
+      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys-witness-independent-review/operator-approval-keys.json
+    requiredEnv:
+    - BGOW_PROFILE_ID
+    - BGOW_RUN_ID
+    - BGOW_PKCS11_LIBRARY_SHA256
+    - BGOW_PKCS11_TOKEN_LABEL
+    extraEnv: []
+    envFrom: []
+    secretMounts:
+    - name: broker
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-witness-independent-review-broker") }}'
+      mountPath: /etc/bgow/ops-keys-witness-independent-review
+    persistence:
+      mountPath: /var/lib/bgow/ops-keys-witness-independent-review
+      size: 5Gi
+    extraEgress: []
+    egressExternalHttps: false
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: '1'
+        memory: 768Mi
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 1
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    ingress:
+      exposed: false
+      host: ''
+      path: /
+      tlsSecretName: ''
+    allowedIngressServices:
+    - witness-service
+    egressTargets: []
+
+  ops-keys-witness-audit:
+    enabled: true
+    productionReady: false
+    pendingReason: 'Prerequisites outstanding: (1) witness-service callers must speak the mutual-TLS binary broker RPC on 8443; (2) bootstrap-retired init step for SPIRE ceremony; (3) SPIFFE ID layout alignment; (4) automated <24h X.509-SVID rotation for audit witness domain.'
+    signer: 'Independent audit witness OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed signing on the independent NON_FIPS hsm2m.medium witness cluster (paired P-256 ES256 + Ed25519 C2SP keys, CU cu_bgow_wit_audit).'
+    statefulSet: true
+    replicaCount: 1
+    port: 8443
+    metricsPort: null
+    image:
+      repository: ops-keys
+      digest: sha256:0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c
+    hsmAccess: true
+    hsmSlots:
+    - name: witness-audit
+      slotIndex: 10
+    hsmCluster: witness
+    databaseAccess: false
+    env:
+      BGOW_BROKER_MODE: normal
+      BGOW_BROKER_DOMAIN: audit
+      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-audit/state
+      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-audit/tokens
+      BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
+      BGOW_PKCS11_SLOT: '{{ if eq .Values.global.hsm.provider "cloudhsm" }}0{{ else }}10{{ end }}'
+      BGOW_TOKEN_PIN_FILE: /run/secrets/hsm/pin
+      BGOW_SPIFFE_TRUST_DOMAIN: '{{ .Values.global.spire.trustDomain }}'
+      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys-witness-audit/trust-root.der
+      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys-witness-audit/tls.p12
+      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys-witness-audit/tls.password
+      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys-witness-audit/operator-approval-keys.json
+    requiredEnv:
+    - BGOW_PROFILE_ID
+    - BGOW_RUN_ID
+    - BGOW_PKCS11_LIBRARY_SHA256
+    - BGOW_PKCS11_TOKEN_LABEL
+    extraEnv: []
+    envFrom: []
+    secretMounts:
+    - name: broker
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-witness-audit-broker") }}'
+      mountPath: /etc/bgow/ops-keys-witness-audit
+    persistence:
+      mountPath: /var/lib/bgow/ops-keys-witness-audit
       size: 5Gi
     extraEgress: []
     egressExternalHttps: false
@@ -1331,7 +1580,8 @@ services:
     - wallet-provider
     - pid-provider
     - attestation-provider
-    - operator-portal
+    - operator-portal-audit
+    - operator-portal-approval
     egressTargets:
     - service: status-service
 
@@ -1383,7 +1633,9 @@ services:
       path: /
       tlsSecretName: ''
     allowedIngressServices:
-    - operator-portal
+    - operator-portal-incident-review
+    - operator-portal-audit
+    - operator-portal-approval
     - wallet-provider
     egressTargets:
     - service: wallet-provider

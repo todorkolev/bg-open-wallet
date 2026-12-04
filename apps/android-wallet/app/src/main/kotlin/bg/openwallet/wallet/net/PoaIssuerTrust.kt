@@ -71,7 +71,8 @@ internal fun interface PoaIssuerTrust {
         ): PoaIssuerTrust? {
             val anchors = LiveCredentialWiring.issuerRoots(roots)
             val historyRows = PidSigningHistory.fromRelease(history) ?: return null
-            val effectiveTeardown = plannedTeardown ?: historyRows.plannedTeardown
+            // Finding #14: require authenticated plannedTeardown fail-closed so PoA admission limits cannot be disabled.
+            val effectiveTeardown = plannedTeardown ?: historyRows.plannedTeardown ?: return null
             val releaseCrl = parseCrl(runCatching { Base64.getDecoder().decode(crl) }.getOrNull() ?: return null) ?: return null
             val releaseCrlNumber = extractCrlNumber(releaseCrl) ?: return null
             if (anchors.isEmpty()) return null

@@ -229,6 +229,7 @@ public final class WalletViewModel {
     @ObservationIgnored private let demo: any WalletFlowGateway
     @ObservationIgnored private let live: any WalletFlowGateway
     @ObservationIgnored private let clock: @Sendable () -> Date
+    @ObservationIgnored private let trustedTime: (@Sendable () -> Date?)?
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var operations: [WalletOperation: (id: UUID, cancel: () -> Void)] = [:]
     @ObservationIgnored private var backgroundedAt: Date?
@@ -252,6 +253,7 @@ public final class WalletViewModel {
 
     public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en,
                 clock: @escaping @Sendable () -> Date = Date.init,
+                trustedTime: (@Sendable () -> Date?)? = nil,
                 pidBatchPool: PidBatchPool = PidBatchPool(),
                 readerTrustRoots: [Data] = [],
                 readerAccessPolicy: ProximityReaderAccessPolicy? = nil,
@@ -269,6 +271,7 @@ public final class WalletViewModel {
         #endif
         self.live = live
         self.clock = clock
+        self.trustedTime = trustedTime
         self.pidBatchPool = pidBatchPool
         self.readerTrustRoots = readerTrustRoots.filter { !$0.isEmpty }
         self.readerAccessPolicy = readerAccessPolicy
@@ -300,7 +303,8 @@ public final class WalletViewModel {
         runID: String? = nil,
         crlBase64: String? = nil,
         rpRegistryProjectionJWS: String? = nil,
-        projectionSignersSPKIBase64: String? = nil
+        projectionSignersSPKIBase64: String? = nil,
+        expectedGenesisDigest: String? = nil
     ) -> ProximityReaderAccessPolicy {
         let crlStore = PartitionedReaderAccessCRLCheckpointStore(storage: storage)
         let projStore = PartitionedRPProjectionCheckpointStore(storage: storage)
@@ -323,6 +327,7 @@ public final class WalletViewModel {
             rpRegistryProjectionJWS: projection,
             trustedProjectionSigners: signers,
             runID: runID,
+            expectedGenesisDigest: expectedGenesisDigest,
             crlCheckpointStore: crlStore,
             projectionCheckpointStore: projStore
         )
@@ -356,10 +361,11 @@ public final class WalletViewModel {
 
     /// Fails closed unless the request is the exact age profile and the next valid single-use PID
     /// can satisfy it (MSO docType and every requested element) — checked BEFORE any consent.
-    public func requireProximityRequestSatisfiable(_ request: ParsedMdocDeviceRequest) throws {
+    public func requireProximityRequestSatisfiable(_ request: ParsedMdocDeviceRequest, at now: Date? = nil) throws {
         try MdocDeviceRequestVerifier.requireAgeProfile(request)
         let matching = Self.credentialMatching(docType: request.docType)
-        let checked: Void? = try pidBatchPool.peekNextAvailable(at: clock(), matching: matching) { next in
+        let checkNow = now ?? trustedTime?() ?? clock()
+        let checked: Void? = try pidBatchPool.peekNextAvailable(at: checkNow, matching: matching) { next in
             try MdocDeviceResponseBuilder.requireSatisfiable(request, issuerSigned: next.encodedCredential)
         }
         guard checked != nil else {
@@ -371,6 +377,13 @@ public final class WalletViewModel {
     /// `readerTrustRoots`, then checks the request against the PID pool. On ANY refusal the
     /// session keys are wiped, ISO/IEC 18013-5 termination (`status = 20`) is sent, and a typed
     /// `MdocRequestRefused` is thrown so the UI can show the reason without a consent screen.
+    private func requireProximityTrustedTime() throws -> Date {
+        guard let accepted = trustedTime?() else {
+            throw MdocRequestRefused(.readerTrustUnconfigured, "Accepted trusted time is unavailable")
+        }
+        return accepted
+    }
+
     public func openIncomingBlePresentation(
         _ engagement: WalletOwnedMdocEngagement,
         sessionEstablishment: Data,
@@ -379,13 +392,14 @@ public final class WalletViewModel {
     ) throws -> IncomingMdocSessionRequest {
         var pending: IncomingMdocSessionRequest?
         do {
+            let verifiedNow = try requireProximityTrustedTime()
             let opened = try engagement.openIncomingSessionEstablishment(
                 sessionEstablishment, handoverCBOR: handoverCBOR,
                 trustedReaderRoots: readerTrustRoots,
                 readerAccessPolicy: readerAccessPolicy,
-                now: clock())
+                now: verifiedNow)
             pending = opened
-            try requireProximityRequestSatisfiable(opened.parsedRequest)
+            try requireProximityRequestSatisfiable(opened.parsedRequest, at: verifiedNow)
             return opened
         } catch {
             pending?.close()

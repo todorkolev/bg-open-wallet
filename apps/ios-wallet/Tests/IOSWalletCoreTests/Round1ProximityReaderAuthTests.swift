@@ -28,7 +28,7 @@ private func pidInstance(_ id: String, issuerSigned: Data = testIssuerSigned(), 
 @MainActor
 private func makeModel(pool: PidBatchPool, roots: [Data], policy: ProximityReaderAccessPolicy? = nil) throws -> WalletViewModel {
     let gateway = try SyntheticDemoGateway()
-    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
+    return WalletViewModel(demo: gateway, live: gateway, locale: .en, trustedTime: Date.init, pidBatchPool: pool,
                            readerTrustRoots: roots, readerAccessPolicy: policy)
 }
 

@@ -4,10 +4,13 @@ import bg.openwallet.integration.devicesigning.DeviceSigningBrokerHandle
 import bg.openwallet.integration.devicesigning.DeviceSigningHttpHandler
 import bg.openwallet.integration.devicesigning.DeviceSigningRootBinding
 import bg.openwallet.integration.devicesigning.SyntheticSigningAuthority
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.time.Instant
+
+internal val demoDeviceSigningRootCertPath: Path = Path.of("/run/device-signing/device-root.der")
 
 internal fun demoDeviceSigningRootCertificate(key: KeyPair, start: Instant, archive: Instant): X509Certificate =
     certificate("synthetic-signing-ca-v1", "synthetic-signing-ca-v1", key, key, 21L, true, start, archive)
@@ -29,6 +32,9 @@ internal fun deviceSigning() {
     val authority = SyntheticSigningAuthority(
         DeviceSigningRootBinding(run, start, end, rootDigest, rootDigest), root, broker, statePath = state,
     )
+    if (!Files.exists(demoDeviceSigningRootCertPath) || !Files.readAllBytes(demoDeviceSigningRootCertPath).contentEquals(root)) {
+        replaceProjectionBytes(demoDeviceSigningRootCertPath, root, durable = true)
+    }
     val server = server()
     server.health()
     server.createContext("/device-signing/", DeviceSigningHttpHandler(authority, clock))

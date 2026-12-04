@@ -43,7 +43,21 @@ class TrustProjectionService(
         require(currentSigner.keyVersionId == bootstrap.initialProjectionSignerKeyVersionId)
         require(currentSigner.keyVersionId != successorSigner.keyVersionId)
         validateDecision(decision, preCutover = true)
-        recoverPending()
+        if (!engine.isEmpty() && !engine.isFinalized() && clock.instant().epochSecond > context.teardown.epochSecond) {
+            recordMissedTeardown("TEARDOWN_SECOND_MISSED")
+        }
+        try {
+            recoverPending()
+        } catch (failure: Exception) {
+            if (!engine.isEmpty() && !engine.isFinalized() && clock.instant().epochSecond >= context.teardown.epochSecond) {
+                try {
+                    recordMissedTeardownFailure(failure)
+                } catch (persistFailure: Exception) {
+                    failure.addSuppressed(persistFailure)
+                }
+            }
+            throw failure
+        }
         if (engine.isEmpty()) {
             if (clock.instant().epochSecond != context.runStart.epochSecond) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
             engine.append(context.runStart, decision.deepCopy(), currentSigner)
@@ -95,8 +109,8 @@ class TrustProjectionService(
     @Synchronized private fun recordMissedTeardown(reason: String) {
         if (engine.isFinalized() || missedTeardown != null) return
         val finding = MissedTeardownFinding(context.teardown, clock.nowSecond(), reason)
-        runCatching { engine.recordMissedTeardownFinding(finding) }
-        missedTeardown = runCatching { engine.missedTeardownFinding() }.getOrNull() ?: finding
+        engine.recordMissedTeardownFinding(finding)
+        missedTeardown = engine.missedTeardownFinding() ?: finding
     }
 
     internal fun committedFinalTimeDigest(): String? {
@@ -178,7 +192,11 @@ class TrustProjectionService(
             finalizeAtTeardown(prepared.statusDigests, prepared.pidSnapshotDigest, sha256Hex(finalTime.compact.bytes()))
             return true
         } catch (failure: Exception) {
-            recordMissedTeardownFailure(failure)
+            try {
+                recordMissedTeardownFailure(failure)
+            } catch (persistFailure: Exception) {
+                failure.addSuppressed(persistFailure)
+            }
             throw failure
         }
     }
@@ -306,7 +324,8 @@ class TrustProjectionService(
             !successorSpki.contentEquals(successorSigner.publicKeySpki()) ||
             old.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
             !successor.instant("signing_not_after").isAfter(cutover) || successor.instant("signing_not_after") != context.teardown ||
-            successor.instant("valid_until") < finalValidity
+            successor.instant("valid_from") != context.runStart ||
+            successor.instant("valid_until") != finalValidity
         ) invalid()
         if (preCutover) {
             if (current.singleOrNull()?.text("key_version_id") != currentSigner.keyVersionId ||

@@ -57,7 +57,7 @@ and no encrypted volume can attach. So the cluster is brought up in two steps:
 
    ```sh
    kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
-     --patch '{"data":{"log-format-upstream":"status=$status","allow-snippet-annotations":"false","annotations-risk-level":"High","ssl-protocols":"TLSv1.3","ssl-reject-handshake":"true","http-snippet":"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;","server-snippet":"ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key \"pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private\";","hsts":"true","hsts-max-age":"63072000","hsts-include-subdomains":"true","hsts-preload":"true"}}'
+     --patch '{"data":{"log-format-upstream":"status=$status","allow-snippet-annotations":"false","annotations-risk-level":"High","ssl-protocols":"TLSv1.3","ssl-reject-handshake":"true","http-snippet":"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;","server-snippet":"ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key \"store:pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private\";","hsts":"true","hsts-max-age":"63072000","hsts-include-subdomains":"true","hsts-preload":"true"}}'
    ```
 
    Render and apply the StorageClass from the same chart, release name, namespace and

@@ -43,6 +43,7 @@ internal fun ProjectionSigner.verifyPidStatusListJws(
     runId: String,
     epoch: Long,
     now: Instant? = null,
+    expectedIssuer: String = "https://status.bg-open-wallet.test",
 ): tools.jackson.databind.node.ObjectNode {
     if (compact.size > 262_144) throw StatusRefusal(RefusalCode.INVALID_WIRE)
     val payload = CompactJwsCodec(this).verify(compact, "statuslist+jwt", PID_STATUS_LIST_FIELDS, statusHeader = true)
@@ -57,7 +58,7 @@ internal fun ProjectionSigner.verifyPidStatusListJws(
     val iat = payload["iat"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
     val exp = payload["exp"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
     val ttl = payload["ttl"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
-    if (iss.isNullOrBlank() || !iss.startsWith("https://") || iat == null || exp == null || ttl != STATUS_TTL_SECONDS ||
+    if (iss != expectedIssuer || iat == null || exp == null || ttl != STATUS_TTL_SECONDS ||
         exp <= iat || exp - iat != STATUS_EXPIRY_SECONDS
     ) {
         throw StatusRefusal(RefusalCode.INVALID_WIRE)
@@ -180,26 +181,49 @@ class PidSnapshotConsumer(
     private val signer: ProjectionSigner,
     private val objectStore: PublishedObjectStore,
     private val clock: Clock,
+    private val expectedGenesisDigest: String,
+    private val plannedTeardown: Instant? = null,
 ) {
+    init {
+        require(expectedGenesisDigest.matches(Regex("[0-9a-f]{64}"))) {
+            "PidSnapshotConsumer requires a 64-hex bootstrap expectedGenesisDigest pin"
+        }
+    }
+
     private var accepted: PairSnapshotHead? = null
 
     @Synchronized
     fun stageAndCommit(candidate: PairSnapshotHead, mdoc: List<SnapshotListRow>, sdJwt: List<SnapshotListRow>): Boolean {
+        val candidateBytes = candidate.compact.bytes()
+        if (candidateBytes.size > 262_144) return false
         val payload = runCatching {
             CompactJwsCodec(signer).verify(
-                candidate.compact.bytes(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+                candidateBytes, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
                 PID_SNAPSHOT_FIELDS,
                 statusHeader = false,
             )
         }.getOrNull() ?: return false
-        val expectedPrior = accepted?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
-        val expectedSequence = accepted?.sequence?.plus(1) ?: 0L
-        if (candidate.sequence != expectedSequence || candidate.previousDigest != expectedPrior || candidate.expiresAt <= clock.instant() ||
+        val now = clock.instant()
+        val prior = accepted
+        val expectedPrior = prior?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
+        val expectedSequence = prior?.sequence?.plus(1) ?: 0L
+        val candidateDigest = sha256Hex(candidateBytes)
+        if (expectedSequence == 0L && candidateDigest != expectedGenesisDigest) return false
+        if (candidate.sequence != expectedSequence || candidate.previousDigest != expectedPrior || !now.isBefore(candidate.expiresAt) ||
+            candidate.issuedAt.nano != 0 || candidate.expiresAt.nano != 0 ||
+            (prior != null && candidate.issuedAt.isBefore(prior.issuedAt)) ||
+            candidate.issuedAt.isAfter(now.plusSeconds(300)) ||
             payload["profile_id"]?.asString() != profileId || payload["run_id"]?.asString() != runId ||
             payload["sequence"]?.asLong() != candidate.sequence || payload["issued_at"]?.asString() != candidate.issuedAt.toString() ||
             payload["expires_at"]?.asString() != candidate.expiresAt.toString() || payload["previous_digest"]?.asString() != expectedPrior ||
             snapshotRows(payload[PidStatusLane.MDOC.snapshotField]) != mdoc || snapshotRows(payload[PidStatusLane.SD_JWT.snapshotField]) != sdJwt
         ) return false
+        val isFinal = plannedTeardown != null && candidate.sequence > 0L &&
+            candidate.issuedAt == plannedTeardown &&
+            candidate.expiresAt == plannedTeardown.plus(Duration.ofDays(31))
+        val isOrdinary = candidate.expiresAt == candidate.issuedAt.plus(Duration.ofHours(24)) &&
+            (plannedTeardown == null || candidate.issuedAt.isBefore(plannedTeardown))
+        if (!isOrdinary && !isFinal) return false
         if (mdoc.isEmpty() || sdJwt.isEmpty() || (mdoc + sdJwt).map(SnapshotListRow::uri).distinct().size != mdoc.size + sdJwt.size) return false
         if (mdoc.any { !PidStatusLane.MDOC.isCanonicalUri(runId, it.uri) } ||
             sdJwt.any { !PidStatusLane.SD_JWT.isCanonicalUri(runId, it.uri) }
@@ -207,10 +231,10 @@ class PidSnapshotConsumer(
         if ((mdoc + sdJwt).any { row ->
                 val bytes = objectStore.get(row.compactJwsSha256)?.bytes()
                 bytes == null || sha256Hex(bytes) != row.compactJwsSha256 ||
-                    runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence, now = clock.instant()) }.isFailure
+                    runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence, now = now) }.isFailure
             }
         ) return false
-        accepted = candidate.copy(compact = ExactBytes(candidate.compact.bytes()))
+        accepted = candidate.copy(compact = ExactBytes(candidateBytes))
         return true
     }
 

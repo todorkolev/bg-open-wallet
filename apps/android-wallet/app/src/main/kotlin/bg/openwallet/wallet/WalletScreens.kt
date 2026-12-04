@@ -431,7 +431,7 @@ internal fun CredentialDetailScreen(
     ageCredential: WalletCredential?,
     busy: Boolean,
     onAgeCheck: () -> Unit,
-    onReplenishAge: () -> Unit,
+    onReplenishAge: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     var format by rememberSaveable { mutableStateOf(PidFormat.PID_MDOC) }
@@ -472,7 +472,7 @@ internal fun CredentialDetailScreen(
                 )
                 if (ageCredential != null && remaining > 0) {
                     ActionButton(R.string.pid_age_run_check, "pid_run_age_check", !busy, onClick = onAgeCheck)
-                } else {
+                } else if (onReplenishAge != null) {
                     ActionButton(R.string.poa_refresh, "pid_replenish_age", !busy, onClick = onReplenishAge)
                 }
             }
@@ -490,7 +490,7 @@ internal fun CredentialDetailScreen(
                 if (remaining > 0) {
                     ActionButton(R.string.pid_age_run_check, "age_run_check", !busy, onClick = onAgeCheck)
                 }
-                if (remaining < total) {
+                if (remaining < total && onReplenishAge != null) {
                     ActionButton(R.string.poa_refresh, "age_replenish", !busy, secondary = remaining > 0, onClick = onReplenishAge)
                 }
             }
@@ -679,7 +679,8 @@ internal fun IssueScreen(
     val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
     val ageRemaining = ageCredential?.remainingCount ?: ageCredential?.batchCount ?: 0
     val ageTotal = ageCredential?.batchCount ?: 30
-    val showAgeRefresh = age != null || (hasPid && (ageCredential == null || ageRemaining < ageTotal))
+    val showAgeRefresh = session.canTriggerManualPoaReplenishment() &&
+        (age != null || (hasPid && (ageCredential == null || ageRemaining < ageTotal)))
     fun start(scenario: PidScenario) = session.run(onDone = onPid) { beginPid(scenario) }
     fun next() = session.run(onDone = onPid) { advancePid() }
     ScreenContent(modifier) {

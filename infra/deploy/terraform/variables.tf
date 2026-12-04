@@ -146,9 +146,9 @@ variable "helm_release_fullname" {
 }
 
 variable "witness_service_port" {
-  description = "Witness pod TCP listener port. Set to the Helm services.witness-service.port value."
+  description = "Witness OPS-KEYS broker pod TCP listener port. Set to the Helm witness broker port (8443)."
   type        = number
-  default     = 8080
+  default     = 8443
   nullable    = false
 
   validation {

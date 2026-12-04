@@ -93,11 +93,13 @@ variable "release_fullname" {
 
 locals {
   # Direct HSM PKCS#11 access is reserved exclusively for the typed OPS-KEYS brokers
-  # (main cluster broker and independent witness broker); application workloads never
-  # hold HSM client credentials, PINs, or PKCS#11 sessions.
+  # (main cluster broker and the 3 independent per-domain witness brokers); application
+  # workloads never hold HSM client credentials, PINs, or PKCS#11 sessions.
   hsm_authorized_services = [
     "ops-keys",
-    "ops-keys-witness",
+    "ops-keys-witness-release-operator",
+    "ops-keys-witness-independent-review",
+    "ops-keys-witness-audit",
   ]
 
   # Mirror Helm's bg-open-wallet.suffixedName (limit = 63) so long release prefixes produce the
@@ -125,7 +127,11 @@ locals {
     )
   }
 
-  witness_hsm_services = ["ops-keys-witness"]
+  witness_hsm_services = [
+    "ops-keys-witness-release-operator",
+    "ops-keys-witness-independent-review",
+    "ops-keys-witness-audit",
+  ]
 
   hsm_service_cluster_assignment = {
     for svc in local.hsm_authorized_services :
@@ -156,20 +162,25 @@ resource "aws_cloudhsm_v2_hsm" "nodes" {
 }
 
 # Independent witness cluster: separate cluster CSR, activation, CO/CU credentials and SG.
+# AWS CloudHSM v2 supports Ed25519 (CKM_EDDSA for C2SP tlog-cosignature v1.0.1 type-0x04,
+# docs/components/svc-wit.md) ONLY on hsm2m.medium clusters configured in NON_FIPS mode;
+# FIPS-mode CloudHSM clusters do not expose Ed25519 signing mechanisms. The main cluster
+# (ECDSA P-256/P-384 only) remains mode = "FIPS".
 resource "aws_cloudhsm_v2_cluster" "witness" {
-  hsm_type   = var.hsm_type
+  hsm_type   = "hsm2m.medium"
   subnet_ids = var.witness_hsm_subnet_ids
-  mode       = "FIPS"
+  mode       = "NON_FIPS"
 
   # Backup retention is NOT a Terraform argument of aws_cloudhsm_v2_cluster (the
   # aws provider rejects backup_retention_policy). It is set out-of-band after
   # cluster creation: see infra/deploy/hsm/README.md section 4.
 
   tags = {
-    Name          = "${var.name_prefix}-fips-hsm-witness-cluster"
-    Certification = "FIPS-140-3-L3-CC-EAL4+"
-    SoftHsmBanned = "true"
-    Role          = "transparency-witness"
+    Name           = "${var.name_prefix}-hsm-witness-cluster"
+    Mode           = "NON_FIPS"
+    Ed25519Capable = "true"
+    SoftHsmBanned  = "true"
+    Role           = "transparency-witness"
   }
 }
 

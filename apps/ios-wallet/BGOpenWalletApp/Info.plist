@@ -25,6 +25,12 @@
     <key>BGOWFullMembershipSignerSPKI</key><string>$(BGOW_FULL_MEMBERSHIP_SIGNER_SPKI)</string>
     <key>BGOWLiveFullSelfCare</key><string>$(BGOW_LIVE_FULL_SELF_CARE)</string>
     <key>BGOWReaderRootsDERBase64</key><string>$(BGOW_READER_ROOTS_DER_BASE64)</string>
+    <key>BGOWReaderAccessCRLBase64</key><string>$(BGOW_READER_ACCESS_CRL_BASE64)</string>
+    <key>BGOWRPRegistryProjectionJWS</key><string>$(BGOW_RP_REGISTRY_PROJECTION_JWS)</string>
+    <key>BGOWRPProjectionSignersSPKIBase64</key><string>$(BGOW_RP_PROJECTION_SIGNERS_SPKI_BASE64)</string>
+    <key>BGOWRPProjectionGenesisSHA256</key><string>$(BGOW_RP_PROJECTION_GENESIS_SHA256)</string>
+    <key>BGOWTrustedTimePinsBase64</key><string>$(BGOW_TRUSTED_TIME_PINS_BASE64)</string>
+    <key>BGOWRunPlannedTeardown</key><string>$(BGOW_RUN_PLANNED_TEARDOWN)</string>
     <key>BGOWPIDActivationReceiptSPKI</key><string>$(BGOW_PID_ACTIVATION_RECEIPT_SPKI)</string>
     <key>BGOWPoAIssuerRootsDERBase64</key><string>$(BGOW_POA_ISSUER_ROOTS_DER_BASE64)</string>
     <key>BGOWPoAStatusSignerSPKI</key><string>$(BGOW_POA_STATUS_SIGNER_SPKI)</string>

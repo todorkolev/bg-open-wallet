@@ -100,7 +100,8 @@ struct TestReaderPKI {
         issuedAtOffset: TimeInterval = -60,
         expiresAtOffset: TimeInterval = 86_340,
         signingKey: WalletECDSAKey? = nil,
-        crlDistributionPoint: String? = nil
+        crlDistributionPoint: String? = nil,
+        crlSHA256: String? = nil
     ) throws -> String {
         let signer = signingKey ?? projectionSigner
         let kid = ProximityReaderAccessPolicy.projectionKeyPrefix +
@@ -111,7 +112,10 @@ struct TestReaderPKI {
             "typ": ProximityReaderAccessPolicy.projectionMediaType,
         ])
         let sortedAllowed = allowedAttributes.sorted()
-        let allowedDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(sortedAllowed))
+        let allowedDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode([
+            "allowed_attributes": sortedAllowed,
+            "domain": "BGOW_RP_ALLOWED_ATTRIBUTES_V1",
+        ] as [String: Any]))
         let dp = crlDistributionPoint ?? ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: runID)
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -119,31 +123,51 @@ struct TestReaderPKI {
         let expiresAt = now.addingTimeInterval(expiresAtOffset)
         let notBefore = now.addingTimeInterval(-3600)
         let notAfter = now.addingTimeInterval(25 * 86_400)
+        let leafKeyID = "rp-access-leaf." + WalletEncoding.base64URL(try WalletCrypto.sha256(key.publicKey.spkiDER))
+        let issuerKeyID = "rp-access-ca." + WalletEncoding.base64URL(try WalletCrypto.sha256(rootKey.publicKey.spkiDER))
+        let serialHex = leafSerial.map { String(format: "%02x", $0) }.joined()
+        let resolvedCRLSHA256 = try crlSHA256 ?? WalletEncoding.sha256Hex(crlDER(now: now, runID: runID, distributionPoint: dp))
         let payloadObj: [String: Any] = [
+            "alternative_access_profile": "DISABLED",
+            "alternative_access_result": "DENY",
             "records": [
                 [
                     "access_certificate_reference": [
+                        "binding": [
+                            "allowed_attributes_sha256": allowedDigest,
+                            "intended_use": intendedUse,
+                            "policy_version": "rp-syn-age-check-policy-v1",
+                            "rp_id": rpID,
+                            "service_id": serviceID,
+                            "service_instance_id": serviceInstanceID,
+                        ],
                         "crl_distribution_point": dp,
                         "crl_next_update": formatter.string(from: now.addingTimeInterval(3600)),
+                        "crl_sha256": resolvedCRLSHA256,
                         "crl_this_update": formatter.string(from: now.addingTimeInterval(-60)),
+                        "issuer_key_id": issuerKeyID,
                         "leaf_der_sha256": try WalletEncoding.sha256Hex(leafDER),
+                        "leaf_key_id": leafKeyID,
                         "leaf_spki_sha256": try WalletEncoding.sha256Hex(key.publicKey.spkiDER),
                         "not_after": formatter.string(from: notAfter),
                         "not_before": formatter.string(from: notBefore),
+                        "serial_hex": serialHex,
                         "status": certificateStatus,
-                    ],
-                    "binding": [
-                        "allowed_attributes": sortedAllowed,
-                        "allowed_attributes_sha256": allowedDigest,
-                        "intended_use": intendedUse,
-                        "policy_version": "rp-syn-age-check-policy-v1",
-                    ],
+                        "subject_cn": identity,
+                    ] as [String: Any],
+                    "allowed_attributes": sortedAllowed,
+                    "channel": "PROXIMITY_ISO_18013_5",
+                    "intended_use": intendedUse,
+                    "policy_version": "rp-syn-age-check-policy-v1",
                     "rp_id": rpID,
                     "service_id": serviceID,
                     "service_instance_id": serviceInstanceID,
                     "status": registrationStatus,
+                    "use_case_id": "UC-AGE-CHECK",
                 ] as [String: Any],
             ],
+            "registration_certificate": "DISABLED",
+            "registry_profile": "synthetic-rp-registry-v1",
         ]
         let payloadDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(payloadObj))
         let prev = previousDigest ?? String(repeating: "0", count: 64)
@@ -182,10 +206,12 @@ struct TestReaderPKI {
         expectedServiceInstanceID: String? = nil,
         expectedIntendedUse: String? = nil,
         signingKey: WalletECDSAKey? = nil,
+        expectedGenesisDigest: String? = nil,
         crlCheckpointStore: any ReaderAccessCRLCheckpointStore = InMemoryReaderAccessCRLCheckpointStore(),
         projectionCheckpointStore: any RPProjectionCheckpointStore = InMemoryRPProjectionCheckpointStore()
     ) throws -> ProximityReaderAccessPolicy {
         let crl = try crlDER(now: now, validFor: crlValidFor, revokedSerials: revoked ? [leafSerial] : [], crlNumber: crlNumber, runID: runID)
+        let crlDigest = try WalletEncoding.sha256Hex(crl)
         let certStatusString = certificateStatus == .current ? "VALID" : certificateStatus.rawValue
         let projectionJWS = try rpRegistryProjectionJWS(
             now: now,
@@ -199,13 +225,16 @@ struct TestReaderPKI {
             intendedUse: intendedUse,
             issuedAtOffset: validFromOffset,
             expiresAtOffset: validUntilOffset,
-            signingKey: signingKey
+            signingKey: signingKey,
+            crlSHA256: crlDigest
         )
+        let genesisDigest = try expectedGenesisDigest ?? WalletEncoding.sha256Hex(Data(projectionJWS.utf8))
         return ProximityReaderAccessPolicy(
             accessCertificateCRLDER: crl,
             rpRegistryProjectionJWS: projectionJWS,
             trustedProjectionSigners: [projectionSigner.publicKey],
             runID: runID,
+            expectedGenesisDigest: genesisDigest,
             expectedRPID: expectedRPID,
             expectedServiceID: expectedServiceID,
             expectedServiceInstanceID: expectedServiceInstanceID,

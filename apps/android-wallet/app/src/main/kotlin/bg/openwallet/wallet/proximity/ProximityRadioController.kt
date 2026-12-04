@@ -106,6 +106,7 @@ class ProximityRadioController(
         hasBlePermissions: Boolean,
         trustedReaderRoots: List<X509Certificate>,
         readerAccessPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null,
+        trustedTime: () -> java.time.Instant? = { null },
         engagementMode: EngagementMode = EngagementMode.QR,
         requestGate: ((ParsedMdocDeviceRequest) -> Unit)? = null,
         onRequestRefused: ((MdocRefusalReason) -> Unit)? = null,
@@ -164,6 +165,7 @@ class ProximityRadioController(
                             device = device,
                             trustedReaderRoots = trustedReaderRoots,
                             readerAccessPolicy = readerAccessPolicy,
+                            trustedTime = trustedTime,
                             sendOverTransport = { bytes ->
                                 val transport = synchronized(lock) { bleTransport }
                                 transport != null && transport.sendMessage(device, bytes)
@@ -236,6 +238,7 @@ class ProximityRadioController(
         device: BluetoothDevice? = null,
         trustedReaderRoots: List<X509Certificate>,
         readerAccessPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null,
+        trustedTime: () -> java.time.Instant? = { null },
         sendOverTransport: ((ByteArray) -> Boolean)? = null,
         requestGate: ((ParsedMdocDeviceRequest) -> Unit)? = null,
         onAwaitingConsent: ((ParsedMdocDeviceRequest) -> Unit)? = null,
@@ -272,10 +275,15 @@ class ProximityRadioController(
             opened = session
             val decryptedRequest = session.deviceRequest
             val request = try {
+                val acceptedNow = trustedTime() ?: throw MdocRequestRefused(
+                    MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+                    "Accepted signed+monotonic trusted time is unavailable for offline ReaderAuth",
+                )
                 MdocDeviceRequestParser.parse(
                     deviceRequestCbor = decryptedRequest,
                     sessionTranscript = session.session.sessionTranscript,
                     trustedReaderRoots = trustedReaderRoots,
+                    now = acceptedNow,
                     readerAccessPolicy = readerAccessPolicy,
                 )
             } finally {

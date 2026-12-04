@@ -55,10 +55,11 @@ internal fun attestationConfigurationFromEnvironment(
         "Production PoA nonce handoff requires BGOW_WP_INTERNAL_BASE_URL and BGOW_WP_ISSUER_CALLBACK_SECRET"
     }
     val callbackSecret = nonceCallback?.let { Base64.getUrlDecoder().decode(required("BGOW_WP_ISSUER_CALLBACK_SECRET")) }
+    val nonceCallbackClient = httpClient ?: internalTlsHttpClientFromEnvironment(environment)
     val nonceTokens = if (environment.keys.any { it.startsWith(nonceSignerPrefix) }) {
         IssuerNonceTokens(
             keyPair(nonceSignerPrefix), nonceCallback,
-            callbackSecret,
+            callbackSecret, nonceCallbackClient,
         )
     } else null
     val extendedEnabled = environment["BGOW_ATTEST_EXTENDED_ENABLED"]?.trim()?.equals("true", ignoreCase = true) == true ||
@@ -97,8 +98,7 @@ internal fun attestationConfigurationFromEnvironment(
         },
         issuerNonceTokens = nonceTokens,
         poaNonceCallback = nonceCallback?.let {
-            if (httpClient == null) IssuerNonceCallback(it, checkNotNull(callbackSecret))
-            else IssuerNonceCallback(it, checkNotNull(callbackSecret), httpClient)
+            IssuerNonceCallback(it, checkNotNull(callbackSecret), nonceCallbackClient)
         },
         requirePoaNonceCallback = production,
         extendedMinimumKeyAssurance = configuredExtendedMinimumAssurance(environment),

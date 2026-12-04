@@ -135,6 +135,8 @@ internal interface PidPersistence {
     fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff? = null): PersistenceOutcome
     fun releaseUnusedNonce(value: String)
     fun loadNonce(value: String): NonceState?
+    fun createDpopNonce(nonce: String, expiresAt: Instant, now: Instant): Boolean
+    fun consumeDpopNonce(nonce: String, now: Instant): Boolean
     fun artifactUsed(digest: String): Boolean
     fun replaySeen(reservation: ReplayReservation): Boolean
     fun commitCredential(
@@ -213,6 +215,10 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
     internal fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff) =
         requireApplied(persistence.createNonce(nonce, cutoff))
     fun loadNonce(value: String): NonceState? = persistence.loadNonce(value)
+    internal fun createDpopNonce(nonce: String, expiresAt: Instant, now: Instant): Boolean =
+        persistence.createDpopNonce(nonce, expiresAt, now)
+    internal fun consumeDpopNonce(nonce: String, now: Instant): Boolean =
+        persistence.consumeDpopNonce(nonce, now)
     fun receipt(idempotencyKey: String): StoredReceipt? = persistence.receipt(idempotencyKey)
     fun replaySeen(reservation: ReplayReservation): Boolean = persistence.replaySeen(reservation)
     internal fun purgeIdentityMaterial(): Int = persistence.purgeIdentityMaterial()
@@ -310,6 +316,7 @@ internal class MemoryPidPersistence(
     private val statusReservations = mutableMapOf<Pair<String, PidConfiguration>, StatusIndexAllocation>()
     private val statusLayoutRandom = SecureRandom()
     private val sagaIndex = mutableMapOf<SagaLookup, MutableSet<String>>()
+    private val dpopNonces = LinkedHashMap<String, Instant>()
 
     @Synchronized override fun create(transaction: Transaction): PersistenceOutcome {
         if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
@@ -460,6 +467,32 @@ internal class MemoryPidPersistence(
     }
 
     @Synchronized override fun loadNonce(value: String): NonceState? = nonces[value]?.copy()
+
+    @Synchronized override fun createDpopNonce(nonce: String, expiresAt: Instant, now: Instant): Boolean {
+        val iterator = dpopNonces.entries.iterator()
+        while (iterator.hasNext()) {
+            if (!now.isBefore(iterator.next().value)) iterator.remove()
+        }
+        while (dpopNonces.size >= MAX_OUTSTANDING_ISSUER_NONCES) {
+            val eldest = dpopNonces.entries.iterator()
+            if (eldest.hasNext()) {
+                eldest.next()
+                eldest.remove()
+            }
+        }
+        if (dpopNonces.containsKey(nonce)) return false
+        dpopNonces[nonce] = expiresAt
+        return true
+    }
+
+    @Synchronized override fun consumeDpopNonce(nonce: String, now: Instant): Boolean {
+        val iterator = dpopNonces.entries.iterator()
+        while (iterator.hasNext()) {
+            if (!now.isBefore(iterator.next().value)) iterator.remove()
+        }
+        val expiry = dpopNonces.remove(nonce)
+        return expiry != null && now.isBefore(expiry)
+    }
     @Synchronized override fun artifactUsed(digest: String): Boolean = digest in artifacts
     @Synchronized override fun replaySeen(reservation: ReplayReservation): Boolean = replayKey(reservation) in replayAdmissions
 
@@ -600,6 +633,7 @@ internal class MemoryPidPersistence(
         transactions.clear()
         wias.clear()
         nonces.clear()
+        dpopNonces.clear()
         artifacts.clear()
         replayAdmissions.clear()
         receipts.clear()
@@ -889,6 +923,38 @@ internal class R2dbcPidPersistence(
             NonceState(value, row.get("expires_at", Instant::class.java)!!, row.get("used") as Boolean, row.get("source_ip", String::class.java))
         }.one().block()
 
+    override fun createDpopNonce(nonce: String, expiresAt: Instant, now: Instant): Boolean = transactions.execute {
+        database.sql(
+            """DELETE FROM pid_dpop_nonce WHERE nonce IN (
+               SELECT nonce FROM pid_dpop_nonce WHERE expires_at <= :now ORDER BY expires_at LIMIT :limit)""",
+        ).bind("now", now).bind("limit", ISSUER_NONCE_PURGE_BATCH).fetch().rowsUpdated()
+            .then(
+                database.sql("SELECT count(*) AS count FROM pid_dpop_nonce")
+                    .map { row, _ -> (row.get("count") as Number).toLong() }.one(),
+            )
+            .flatMap { currentCount ->
+                if (currentCount >= MAX_OUTSTANDING_ISSUER_NONCES) {
+                    val excess = (currentCount - MAX_OUTSTANDING_ISSUER_NONCES + 1L).coerceAtLeast(1L)
+                    database.sql(
+                        """DELETE FROM pid_dpop_nonce WHERE nonce IN (
+                           SELECT nonce FROM pid_dpop_nonce ORDER BY expires_at ASC, nonce ASC LIMIT :excess)""",
+                    ).bind("excess", excess).fetch().rowsUpdated().then()
+                } else {
+                    Mono.empty()
+                }
+            }
+            .then(
+                database.sql(
+                    "INSERT INTO pid_dpop_nonce(nonce,expires_at) VALUES(:nonce,:expiresAt) ON CONFLICT (nonce) DO NOTHING",
+                ).bind("nonce", nonce).bind("expiresAt", expiresAt).fetch().rowsUpdated().map { it == 1L },
+            )
+    }.single().block() ?: false
+
+    override fun consumeDpopNonce(nonce: String, now: Instant): Boolean = transactions.execute {
+        database.sql("DELETE FROM pid_dpop_nonce WHERE nonce = :nonce AND expires_at > :now")
+            .bind("nonce", nonce).bind("now", now).fetch().rowsUpdated().map { it == 1L }
+    }.single().block() ?: false
+
     override fun artifactUsed(digest: String): Boolean = database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
         .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one().block() == true
 
@@ -1132,6 +1198,7 @@ internal class R2dbcPidPersistence(
                     .then(database.sql("DELETE FROM pid_used_issuance_artifact").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_wia_admission").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated())
+                    .then(database.sql("DELETE FROM pid_dpop_nonce").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_dpop_replay").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_issuance_saga").fetch().rowsUpdated())
                     .thenReturn(purged)

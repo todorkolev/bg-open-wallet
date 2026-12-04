@@ -94,6 +94,14 @@ val poaIssuerRoots = issuerMaterial("bgowPoaIssuerRoots", "BGOW_POA_ISSUER_ROOTS
 val poaStatusSpki = issuerMaterial("bgowPoaStatusSignerSpki", "BGOW_POA_STATUS_SIGNER_SPKI")
 val poaDocumentCrl = issuerMaterial("bgowPoaDocumentCrl", "BGOW_POA_DOCUMENT_CRL_BASE64")
 val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
+val trustedTimePins = issuerMaterial("bgowTrustedTimePins", "BGOW_TRUSTED_TIME_PINS_BASE64")
+val rpProjectionGenesisSha256 = providers.gradleProperty("bgowRpProjectionGenesisSha256")
+    .orElse(providers.environmentVariable("BGOW_RP_PROJECTION_GENESIS_SHA256")).orElse("").map { value ->
+        require(value.isEmpty() || value.matches(Regex("[0-9a-f]{64}"))) {
+            "bgowRpProjectionGenesisSha256 must be a 64-char lowercase hex SHA-256 digest."
+        }
+        value
+    }
 val runPlannedTeardown = providers.gradleProperty("bgowRunPlannedTeardown")
     .orElse(providers.environmentVariable("BGOW_RUN_PLANNED_TEARDOWN")).orElse("").map { value ->
         require(value.isEmpty() || value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"))) {
@@ -140,6 +148,8 @@ android {
         buildConfigField("String", "PID_SIGNING_HISTORY", "\"${pidSigningHistory.get()}\"")
         buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")
         buildConfigField("String", "RUN_PLANNED_TEARDOWN", "\"${runPlannedTeardown.get()}\"")
+        buildConfigField("String", "TRUSTED_TIME_PINS", "\"${trustedTimePins.get()}\"")
+        buildConfigField("String", "RP_PROJECTION_GENESIS_SHA256", "\"${rpProjectionGenesisSha256.get()}\"")
     }
 
     flavorDimensions += "environment"

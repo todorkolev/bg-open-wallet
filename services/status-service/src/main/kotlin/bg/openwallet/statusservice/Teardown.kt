@@ -225,9 +225,23 @@ internal fun finalizeProductionStatus(
     val publisher = StatusListPublisher(inputs.profileId, inputs.runId, inputs.issuer, signers, inputs.authority, seal)
     publisher.withRunLock {
         persistence.withPublicationLock {
-            if (persistence.loadFinal() != null) return@withPublicationLock
+            if (persistence.loadFinal() != null) {
+                persistence.backfillMissingLayouts { statusType, listUri ->
+                    val source = when (statusType) {
+                        StatusListType.PID_MDOC.name, StatusListType.PID_SD_JWT_VC.name ->
+                            runCatching { heartbeat.finalPidSources().firstOrNull { it.uri == listUri } }.getOrNull()
+                        StatusListType.WIA_CLIENT_STATUS.name, StatusListType.KA_KEY_STORAGE_STATUS.name ->
+                            runCatching { walletLists.finalSources().firstOrNull { it.uri == listUri } }.getOrNull()
+                        StatusListType.PROOF_OF_AGE_MDOC.name ->
+                            runCatching { heartbeat.finalPoaSources().firstOrNull { it.uri == listUri } }.getOrNull()
+                        else -> null
+                    }
+                    source?.list?.finalLayout()
+                }
+                return@withPublicationLock
+            }
             heartbeat.confirmCurrentOrdinaryHead()
-            val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources(inputs.runStart)
+            val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources()
             TeardownService(
                 inputs.runStart, inputs.plannedTeardown, sources.map(StatusListSource::list),
                 publisher, FinalPidSnapshotBuilder(inputs.profileId, inputs.runId, pidSigner, inputs.authority),
@@ -241,6 +255,7 @@ class R2dbcFinalPublicationReader(
     private val profileId: String,
     private val runId: String,
     private val database: DatabaseClient,
+    private val layoutReconstructor: ((String, String) -> FinalListLayout?)? = null,
 ) {
     fun statusObjects(): Map<String, ExactBytes> = database.sql(
         """SELECT list_uri,exact_compact_jws FROM final_status_publication
@@ -304,20 +319,40 @@ class R2dbcFinalPublicationReader(
                 row.get("expires_at", Instant::class.java)!!,
             )
         }.one().block() ?: return null
-        val rows = database.sql(
+        val rawRows = database.sql(
             """SELECT list_type, list_uri, exact_compact_jws, layout_json
                FROM final_status_publication WHERE profile_id=:profile AND run_id=:run""",
         ).bind("profile", profileId).bind("run", runId).map { row, _ ->
-            val layout = row.get("layout_json", ByteArray::class.java) ?: ByteArray(0)
-            PreparedFinalListRow(
+            RawPreparedListRow(
                 row.get("list_type", String::class.java)!!,
                 row.get("list_uri", String::class.java)!!,
-                sha256Hex(row.get("exact_compact_jws", ByteArray::class.java)!!),
-                layout,
+                row.get("exact_compact_jws", ByteArray::class.java)!!,
+                row.get("layout_json", ByteArray::class.java),
             )
         }.all().collectList().block().orEmpty()
-            .sortedWith(compareBy(PreparedFinalListRow::statusType, PreparedFinalListRow::listUri))
-        if (rows.isEmpty() || rows.any { it.layoutJson.isEmpty() }) return null
+            .sortedWith(compareBy(RawPreparedListRow::statusType, RawPreparedListRow::listUri))
+        if (rawRows.isEmpty()) return null
+        val rows = rawRows.map { raw ->
+            val layoutBytes = raw.layoutJson?.takeIf { it.isNotEmpty() } ?: run {
+                val reconstructed = reconstructLayoutFromStatusDb(raw.statusType, raw.listUri)
+                    ?: layoutReconstructor?.invoke(raw.statusType, raw.listUri)
+                    ?: return null
+                if (!layoutMatchesSignedFinalJws(raw.statusType, raw.compactBytes, reconstructed)) return null
+                val encoded = encodeFinalLayout(reconstructed)
+                database.sql(
+                    """UPDATE final_status_publication SET layout_json=:layout
+                       WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri AND layout_json IS NULL""",
+                ).bind("layout", encoded).bind("profile", profileId).bind("run", runId).bind("uri", raw.listUri)
+                    .fetch().rowsUpdated().block()
+                encoded
+            }
+            PreparedFinalListRow(
+                raw.statusType,
+                raw.listUri,
+                sha256Hex(raw.compactBytes),
+                layoutBytes,
+            )
+        }
         val digests = rows.map { FinalStatusListDigest(it.statusType, it.listUri, it.compactJwtSha256) }
         if (runCatching { FinalStatusListDigest.requireComplete(digests, runId) }.isFailure) return null
         val prior = if (snapshot.epoch > 0L && snapshot.previousDigest != "0".repeat(64)) {
@@ -333,6 +368,48 @@ class R2dbcFinalPublicationReader(
             expiresAt = snapshot.expiresAt,
         )
     }
+
+    private fun reconstructLayoutFromStatusDb(statusType: String, listUri: String): FinalListLayout? {
+        val listId = database.sql(
+            """SELECT list_id FROM status_list
+               WHERE run_id=:run AND list_type=:type AND list_uri=:uri""",
+        ).bind("run", runId).bind("type", statusType).bind("uri", listUri)
+            .map { row, _ -> row.get("list_id", String::class.java)!! }
+            .one().block() ?: return null
+        val rows = database.sql(
+            """SELECT status_index, index_state, status_value FROM status_index_allocation
+               WHERE list_id=:id ORDER BY status_index""",
+        ).bind("id", listId).map { row, _ ->
+            Triple(
+                row.get("status_index", Int::class.javaObjectType)!!,
+                IndexState.valueOf(row.get("index_state", String::class.java)!!),
+                row.get("status_value", Int::class.javaObjectType)!!,
+            )
+        }.all().collectList().block().orEmpty()
+        if (rows.size != STATUS_ENTRY_COUNT) return null
+        val assigned = linkedSetOf<Int>()
+        val decoyInvalid = linkedSetOf<Int>()
+        val decoySuspended = linkedSetOf<Int>()
+        for ((index, state, value) in rows) {
+            when (state) {
+                IndexState.ASSIGNED -> assigned += index
+                IndexState.RESERVED_DECOY -> when (value) {
+                    StatusCode.INVALID.code -> decoyInvalid += index
+                    StatusCode.SUSPENDED.code -> decoySuspended += index
+                    else -> return null
+                }
+                IndexState.UNUSED_ALLOCATABLE -> Unit
+            }
+        }
+        return FinalListLayout(assigned, decoyInvalid, decoySuspended)
+    }
+
+    private data class RawPreparedListRow(
+        val statusType: String,
+        val listUri: String,
+        val compactBytes: ByteArray,
+        val layoutJson: ByteArray?,
+    )
 
     fun statusObjectByDigest(digest: String): ExactBytes? = database.sql(
         """SELECT exact_compact_jws FROM final_status_publication
@@ -380,6 +457,35 @@ class R2dbcFinalPublicationPersistence(
     }
 
     fun isSealed(): Boolean = head.isSealed()
+
+    internal fun backfillMissingLayouts(reconstruct: (String, String) -> FinalListLayout?) {
+        val missing = head.query(
+            """SELECT list_type, list_uri, exact_compact_jws FROM final_status_publication
+               WHERE profile_id=:profile AND run_id=:run AND layout_json IS NULL""",
+        ).map { row, _ ->
+            Triple(
+                row.get("list_type", String::class.java)!!,
+                row.get("list_uri", String::class.java)!!,
+                row.get("exact_compact_jws", ByteArray::class.java)!!,
+            )
+        }.all().collectList().block().orEmpty()
+        if (missing.isEmpty()) return
+        val updates = missing.mapNotNull { (statusType, listUri, compactBytes) ->
+            val layout = reconstruct(statusType, listUri) ?: return@mapNotNull null
+            if (!layoutMatchesSignedFinalJws(statusType, compactBytes, layout)) return@mapNotNull null
+            listUri to encodeFinalLayout(layout)
+        }
+        if (updates.isEmpty()) return
+        head.write(transactions) { client ->
+            Flux.fromIterable(updates).concatMap { (listUri, encoded) ->
+                client.sql(
+                    """UPDATE final_status_publication SET layout_json=:layout
+                       WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri AND layout_json IS NULL""",
+                ).bind("layout", encoded).bind("profile", profileId).bind("run", runId).bind("uri", listUri)
+                    .fetch().rowsUpdated()
+            }.then()
+        }
+    }
 
     override fun <T> withPublicationLock(action: () -> T): T = head.withLock(action)
 
@@ -469,14 +575,72 @@ class MappingDeletionDeadline(private val teardown: Instant) {
     }
 }
 
-private fun encodeFinalLayout(layout: FinalListLayout): ByteArray {
-    fun indices(values: Set<Int>) = JSON.createArrayNode().also { array ->
-        values.sorted().forEach(array::add)
+internal const val PACKED_2BIT_LAYOUT_ENCODING = "packed-2bit-v1"
+
+internal fun encodeFinalLayout(layout: FinalListLayout): ByteArray {
+    val packed = ByteArray(STATUS_ENTRY_COUNT / 4)
+    fun setSlot(index: Int, code: Int) {
+        require(index in 0 until STATUS_ENTRY_COUNT) { "index out of range: $index" }
+        val byteIndex = index ushr 2
+        val shift = (index and 3) shl 1
+        val existing = (packed[byteIndex].toInt() ushr shift) and 3
+        require(existing == 0) { "overlapping layout slot at index $index" }
+        packed[byteIndex] = (packed[byteIndex].toInt() or (code shl shift)).toByte()
     }
+    layout.assignedIndices.forEach { setSlot(it, 1) }
+    layout.decoyInvalidIndices.forEach { setSlot(it, 2) }
+    layout.decoySuspendedIndices.forEach { setSlot(it, 3) }
+    val bitmap = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(packed)
     return Jcs.encode(
         JSON.createObjectNode()
-            .set("assigned_indices", indices(layout.assignedIndices))
-            .set("decoy_invalid_indices", indices(layout.decoyInvalidIndices))
-            .set("decoy_suspended_indices", indices(layout.decoySuspendedIndices)),
+            .put("bitmap", bitmap)
+            .put("encoding", PACKED_2BIT_LAYOUT_ENCODING),
     )
 }
+
+internal fun normalizeFinalLayoutNode(raw: ByteArray): tools.jackson.databind.node.ObjectNode {
+    val node = JSON.readTree(raw) as? tools.jackson.databind.node.ObjectNode
+        ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+    if (node["encoding"]?.asString() == PACKED_2BIT_LAYOUT_ENCODING && node["bitmap"]?.isString == true) {
+        return node
+    }
+    fun readIndexSet(name: String, required: Boolean): Set<Int> {
+        val array = node[name] ?: if (required) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) else return emptySet()
+        if (!array.isArray) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        return (0 until array.size()).mapTo(linkedSetOf()) { array[it].asInt() }
+    }
+    val layout = FinalListLayout(
+        assignedIndices = readIndexSet("assigned_indices", required = true),
+        decoyInvalidIndices = readIndexSet("decoy_invalid_indices", required = true),
+        decoySuspendedIndices = readIndexSet("decoy_suspended_indices", required = false),
+    )
+    return JSON.readTree(encodeFinalLayout(layout)) as tools.jackson.databind.node.ObjectNode
+}
+
+internal fun layoutMatchesSignedFinalJws(
+    statusType: String,
+    compactBytes: ByteArray,
+    layout: FinalListLayout,
+): Boolean = runCatching {
+    val type = StatusListType.valueOf(statusType)
+    val parts = compactBytes.toString(Charsets.US_ASCII).split('.')
+    if (parts.size != 3) return false
+    val payload = JSON.readTree(decodeB64(parts[1])) as? tools.jackson.databind.node.ObjectNode ?: return false
+    val statusList = payload["status_list"] as? tools.jackson.databind.node.ObjectNode ?: return false
+    val bits = statusList["bits"]?.asInt() ?: return false
+    if (bits != type.bits) return false
+    val lst = statusList["lst"]?.asString() ?: return false
+    val values = decodeStatusList(bits, lst)
+    if (layout.decoyInvalidIndices.size + layout.decoySuspendedIndices.size != STATUS_DECOY_COUNT) return false
+    if (!type.isPid && layout.decoySuspendedIndices.isNotEmpty()) return false
+    for (index in 0 until STATUS_ENTRY_COUNT) {
+        val expected = when {
+            index in layout.assignedIndices -> StatusCode.INVALID.code
+            index in layout.decoyInvalidIndices -> StatusCode.INVALID.code
+            index in layout.decoySuspendedIndices -> StatusCode.SUSPENDED.code
+            else -> StatusCode.VALID.code
+        }
+        if (values[index] != expected) return false
+    }
+    true
+}.getOrDefault(false)

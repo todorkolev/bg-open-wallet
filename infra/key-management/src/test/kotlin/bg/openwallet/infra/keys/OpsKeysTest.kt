@@ -2418,6 +2418,8 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "round23-per-record-aead-restart-persistence" to { testRound23PerRecordAeadRestartPersistence(e2eCatalogue()) },
     "round23-clock-checks-before-irreversible-work" to { testRound23ClockChecksBeforeIrreversibleWork(e2eCatalogue()) },
     "round23-cutover-missed-teardown-reaper-and-state-size-bound" to { testRound23CutoverMissedTeardownReaperAndStateSizeBound(e2eCatalogue()) },
+    "round24-bootstrap-roots-catalogue-and-successor-horizon" to ::testRound24BootstrapRootsCatalogueAndSuccessorHorizon,
+    "round24-wrap-rechecks-horizon-before-token-encryption" to { testRound24WrapReChecksHorizonBeforeTokenEncryption(e2eCatalogue()) },
 )
 
 fun main() {

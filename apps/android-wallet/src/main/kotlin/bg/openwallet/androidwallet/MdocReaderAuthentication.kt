@@ -79,6 +79,8 @@ data class ProximityReaderAccessPolicy(
     val expectedIntendedUse: String? = null,
     val crlCheckpointStore: ReaderAccessCrlCheckpointStore = InMemoryReaderAccessCrlCheckpointStore(),
     val projectionCheckpointStore: RpProjectionCheckpointStore? = null,
+    val expectedGenesisDigest: String? = null,
+    val rpRegistryProjectionChain: List<String> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_PROFILE_ID = "onboarding-synthetic-v1"
@@ -357,8 +359,17 @@ object MdocDeviceRequestVerifier {
         requestedAttributes: Set<String>,
         now: Instant,
     ) {
-        val expectedDp = verifySignedRegistration(policy, leaf, requestedAttributes, now)
-        verifyAccessCertificateCrl(policy.accessCertificateCrlDer, leaf, leafIssuer, expectedDp, policy.crlCheckpointStore, now)
+        val verified = verifySignedRegistration(policy, leaf, requestedAttributes, now)
+        verifyAccessCertificateCrl(
+            crlDer = policy.accessCertificateCrlDer,
+            leaf = leaf,
+            leafIssuer = leafIssuer,
+            expectedDistributionPoint = verified.expectedDistributionPoint,
+            expectedCrlSha256 = verified.expectedCrlSha256,
+            checkpointStore = policy.crlCheckpointStore,
+            now = now,
+        )
+        policy.projectionCheckpointStore?.save(verified.checkpoint)
     }
 
     private fun validateReaderChain(
@@ -408,6 +419,7 @@ object MdocDeviceRequestVerifier {
         leaf: X509Certificate,
         leafIssuer: X509Certificate,
         expectedDistributionPoint: String,
+        expectedCrlSha256: String,
         checkpointStore: ReaderAccessCrlCheckpointStore,
         now: Instant,
     ) {
@@ -450,6 +462,9 @@ object MdocDeviceRequestVerifier {
             }
         }
         val derDigest = Encoding.lowercaseHex(Encoding.sha256(crlDer))
+        require(derDigest == expectedCrlSha256) {
+            "Reader access CRL digest does not match signed RP record crl_sha256"
+        }
         val prior = checkpointStore.load(expectedDistributionPoint)
         if (prior != null) {
             require(
@@ -461,14 +476,28 @@ object MdocDeviceRequestVerifier {
         require(!crl.isRevoked(leaf)) { "Reader access certificate is revoked" }
     }
 
-    private fun verifySignedRegistration(
+    private data class VerifiedRpProjection(
+        val expectedDistributionPoint: String,
+        val expectedCrlSha256: String,
+        val checkpoint: RpProjectionCheckpoint,
+    )
+
+    private data class VerifiedProjectionLink(
+        val profileId: String,
+        val runId: String,
+        val sequence: Long,
+        val previousDigest: String,
+        val issuedAt: Instant,
+        val expiresAt: Instant,
+        val compactDigest: String,
+        val payloadObj: JsonObject,
+    )
+
+    private fun verifyProjectionLink(
+        rawCompact: String,
         policy: ProximityReaderAccessPolicy,
-        leaf: X509Certificate,
-        requestedAttributes: Set<String>,
-        now: Instant,
-    ): String {
-        require(policy.trustedProjectionSigners.isNotEmpty()) { "No trusted RP registration projection signer configured" }
-        val compact = policy.rpRegistryProjectionJws.trim()
+    ): VerifiedProjectionLink {
+        val compact = rawCompact.trim()
         require(compact.length in 1..65_536 && compact.all { it.code in 0x21..0x7e }) {
             "RP registry projection JWS out of bounds"
         }
@@ -530,22 +559,7 @@ object MdocDeviceRequestVerifier {
         }
         val issuedAt = Instant.parse(envelope.requiredString("issued_at"))
         val expiresAt = Instant.parse(envelope.requiredString("expires_at"))
-        require(!issuedAt.isAfter(now.plusSeconds(300))) { "RP registry projection issued in the future" }
         require(expiresAt == issuedAt.plusSeconds(86_400)) { "RP registry projection validity must be 24 hours" }
-        require(now.isBefore(expiresAt)) { "RP registry projection is stale" }
-
-        val compactDigest = Encoding.lowercaseHex(Encoding.sha256(compact.toByteArray(Charsets.US_ASCII)))
-        policy.projectionCheckpointStore?.let { store ->
-            val prior = store.load(profileId, runId)
-            if (prior != null && compactDigest != prior.compactDigest) {
-                require(
-                    sequence == prior.sequence + 1 &&
-                        previousDigest == prior.compactDigest &&
-                        !issuedAt.isBefore(prior.issuedAt),
-                ) { "RP registry projection chain rollback or fork" }
-            }
-            store.save(RpProjectionCheckpoint(profileId, runId, sequence, compactDigest, issuedAt))
-        }
 
         val payloadObj = envelope.values["payload"] as? JsonObject
             ?: throw IllegalArgumentException("RP registry projection payload member must be an object")
@@ -553,7 +567,83 @@ object MdocDeviceRequestVerifier {
         require(envelope.requiredString("payload_digest") == expectedPayloadDigest) {
             "RP registry projection payload_digest mismatch"
         }
+        val compactDigest = Encoding.lowercaseHex(Encoding.sha256(compact.toByteArray(Charsets.US_ASCII)))
+        return VerifiedProjectionLink(profileId, runId, sequence, previousDigest, issuedAt, expiresAt, compactDigest, payloadObj)
+    }
 
+    private fun verifySignedRegistration(
+        policy: ProximityReaderAccessPolicy,
+        leaf: X509Certificate,
+        requestedAttributes: Set<String>,
+        now: Instant,
+    ): VerifiedRpProjection {
+        require(policy.trustedProjectionSigners.isNotEmpty()) { "No trusted RP registration projection signer configured" }
+        val rawChain = if (policy.rpRegistryProjectionChain.isNotEmpty()) {
+            require(policy.rpRegistryProjectionChain.last().trim() == policy.rpRegistryProjectionJws.trim()) {
+                "RP registry projection chain head does not match rpRegistryProjectionJws"
+            }
+            policy.rpRegistryProjectionChain
+        } else {
+            listOf(policy.rpRegistryProjectionJws)
+        }
+        require(rawChain.size in 1..1_024) { "RP registry projection chain length out of bounds" }
+
+        val links = rawChain.map { verifyProjectionLink(it, policy) }
+        val profileId = links.first().profileId
+        val runId = links.first().runId
+        for (i in 1 until links.size) {
+            val prev = links[i - 1]
+            val curr = links[i]
+            require(
+                curr.profileId == profileId &&
+                    curr.runId == runId &&
+                    curr.sequence == prev.sequence + 1 &&
+                    curr.previousDigest == prev.compactDigest &&
+                    !curr.issuedAt.isBefore(prev.issuedAt),
+            ) { "RP registry projection chain break or non-contiguous sequence" }
+        }
+
+        val prior = policy.projectionCheckpointStore?.load(profileId, runId)
+        val first = links.first()
+        val head = links.last()
+        val zeroDigest = "0".repeat(64)
+        if (prior == null) {
+            // Finding #6: first accepted head MUST start at sequence 0 matching the bootstrap-pinned RP genesis digest
+            // (or be a verified contiguous chain starting from that exact genesis).
+            require(first.sequence == 0L && first.previousDigest == zeroDigest) {
+                "First accepted RP registry projection must start at sequence 0 genesis"
+            }
+            val expectedGenesis = policy.expectedGenesisDigest
+            require(expectedGenesis != null && HEX_64.matches(expectedGenesis) && first.compactDigest == expectedGenesis) {
+                "RP registry projection sequence-0 genesis digest does not match bootstrap pin"
+            }
+        } else if (links.size == 1 && head.compactDigest == prior.compactDigest) {
+            require(head.sequence == prior.sequence && head.issuedAt == prior.issuedAt) {
+                "Idempotent RP registry projection head metadata mismatch"
+            }
+        } else if (first.sequence == 0L) {
+            val expectedGenesis = policy.expectedGenesisDigest
+            if (expectedGenesis != null) {
+                require(HEX_64.matches(expectedGenesis) && first.compactDigest == expectedGenesis) {
+                    "RP registry projection sequence-0 genesis digest does not match bootstrap pin"
+                }
+            }
+            val anchor = links.firstOrNull { it.sequence == prior.sequence }
+            require(anchor != null && anchor.compactDigest == prior.compactDigest && head.sequence >= prior.sequence) {
+                "RP registry projection full chain does not pass through accepted checkpoint"
+            }
+        } else {
+            require(
+                first.sequence == prior.sequence + 1 &&
+                    first.previousDigest == prior.compactDigest &&
+                    !first.issuedAt.isBefore(prior.issuedAt),
+            ) { "RP registry projection chain rollback, gap, or fork" }
+        }
+
+        require(!head.issuedAt.isAfter(now.plusSeconds(300))) { "RP registry projection issued in the future" }
+        require(now.isBefore(head.expiresAt)) { "RP registry projection is stale" }
+
+        val payloadObj = head.payloadObj
         val records = (payloadObj.values["records"] as? JsonArray)?.values?.map {
             it as? JsonObject ?: throw IllegalArgumentException("RP registry record must be an object")
         } ?: throw IllegalArgumentException("RP registry projection missing records")
@@ -603,6 +693,10 @@ object MdocDeviceRequestVerifier {
         require(access.requiredString("crl_distribution_point") == expectedDp) {
             "RP access certificate crl_distribution_point mismatch"
         }
+        val expectedCrlSha256 = access.requiredString("crl_sha256")
+        require(HEX_64.matches(expectedCrlSha256)) {
+            "RP access certificate crl_sha256 invalid"
+        }
         val certNotBefore = Instant.parse(access.requiredString("not_before"))
         val certNotAfter = Instant.parse(access.requiredString("not_after"))
         require(certNotBefore.isBefore(certNotAfter) && !now.isBefore(certNotBefore) && now.isBefore(certNotAfter)) {
@@ -641,7 +735,11 @@ object MdocDeviceRequestVerifier {
         require(binding.requiredString("allowed_attributes_sha256") == expectedAttrDigest) {
             "RP access certificate allowed_attributes_sha256 mismatch"
         }
-        return expectedDp
+        return VerifiedRpProjection(
+            expectedDistributionPoint = expectedDp,
+            expectedCrlSha256 = expectedCrlSha256,
+            checkpoint = RpProjectionCheckpoint(profileId, runId, head.sequence, head.compactDigest, head.issuedAt),
+        )
     }
 
     private fun extractIdpDistributionPointUri(extensionValue: ByteArray): String {

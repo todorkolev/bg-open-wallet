@@ -336,9 +336,10 @@ internal class SourceLexer(
 
     /**
      * Swift SE-0354 bare-slash regex literal `/.../`: single-line, no leading or trailing unescaped
-     * horizontal whitespace, handles escapes (`\/`, `\(`, `\\`) and unescaped `/` inside `[...]`
-     * character classes. Returns the offset immediately after the closing `/`, or null if this `/`
-     * is not a valid bare regex literal.
+     * horizontal whitespace, balanced unescaped parentheses outside character classes, handles
+     * escapes (`\/`, `\(`, `\)`, `\\`) and unescaped `/` inside `[...]` character classes. Returns
+     * the offset immediately after the closing `/`, or null if this `/` is not a valid bare regex
+     * literal (e.g. operator reference `reduce(16, /)/2`).
      */
     private fun swiftBareRegexEnd(start: Int): Int? {
         var i = start + 1
@@ -346,6 +347,7 @@ internal class SourceLexer(
         val first = s[i]
         if (first == ' ' || first == '\t' || first == '\n' || first == '\r' || first == '/' || first == '*') return null
         var charClassDepth = 0
+        var parenDepth = 0
         var lastWasEscaped = false
         while (i < n) {
             val ch = s[i]
@@ -368,9 +370,25 @@ internal class SourceLexer(
                 i++
                 continue
             }
-            if (ch == '/' && charClassDepth == 0) {
-                if (!lastWasEscaped && (s[i - 1] == ' ' || s[i - 1] == '\t')) return null
-                return i + 1
+            if (charClassDepth == 0) {
+                if (ch == '(') {
+                    parenDepth++
+                    lastWasEscaped = false
+                    i++
+                    continue
+                }
+                if (ch == ')') {
+                    if (parenDepth == 0) return null
+                    parenDepth--
+                    lastWasEscaped = false
+                    i++
+                    continue
+                }
+                if (ch == '/') {
+                    if (parenDepth != 0) return null
+                    if (!lastWasEscaped && (s[i - 1] == ' ' || s[i - 1] == '\t')) return null
+                    return i + 1
+                }
             }
             lastWasEscaped = false
             i++

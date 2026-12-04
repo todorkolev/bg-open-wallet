@@ -8,12 +8,23 @@ import bg.openwallet.apps.operatorportal.OperatorRefusal
 import bg.openwallet.apps.operatorportal.OperatorRole
 import bg.openwallet.apps.operatorportal.jsonObject
 import bg.openwallet.apps.operatorportal.parseJson
+import bg.openwallet.infra.keys.BootstrapBinding
+import bg.openwallet.infra.keys.RunBootstrapJws
+import bg.openwallet.infra.keys.RunHorizon
+import bg.openwallet.trustpublication.CanonicalTrustProfile
+import bg.openwallet.trustpublication.ProjectionNamespace
+import bg.openwallet.trustpublication.RefusalCode
+import bg.openwallet.trustpublication.TrustRefusal
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyPair
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
 
 fun main() {
@@ -103,5 +114,145 @@ fun main() {
         println("PASS startup prunes expired pending proposals while retaining audit history")
     } finally {
         directory.toFile().deleteRecursively()
+    }
+    testDemoTrustRound24()
+}
+
+private fun testDemoTrustRound24() {
+    val root = Files.createTempDirectory("demo-trust-r24-")
+    try {
+        val profile = CanonicalTrustProfile.load()
+        val materialDir = root.resolve("material").also { Files.createDirectories(it) }
+        val stateDir = root.resolve("trust-state").also { Files.createDirectories(it) }
+        val deviceRootPath = root.resolve("device-root.der")
+        val rpGenesisPath = root.resolve("rp-genesis.jws")
+        val rpChainPath = root.resolve("rp-chain.json")
+        val pidGenesisPath = root.resolve("pid-genesis.jws")
+        val tlsRootPath = root.resolve("tls-root.pem")
+
+        writeKey(materialDir, "trust-projection")
+        writeKey(materialDir, "trusted-time")
+        val rpKey = writeKey(materialDir, "rp-projection-signer")
+        val pidKey = writeKey(materialDir, "demo-pid-status")
+        val deviceKey = p256()
+
+        val testClock = object : Clock() {
+            var current: Instant = Instant.parse("2026-09-01T10:00:00Z")
+            override fun instant() = current
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId): Clock = Clock.fixed(current, zone)
+        }
+        val start = testClock.current
+        val end = start.plusSeconds(2 * 86_400L)
+        val archive = end.plusSeconds(31 * 86_400L)
+
+        // Stage exact RP and PID genesis JWSs from their authoritative keys.
+        val rpPayload = json.createObjectNode()
+            .put("schema_version", 1).put("profile_id", profile.profileId).put("run_id", run)
+            .set("records", json.createArrayNode())
+        val rpEnvelope = json.createObjectNode()
+            .put("profile_id", profile.profileId).put("run_id", run).put("sequence", 0)
+            .put("issued_at", start.toString()).put("expires_at", start.plusSeconds(86_400).toString())
+            .put("previous_digest", profile.emptyChainValue)
+            .put("payload_digest", digest(canonical(rpPayload)))
+            .set("payload", rpPayload)
+        val rpGenesis = jws(
+            mapOf("alg" to "ES256", "kid" to kid("rp-projection-signer", rpKey.public),
+                "typ" to "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"),
+            rpEnvelope, rpKey,
+        )
+        Files.writeString(rpGenesisPath, rpGenesis)
+        Files.writeString(rpChainPath, json.writeValueAsString(listOf(rpGenesis)))
+        val pidGenesis = ensurePidSnapshotGenesis(pidKey, run, start, profile.profileId, pidGenesisPath)
+
+        // Finding 5: missing device-signing root MUST fail closed (never generate an unrelated root).
+        check(runCatching {
+            prepareDemoTrustRuntime(
+                profile, run, stateDir, materialDir, tlsRootPath, deviceRootPath,
+                rpGenesisPath, rpChainPath, pidGenesisPath, testClock,
+                initialStartLeadSeconds = 0L, waitForInitialSecond = false,
+            )
+        }.isFailure) { "missing staged device root must fail closed" }
+
+        // Stage exact device-signing root DER matching DeviceSigning.kt!
+        val deviceRootCert = demoDeviceSigningRootCertificate(deviceKey, start, archive)
+        Files.write(deviceRootPath, deviceRootCert.encoded)
+
+        // First boot at exact runStart (lead=0 so runStart == testClock.current).
+        val inputs1 = prepareDemoTrustRuntime(
+            profile, run, stateDir, materialDir, tlsRootPath, deviceRootPath,
+            rpGenesisPath, rpChainPath, pidGenesisPath, testClock,
+            initialStartLeadSeconds = 0L, waitForInitialSecond = false,
+        )
+
+        // Finding 5: published SYNTHETIC_DEVICE_SIGNING root matches exact staged device root DER & SPKI!
+        val roots = json.readTree(inputs1.bootstrap.trustRoots.bytes()) as ArrayNode
+        val deviceRow = roots.filterIsInstance<ObjectNode>().single { it.field("trust_domain_id") == "SYNTHETIC_DEVICE_SIGNING" }
+        check(deviceRow.field("root_der_sha256") == digest(deviceRootCert.encoded))
+        check(deviceRow.field("root_spki_sha256") == digest(deviceRootCert.publicKey.encoded))
+
+        // Finding 6: pinned RP and PID genesis digests match exact staged genesis bytes!
+        check(inputs1.bootstrap.genesisDigests["PROJECTION_RP_REGISTRY"] == digest(rpGenesis.toByteArray(Charsets.US_ASCII)))
+        check(inputs1.bootstrap.genesisDigests["STATUS_PID_PAIR_SNAPSHOT"] == digest(pidGenesis.toByteArray(Charsets.US_ASCII)))
+
+        // Finding 13: zero DEMO_... synthetic artifact IDs in key_history; release-manifest-signer carries RELEASE_SIGNED_MANIFEST!
+        val history = json.readTree(inputs1.bootstrap.keyHistory.bytes()) as ArrayNode
+        for (row in history.filterIsInstance<ObjectNode>()) {
+            val artifacts = (row["artifact_ids"] as ArrayNode).toList().map { it.asString() }
+            check(artifacts.none { it.startsWith("DEMO_") }) { "synthetic DEMO_ artifact ID found: $artifacts" }
+        }
+        val releaseRow = history.filterIsInstance<ObjectNode>().single { it.field("logical_key_id") == "release-manifest-signer" }
+        check((releaseRow["artifact_ids"] as ArrayNode).toList().map { it.asString() } == listOf("RELEASE_SIGNED_MANIFEST"))
+
+        // Finding 9: Demo's own bootstrap JWS passes BOTH BootstrapVerifier (done above) AND ops-keys RunBootstrapJws!
+        val savedState = json.readTree(Files.readAllBytes(stateDir.resolve("run-bootstrap.json"))) as ObjectNode
+        val bootstrapCompact = savedState.field("bootstrap_compact_jws")
+        val bootstrapSpki = Base64.getDecoder().decode(savedState.field("bootstrap_signer_spki_b64"))
+        val bootstrapPayloadNode = json.readTree(inputs1.bootstrap.payload.bytes()) as ObjectNode
+        val binding = BootstrapBinding(
+            horizon = RunHorizon(
+                profile.profileId, profile.executionOverlay, run,
+                Instant.parse(bootstrapPayloadNode.field("generated_at")),
+                inputs1.bootstrap.context.runStart,
+                inputs1.bootstrap.context.teardown,
+            ),
+            signerVersionId = kid(profile.bootstrapLogicalKeyId, java.security.KeyFactory.getInstance("EC")
+                .generatePublic(java.security.spec.X509EncodedKeySpec(bootstrapSpki))),
+            signerSpki = bootstrapSpki,
+            trustRootRowsSha256 = digest(inputs1.bootstrap.trustRoots.bytes()),
+            lockSha256 = "0".repeat(64),
+            sequenceZeroDigests = inputs1.bootstrap.genesisDigests,
+        )
+        RunBootstrapJws.verify(bootstrapCompact, binding)
+
+        // Finding 7a: Restarting under the same run_id after time advances reloads exact bootstrap, horizon, successor, and chains!
+        testClock.current = start.plusSeconds(120)
+        val inputs2 = prepareDemoTrustRuntime(
+            profile, run, stateDir, materialDir, tlsRootPath, deviceRootPath,
+            rpGenesisPath, rpChainPath, pidGenesisPath, testClock,
+            initialStartLeadSeconds = 0L, waitForInitialSecond = false,
+        )
+        check(inputs2.bootstrap.compactDigest == inputs1.bootstrap.compactDigest)
+        check(inputs2.bootstrap.context == inputs1.bootstrap.context)
+        check(inputs2.successorTrustSigner.keyVersionId == inputs1.successorTrustSigner.keyVersionId)
+        val projNs = ProjectionNamespace(profile.projection.artifactId, profile.profileId, run)
+        check(inputs2.projectionPersistence.load(projNs)?.objects?.size == 1)
+
+        // Finding 7b: Restarting after missing the initial signing second (empty projection.chain + clock > run_start)
+        // MUST refuse cleanly without backdating!
+        Files.deleteIfExists(stateDir.resolve("projection.chain"))
+        val missed = runCatching {
+            prepareDemoTrustRuntime(
+                profile, run, stateDir, materialDir, tlsRootPath, deviceRootPath,
+                rpGenesisPath, rpChainPath, pidGenesisPath, testClock,
+                initialStartLeadSeconds = 0L, waitForInitialSecond = false,
+            )
+        }.exceptionOrNull()
+        check(missed is TrustRefusal && missed.code == RefusalCode.RECOVERY_CHAIN_INVALID) {
+            "missed initial signing second must refuse cleanly without backdating, got $missed"
+        }
+        println("PASS demo trust round24: device-root, RP/PID genesis, durable restart, canonical artifacts, and broker parity")
+    } finally {
+        root.toFile().deleteRecursively()
     }
 }

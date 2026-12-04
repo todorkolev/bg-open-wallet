@@ -187,6 +187,9 @@ Deployment name for a specific BGOW microservice.
 {{- end -}}
 
 {{- define "bg-open-wallet.listenerEnvName" -}}
+{{- if hasPrefix "operator-portal-" . -}}
+OPERATOR_PORT
+{{- else -}}
 {{- $map := dict
   "wallet-provider" "BGOW_WP_PORT"
   "pid-provider" "SERVER_PORT"
@@ -204,6 +207,46 @@ Deployment name for a specific BGOW microservice.
   "incident-orchestration" "BGOW_INCIDENT_PORT"
 -}}
 {{- get $map . | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Populate .out with effective renderable services: expands enabled operator-portal into the
+5 isolated per-module workloads (operator-portal-<moduleKey>) so each *.operator.bg-open-wallet.test
+authority gets its own Deployment, Service, ServiceAccount, NetworkPolicy, Ingress/HTTPRoute,
+exact OPERATOR_MODULE, OPERATOR_ORIGIN, and backend connector.
+*/}}
+{{- define "bg-open-wallet.collectServices" -}}
+{{- $root := .root -}}
+{{- $out := .out -}}
+{{- range $name, $svc := $root.Values.services -}}
+{{- if and (eq $name "operator-portal") $svc.enabled $svc.modules -}}
+{{- range $modKey := (keys $svc.modules | sortAlpha) -}}
+{{- $mod := index $svc.modules $modKey -}}
+{{- $modSvcName := printf "operator-portal-%s" $modKey -}}
+{{- $modSvc := deepCopy $svc -}}
+{{- $baseEnv := deepCopy ($modSvc.env | default dict) -}}
+{{- $_ := set $baseEnv "OPERATOR_MODULE" $mod.module -}}
+{{- $_ := set $baseEnv "OPERATOR_ORIGIN" (printf "https://%s" $mod.host) -}}
+{{- $_ := set $baseEnv "OPERATOR_BACKEND_WRITES" (toString $mod.backendWrites) -}}
+{{- $_ := set $modSvc "env" $baseEnv -}}
+{{- $_ := set $modSvc "egressTargets" ($mod.egressTargets | default list) -}}
+{{- $ing := deepCopy ($modSvc.ingress | default dict) -}}
+{{- $_ := set $ing "host" $mod.host -}}
+{{- $_ := set $ing "hosts" (list $mod.host) -}}
+{{- if $ing.tlsSecretName -}}
+{{- $_ := set $ing "tlsSecretName" (printf "operator-portal-%s-tls" $modKey) -}}
+{{- end -}}
+{{- if and $ing.sessionAffinity $ing.sessionAffinity.enabled -}}
+{{- $_ := set $ing.sessionAffinity "cookieName" (printf "__Host-bgow-operator-%s-affinity" $modKey) -}}
+{{- end -}}
+{{- $_ := set $modSvc "ingress" $ing -}}
+{{- $_ := set $out $modSvcName $modSvc -}}
+{{- end -}}
+{{- else -}}
+{{- $_ := set $out $name $svc -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "bg-open-wallet.validateListenerEnv" -}}
@@ -644,6 +687,11 @@ true
 {{- if not (and $archivePvc.enabled (eq ($archivePvc.accessMode | default "") "ReadOnlyMany") ($archivePvc.readOnly | default false) $archivePvc.claimName $archivePvc.size $archivePvc.mountPath) -}}
 {{- fail "trust-publication requires archivePvc with enabled=true, accessMode=ReadOnlyMany, readOnly=true, claimName, size, and mountPath" -}}
 {{- end -}}
+{{- $archiveSc := tpl ($archivePvc.storageClassName | default $.Values.global.trustArchiveStorageClass | default "") $ -}}
+{{- $rwoSc := ($.Values.global.persistence | default dict).storageClassName | default "" -}}
+{{- if or (eq $archiveSc "") (and $rwoSc (eq $archiveSc $rwoSc)) (contains "gp3" (lower $archiveSc)) (contains "ebs" (lower $archiveSc)) -}}
+{{- fail (printf "trust-publication ReadOnlyMany archivePvc cannot use EBS/gp3 StorageClass %q; configure dedicated EFS global.trustArchiveStorageClass" $archiveSc) -}}
+{{- end -}}
 {{- $archiveFiles := $archivePvc.files | default list -}}
 {{- $requiredArchiveFiles := list "bootstrap.jws" "bootstrap-signer.spki" "projection-chain.json" "time-chain.json" "time-chain.json.prepared-final" -}}
 {{- range $reqFile := $requiredArchiveFiles -}}
@@ -678,6 +726,23 @@ true
 {{- fail (printf "operator-portal ingress.hosts must wire all 5 canonical SYNTHETIC_FULL_V1 module authorities (missing %q)" $reqHost) -}}
 {{- end -}}
 {{- end -}}
+{{- $expectedOpModules := dict
+  "approval" (dict "module" "approval" "host" "approval.operator.bg-open-wallet.test")
+  "audit" (dict "module" "audit" "host" "audit.operator.bg-open-wallet.test")
+  "incident-review" (dict "module" "incident" "host" "incident-review.operator.bg-open-wallet.test")
+  "provider-registrar" (dict "module" "provider-registrar" "host" "provider-registrar.operator.bg-open-wallet.test")
+  "rp-registrar" (dict "module" "rp-registrar" "host" "rp-registrar.operator.bg-open-wallet.test")
+-}}
+{{- $opModules := $svc.modules | default dict -}}
+{{- if ne (len $opModules) 5 -}}
+{{- fail (printf "operator-portal.modules must declare all 5 canonical SYNTHETIC_FULL_V1 isolated modules (got %d)" (len $opModules)) -}}
+{{- end -}}
+{{- range $modKey, $spec := $expectedOpModules -}}
+{{- $mod := index $opModules $modKey | default dict -}}
+{{- if or (ne ($mod.module | default "") $spec.module) (ne ($mod.host | default "") $spec.host) -}}
+{{- fail (printf "operator-portal.modules.%s must declare module=%q and host=%q (got module=%q host=%q)" $modKey $spec.module $spec.host ($mod.module | default "") ($mod.host | default "")) -}}
+{{- end -}}
+{{- end -}}
 {{- $opArgs := $svc.args | default list -}}
 {{- if not (and (has "--serve-static=true" $opArgs) (has "--tls=true" $opArgs)) -}}
 {{- fail "operator-portal requires args --serve-static=true and --tls=true" -}}
@@ -704,6 +769,25 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if eq $name "wallet-provider" -}}
+{{- if ne (int ($svc.internalPort | default 0)) 8444 -}}
+{{- fail "wallet-provider requires internalPort: 8444 for the dedicated internal HTTPS/mTLS issuer nonce listener" -}}
+{{- end -}}
+{{- if not (and $svc.tls $svc.tls.enabled) -}}
+{{- fail "wallet-provider requires tls.enabled: true for the internal HTTPS/mTLS listener on port 8444" -}}
+{{- end -}}
+{{- $wpEnv := $svc.env | default dict -}}
+{{- $wpInternalPort := tpl (toString ($wpEnv.BGOW_WP_INTERNAL_PORT | default "")) $ -}}
+{{- if or (ne $wpInternalPort "8444") (ne ($wpEnv.BGOW_WP_INTERNAL_TLS_ENABLED | default "") "true") (ne ($wpEnv.BGOW_WP_INTERNAL_TLS_CERT_FILE | default "") "/etc/bgow/tls/tls.crt") (ne ($wpEnv.BGOW_WP_INTERNAL_TLS_KEY_FILE | default "") "/etc/bgow/tls/tls.key") (ne ($wpEnv.BGOW_WP_INTERNAL_TLS_CLIENT_CA_FILE | default "") "/etc/bgow/tls/ca.crt") -}}
+{{- fail "wallet-provider requires BGOW_WP_INTERNAL_PORT=8444, BGOW_WP_INTERNAL_TLS_ENABLED=true, and /etc/bgow/tls cert/key/client-CA env vars" -}}
+{{- end -}}
+{{- $internalCallers := $svc.allowedInternalIngressServices | default list -}}
+{{- range $reqCaller := list "pid-provider" "attestation-provider" -}}
+{{- if not (has $reqCaller $internalCallers) -}}
+{{- fail (printf "wallet-provider.allowedInternalIngressServices must include %s for TCP 8444 mTLS callbacks" $reqCaller) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $name "wallet-provider") $svc.ingress $svc.ingress.exposed -}}
 {{- $wpPaths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) -}}
 {{- if not $wpPaths -}}
@@ -716,10 +800,39 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if eq $name "attestation-provider" -}}
-{{- $wpInternal := ($svc.env | default dict).BGOW_WP_INTERNAL_BASE_URL | default "" -}}
-{{- if not (hasPrefix "https://" $wpInternal) -}}
-{{- fail (printf "attestation-provider BGOW_WP_INTERNAL_BASE_URL (%q) must use https:// with mTLS workload trust (plaintext http:// is prohibited)" $wpInternal) -}}
+{{- if has $name (list "pid-provider" "attestation-provider") -}}
+{{- $issuerEnv := $svc.env | default dict -}}
+{{- $wpInternal := tpl (toString ($issuerEnv.BGOW_WP_INTERNAL_BASE_URL | default "")) $ -}}
+{{- if or (not (hasPrefix "https://" $wpInternal)) (not (hasSuffix ":8444" $wpInternal)) -}}
+{{- fail (printf "%s BGOW_WP_INTERNAL_BASE_URL (%q) must use https:// on wallet-provider internal mTLS port :8444 (plaintext http:// is prohibited)" $name $wpInternal) -}}
+{{- end -}}
+{{- if or (ne ($issuerEnv.BGOW_INTERNAL_TLS_CA_FILE | default "") "/etc/bgow/internal-tls-client/ca.crt") (ne ($issuerEnv.BGOW_INTERNAL_TLS_CERT_FILE | default "") "/etc/bgow/internal-tls-client/tls.crt") (ne ($issuerEnv.BGOW_INTERNAL_TLS_KEY_FILE | default "") "/etc/bgow/internal-tls-client/tls.key") -}}
+{{- fail (printf "%s requires BGOW_INTERNAL_TLS_CA_FILE, BGOW_INTERNAL_TLS_CERT_FILE, BGOW_INTERNAL_TLS_KEY_FILE under /etc/bgow/internal-tls-client" $name) -}}
+{{- end -}}
+{{- if not (has "BGOW_WP_ISSUER_CALLBACK_SECRET" ($svc.requiredEnv | default list)) -}}
+{{- fail (printf "%s requiredEnv must include BGOW_WP_ISSUER_CALLBACK_SECRET" $name) -}}
+{{- end -}}
+{{- $hasWp8444 := false -}}
+{{- range $et := ($svc.egressTargets | default list) -}}
+{{- if and (eq $et.service "wallet-provider") (eq (int ($et.port | default 0)) 8444) -}}
+{{- $hasWp8444 = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $hasWp8444 -}}
+{{- fail (printf "%s egressTargets must permit wallet-provider on TCP 8444" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $name "witness-service" -}}
+{{- range $wb := list "ops-keys-witness-release-operator" "ops-keys-witness-independent-review" "ops-keys-witness-audit" -}}
+{{- $hasWb := false -}}
+{{- range $et := ($svc.egressTargets | default list) -}}
+{{- if and (eq $et.service $wb) (eq (int ($et.port | default 8443)) 8443) -}}
+{{- $hasWb = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $hasWb -}}
+{{- fail (printf "witness-service egressTargets must include %s on TCP 8443" $wb) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $name "rp-registry" -}}
@@ -789,7 +902,7 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "ops-keys-witness" 8443 "wallet-unit-services" 8080 -}}
+{{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "ops-keys-witness-release-operator" 8443 "ops-keys-witness-independent-review" 8443 "ops-keys-witness-audit" 8443 "wallet-unit-services" 8080 -}}
 {{- if and (hasKey $fixedPorts $name) (ne (int $svc.port) (index $fixedPorts $name)) -}}
 {{- fail (printf "Service %s requires port %d with the current runtime" $name (index $fixedPorts $name)) -}}
 {{- end -}}
@@ -931,8 +1044,14 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- fail (printf "global.hsm.libraryPath '%s' must live under global.hsm.client.installRoot '%s'" $lib $installRoot) -}}
 {{- end -}}
 {{- $slotNames := dict -}}
+{{- $witnessBrokers := dict
+  "ops-keys-witness-release-operator" "release-operator"
+  "ops-keys-witness-independent-review" "independent-review"
+  "ops-keys-witness-audit" "audit"
+-}}
+{{- $allowedHsmBrokers := list "ops-keys" "ops-keys-witness-release-operator" "ops-keys-witness-independent-review" "ops-keys-witness-audit" -}}
 {{- range $name, $svc := .Values.services -}}
-{{- if and (not (has $name (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- if and (not (has $name $allowedHsmBrokers)) (or $svc.hsmAccess $svc.hsmSlots) -}}
 {{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $name) -}}
 {{- end -}}
 {{- if and $svc.enabled $svc.hsmAccess -}}
@@ -940,10 +1059,19 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- if not (has $cluster (list "main" "witness")) -}}
 {{- fail (printf "Service %s hsmCluster must be 'main' or 'witness' (got '%s')" $name $cluster) -}}
 {{- end -}}
-{{- if and (eq $name "ops-keys-witness") (ne $cluster "witness") (eq $provider "cloudhsm") -}}
-{{- fail "ops-keys-witness must use the independent witness HSM cluster (hsmCluster: witness) with AWS CloudHSM v2" -}}
+{{- if hasKey $witnessBrokers $name -}}
+{{- $expectedDomain := index $witnessBrokers $name -}}
+{{- if and (ne $cluster "witness") (eq $provider "cloudhsm") -}}
+{{- fail (printf "%s must use the independent witness HSM cluster (hsmCluster: witness) with AWS CloudHSM v2" $name) -}}
 {{- end -}}
-{{- if and (ne $name "ops-keys-witness") (eq $cluster "witness") -}}
+{{- $brokerDomain := ($svc.env | default dict).BGOW_BROKER_DOMAIN | default "" -}}
+{{- if ne $brokerDomain $expectedDomain -}}
+{{- fail (printf "%s must pin BGOW_BROKER_DOMAIN=%q (got %q)" $name $expectedDomain $brokerDomain) -}}
+{{- end -}}
+{{- if or (ne (len ($svc.hsmSlots | default list)) 1) (ne ((first $svc.hsmSlots).name | default "") (printf "witness-%s" $expectedDomain)) -}}
+{{- fail (printf "%s must declare exactly one hsmSlots entry named witness-%s" $name $expectedDomain) -}}
+{{- end -}}
+{{- else if eq $cluster "witness" -}}
 {{- fail (printf "Service %s may not use the independent witness HSM cluster" $name) -}}
 {{- end -}}
 {{- if eq $provider "partitioned" -}}

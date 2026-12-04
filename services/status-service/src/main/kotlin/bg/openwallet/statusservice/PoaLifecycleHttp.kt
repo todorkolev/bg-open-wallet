@@ -138,15 +138,23 @@ internal class PoaInternalLifecycle(
         requireRun(request)
         val id = request.text("association_id")
         require(decodeB64(id).size == 16)
-        val validUntil = transactions.execute {
+        val reservation = transactions.execute {
             database.sql("SELECT pg_advisory_xact_lock(164884126, 201)").map { _, _ -> true }.one().then(Mono.defer {
-                database.sql("SELECT valid_until FROM poa_lifecycle_reservation WHERE association_id=:id AND run_id=:run")
+                database.sql("SELECT valid_until, reference_json FROM poa_lifecycle_reservation WHERE association_id=:id AND run_id=:run")
                     .bind("id", id).bind("run", inputs.runId)
-                    .map { row, _ -> row.get("valid_until", Instant::class.java)!! }.one()
+                    .map { row, _ ->
+                        row.get("valid_until", Instant::class.java)!! to row.get("reference_json", ByteArray::class.java)!!
+                    }.one()
             })
         }.singleOrEmpty().block()
         return JSON.createObjectNode().apply {
-            if (validUntil == null) putNull("valid_until") else put("valid_until", validUntil.epochSecond)
+            if (reservation == null) {
+                putNull("valid_until")
+            } else {
+                put("valid_until", reservation.first.epochSecond)
+                val refs = (JSON.readTree(reservation.second) as? ObjectNode)?.get("references")
+                if (refs != null) set("references", refs)
+            }
         }
     }
 
@@ -204,8 +212,13 @@ internal class PoaInternalLifecycle(
                 val fromList = minOf(count, STATUS_ROLLOVER_ASSIGNMENTS - list.assigned)
                 allocateFromList(list.id, fromList, now).flatMap { indices ->
                     val allocated = indices.map { list.uri to it }
-                    if (fromList == count) Mono.just(allocated)
-                    else allocateCoordinates(count - fromList, now).map { allocated + it }
+                    val reachedCapacity = list.assigned + fromList == STATUS_ROLLOVER_ASSIGNMENTS
+                    if (fromList == count) {
+                        if (reachedCapacity) openPoaList(now).thenReturn(allocated)
+                        else Mono.just(allocated)
+                    } else {
+                        allocateCoordinates(count - fromList, now).map { allocated + it }
+                    }
                 }
             }
 

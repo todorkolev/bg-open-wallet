@@ -3,6 +3,13 @@ package bg.openwallet.trustpublication
 import java.io.InputStream
 import java.net.URI
 
+data class TrustRootTemplate(
+    val trustDomainId: String,
+    val rootArtifactId: String,
+    val rootLogicalKeyId: String,
+    val purposes: List<String>,
+)
+
 data class ArtifactContract(
     val artifactId: String,
     val logicalKeyId: String,
@@ -70,21 +77,41 @@ data class CanonicalTrustProfile(
     val trustRootLogicalKeyIds: Map<String, String>,
     val requiredKeyHistoryIds: Set<String>,
     val ed25519KeyHistoryIds: Set<String>,
+    val trustRootTemplates: Map<String, TrustRootTemplate>,
+    val keyArtifactIds: Map<String, List<String>>,
+    val keyPurposes: Map<String, String>,
 ) {
     init {
         require(rootCardinality == activeTrustDomainIds.size) { "bootstrap roots must derive from active templates" }
         require(activeTrustDomainIds == activeTrustDomainIds.sorted() && activeTrustDomainIds.toSet().size == rootCardinality)
         require(rootCardinality == 9) { "selected synthetic profile must contain nine active trust roots" }
         require(trustRootLogicalKeyIds.keys == activeTrustDomainIds.toSet()) { "trust root keys must match active domains" }
+        require(trustRootTemplates.keys == activeTrustDomainIds.toSet()) { "trust root templates must match active domains" }
         require(requiredKeyHistoryIds.containsAll(trustRootLogicalKeyIds.values)) { "key catalog must cover every trust root CA" }
         require(requiredKeyHistoryIds.containsAll(ed25519KeyHistoryIds) && ed25519KeyHistoryIds.isNotEmpty())
+        require(requiredKeyHistoryIds.all { it in keyArtifactIds && keyArtifactIds.getValue(it).isNotEmpty() }) {
+            "artifact bindings must cover every required asymmetric key"
+        }
         require(bootstrapLogicalKeyId in requiredKeyHistoryIds && projection.logicalKeyId in requiredKeyHistoryIds)
         require(rotationHours == 24L && finalTeardownValidityHours == 744L)
         require(jwsHeaderFields.toSet() == setOf("alg", "kid", "typ"))
         require(emptyChainValue == "0".repeat(64))
     }
 
+    fun expectedKeyArtifactIds(logicalKeyId: String): List<String>? =
+        keyArtifactIds[logicalKeyId] ?: FULL_KEY_ARTIFACT_IDS[logicalKeyId]
+
     companion object {
+        internal val FULL_KEY_ARTIFACT_IDS: Map<String, List<String>> = mapOf(
+            "browser-intermediary-request-signer" to listOf("CONTROL_REMOTE_BROWSER_INTERMEDIARY_JAR_REQUEST"),
+            "membership-credential-signer" to listOf("CREDENTIAL_DEMO_MEMBERSHIP_SD_JWT_VC"),
+            "membership-rp-a-request-signer" to listOf("CONTROL_REMOTE_MEMBERSHIP_RP_A_JAR_REQUEST"),
+            "membership-rp-b-request-signer" to listOf("CONTROL_REMOTE_MEMBERSHIP_RP_B_JAR_REQUEST"),
+            "membership-status-signer" to listOf("STATUS_DEMO_MEMBERSHIP_TOKEN_STATUS_LIST_JWT"),
+            "payment-rp-request-signer" to listOf("CONTROL_REMOTE_PAYMENT_RP_JAR_REQUEST"),
+            "provider-status-signer" to listOf("STATUS_PROVIDER_LIFECYCLE_TOKEN_STATUS_LIST_JWT"),
+        )
+
         fun load(): CanonicalTrustProfile {
             val stream = CanonicalTrustProfile::class.java.classLoader
                 .getResourceAsStream("canonical/onboarding-synthetic-v1.yaml")
@@ -126,21 +153,44 @@ private class TrustYaml(rawLines: List<String>) {
         val projectionEnvelope = section(trustAndStatus, 2, "projection_envelope")
         val activeTemplates = section(trustPayload, 4, "active_trust_domain_templates")
         val domainIds = listItemScalars(activeTemplates, 6, "trust_domain_id")
-        val trustRootLogicalKeyIds = domainIds.associateWith { domainId ->
-            scalar(itemByScalar(activeTemplates, 6, "trust_domain_id", domainId), 8, "root_logical_key_id")
+        val trustRootTemplates = domainIds.sorted().associateWith { domainId ->
+            val item = itemByScalar(activeTemplates, 6, "trust_domain_id", domainId)
+            val purposes = list(section(item, 8, "purposes"), 10)
+            require(purposes.isNotEmpty() && purposes == purposes.sorted() && purposes.size == purposes.toSet().size)
+            TrustRootTemplate(
+                trustDomainId = domainId,
+                rootArtifactId = scalar(item, 8, "root_artifact_id"),
+                rootLogicalKeyId = scalar(item, 8, "root_logical_key_id"),
+                purposes = purposes,
+            )
         }
-        val keyCatalog = section(section(lines, 0, "key_management"), 2, "key_catalog")
+        val trustRootLogicalKeyIds = trustRootTemplates.mapValues { it.value.rootLogicalKeyId }
+        val keyManagement = section(lines, 0, "key_management")
+        val keyCatalog = section(keyManagement, 2, "key_catalog")
         val catalogKeyIds = listItemScalars(keyCatalog, 4, "key_id")
         val asymmetricKeyClasses = setOf("synthetic_ca_p256", "online_signer_p256", "online_c2sp_cosigner_ed25519")
         val requiredKeyHistoryIds = LinkedHashSet<String>()
         val ed25519KeyHistoryIds = LinkedHashSet<String>()
+        val keyPurposes = LinkedHashMap<String, String>()
         catalogKeyIds.forEach { keyId ->
-            val keyClass = scalar(itemByScalar(keyCatalog, 4, "key_id", keyId), 6, "key_class")
+            val row = itemByScalar(keyCatalog, 4, "key_id", keyId)
+            val keyClass = scalar(row, 6, "key_class")
             if (keyClass in asymmetricKeyClasses) {
                 requiredKeyHistoryIds += keyId
+                keyPurposes[keyId] = scalar(row, 6, "purpose")
                 if (keyClass == "online_c2sp_cosigner_ed25519") ed25519KeyHistoryIds += keyId
             }
         }
+        val bindingsSection = section(keyManagement, 2, "artefact_key_bindings")
+        val keyArtifactAccumulator = LinkedHashMap<String, MutableSet<String>>()
+        listItemScalars(bindingsSection, 4, "artefact_id").forEach { artefactId ->
+            val bindingRow = itemByScalar(bindingsSection, 4, "artefact_id", artefactId)
+            val keyId = scalar(bindingRow, 6, "key_id")
+            if (keyId in requiredKeyHistoryIds) {
+                keyArtifactAccumulator.computeIfAbsent(keyId) { LinkedHashSet() }.add(artefactId)
+            }
+        }
+        val keyArtifactIds = keyArtifactAccumulator.mapValues { (_, values) -> values.sorted() }
         val duration = Regex("^PLANNED_ENVIRONMENT_TEARDOWN_AT_STRICTLY_MORE_THAN_([0-9]+)_HOURS_AND_NO_MORE_THAN_([0-9]+)_DAYS_AFTER_RUN_START$")
             .matchEntire(scalar(horizon, 2, "duration_rule")) ?: error("unsupported run horizon")
         val runId = Regex("^BASE64URL_NO_PADDING_EXACTLY_([0-9]+)_OS_CSPRNG_OCTETS$")
@@ -191,6 +241,7 @@ private class TrustYaml(rawLines: List<String>) {
             list(section(compact, 4, "protected_header_exact_fields"), 6), scalar(compact, 4, "alg"),
             scalar(compact, 4, "signature_encoding"), scalar(compact, 4, "high_s_signature"), scalar(compact, 4, "key_version_id_formula"),
             trustRootLogicalKeyIds, requiredKeyHistoryIds, ed25519KeyHistoryIds,
+            trustRootTemplates, keyArtifactIds, keyPurposes,
         )
     }
 

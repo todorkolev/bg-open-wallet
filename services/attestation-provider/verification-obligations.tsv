@@ -56,3 +56,5 @@ R22_ASTRA_CONVERGENCE_GUARDS	round22-astra-convergence-guards
 R23_GRANT_REPLAY_24H_RETENTION	r23-grant-replay-24h-retention
 R23_PRECOMMIT_PROOF_EXPIRY_SWEEP	r23-precommit-proof-expiry-sweep
 R23_EXACT_WIA_KA_STATUS_EXPIRY	r23-exact-wia-ka-status-expiry
+R24_ABANDONED_ALLOCATION_INTENT_PROOF_EXPIRY_SWEEP	r24-abandoned-allocation-intent-proof-expiry-sweep
+R24_ATTEST_MTLS_NONCE_CALLBACK	r24-attest-mtls-nonce-callback

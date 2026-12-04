@@ -317,6 +317,8 @@ object TestX509 {
         projectionKey: KeyPair = p256(),
         crlCheckpointStore: ReaderAccessCrlCheckpointStore = InMemoryReaderAccessCrlCheckpointStore(),
         projectionCheckpointStore: RpProjectionCheckpointStore? = null,
+        expectedGenesisDigest: String? = null,
+        rpRegistryProjectionChain: List<String> = emptyList(),
     ): ProximityReaderAccessPolicy {
         val (jws, pub) = rpRegistryProjectionJws(
             leaf = leaf,
@@ -338,6 +340,12 @@ object TestX509 {
             expiresAt = validUntil,
             projectionKey = projectionKey,
         )
+        val resolvedGenesis = expectedGenesisDigest ?: if (sequence == 0L) {
+            MessageDigest.getInstance("SHA-256").digest(jws.toByteArray(Charsets.US_ASCII))
+                .joinToString("") { "%02x".format(it) }
+        } else {
+            null
+        }
         return ProximityReaderAccessPolicy(
             accessCertificateCrlDer = crlDer,
             rpRegistryProjectionJws = jws,
@@ -350,6 +358,8 @@ object TestX509 {
             expectedIntendedUse = intendedUse,
             crlCheckpointStore = crlCheckpointStore,
             projectionCheckpointStore = projectionCheckpointStore,
+            expectedGenesisDigest = resolvedGenesis,
+            rpRegistryProjectionChain = rpRegistryProjectionChain,
         )
     }
 }

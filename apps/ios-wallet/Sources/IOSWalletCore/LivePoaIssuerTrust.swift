@@ -42,7 +42,20 @@ final class LivePoaCRLState: @unchecked Sendable {
                 if let storedDER = try store.load() {
                     if let storedMeta = try? LivePoaIssuerTrust.inspectCRLMetadata(storedDER),
                        let storedNumber = storedMeta.crlNumber {
-                        if chosenNumber == nil || LivePoaIssuerTrust.compareUnsignedBigInt(storedNumber, chosenNumber!) > 0 {
+                        if let existingNumber = chosenNumber {
+                            let cmp = LivePoaIssuerTrust.compareUnsignedBigInt(storedNumber, existingNumber)
+                            if cmp > 0 {
+                                chosenDER = storedDER
+                                chosenNumber = storedNumber
+                                chosenNext = storedMeta.nextUpdate
+                            } else if cmp == 0 {
+                                let storedDigest = try? WalletEncoding.sha256Hex(storedDER)
+                                let bundledDigest = try? WalletEncoding.sha256Hex(chosenDER)
+                                if storedDigest == nil || bundledDigest == nil || storedDigest != bundledDigest {
+                                    failed = true
+                                }
+                            }
+                        } else {
                             chosenDER = storedDER
                             chosenNumber = storedNumber
                             chosenNext = storedMeta.nextUpdate
@@ -141,6 +154,7 @@ public struct LivePoaIssuerTrust: Sendable {
             trustOrigin: normalizedOrigin,
             crlState: state
         ) { encoded, target, run, now in
+            guard let effectiveTeardown else { throw LiveWalletError.trustRequired }
             let pidSigners = Set(try pidRoots.map { try Certificate($0).spki })
             guard try roots.allSatisfy({ !pidSigners.contains(try Certificate($0).spki) })
             else { throw LiveWalletError.trustRequired }
@@ -238,12 +252,11 @@ public struct LivePoaIssuerTrust: Sendable {
               references.count == 30, try CanonicalJSON.encode(references) == CanonicalJSON.encode(receiptRefs)
         else { throw LiveWalletError.unexpectedResponse }
         _ = try LiveCredentialWire.canonicalBase64URL(associationID, bytes: 16)
+        guard let plannedTeardown else { throw LiveWalletError.trustRequired }
         let issuedAt = try Date(timeIntervalSince1970: TimeInterval(LiveCredentialWire.integer(claims["iat"])))
         let expires = try Date(timeIntervalSince1970: TimeInterval(LiveCredentialWire.integer(claims["exp"])))
-        if let plannedTeardown {
-            guard Int64(expires.timeIntervalSince1970) == Int64(plannedTeardown.timeIntervalSince1970) else {
-                throw LiveWalletError.unexpectedResponse
-            }
+        guard Int64(expires.timeIntervalSince1970) == Int64(plannedTeardown.timeIntervalSince1970) else {
+            throw LiveWalletError.unexpectedResponse
         }
         try signerHistory.requireAuthorized(runID: run, role: .poaStatus, spki: statusSigner.spkiDER, issuedAt: issuedAt)
         guard issuedAt <= now, now < expires, WalletECDSA.verifyRaw(signature,

@@ -1,4 +1,6 @@
-{{- range $serviceName, $svc := .Values.services }}
+{{- $services := dict -}}
+{{- $_ := include "bg-open-wallet.collectServices" (dict "root" . "out" $services) -}}
+{{- range $serviceName, $svc := $services }}
 {{- if $svc.enabled }}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) }}
 ---
@@ -18,6 +20,12 @@ spec:
       port: {{ int $svc.port }}
       targetPort: http
       protocol: TCP
+    {{- if $svc.internalPort }}
+    - name: internal-https
+      port: {{ int $svc.internalPort }}
+      targetPort: internal-https
+      protocol: TCP
+    {{- end }}
     {{- if $hasMetrics }}
     - name: metrics
       port: {{ int $svc.metricsPort }}

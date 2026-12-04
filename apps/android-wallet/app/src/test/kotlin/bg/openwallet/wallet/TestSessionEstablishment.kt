@@ -5,12 +5,14 @@ import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.wallet.proximity.MdocDeviceRequestParser
 import bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest
 import java.security.cert.X509Certificate
+import java.time.Instant
 
 internal fun answerTestSessionEstablishment(
     engagement: WalletOwnedMdocEngagement,
     sessionEstablishment: ByteArray,
     trustedReaderRoots: List<X509Certificate>,
     readerAccessPolicy: ProximityReaderAccessPolicy? = null,
+    now: Instant = Instant.now(),
     buildDeviceResponse: (ByteArray, ParsedMdocDeviceRequest) -> ByteArray,
 ): ByteArray = engagement.openIncomingSessionEstablishment(sessionEstablishment, null).use { incoming ->
     val transcript = incoming.session.sessionTranscript.copyOf()
@@ -19,6 +21,7 @@ internal fun answerTestSessionEstablishment(
             incoming.deviceRequest,
             transcript,
             trustedReaderRoots,
+            now = now,
             readerAccessPolicy = readerAccessPolicy,
         )
         val response = buildDeviceResponse(transcript, request)

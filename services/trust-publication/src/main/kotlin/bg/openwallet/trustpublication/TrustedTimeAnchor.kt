@@ -1,5 +1,7 @@
 package bg.openwallet.trustpublication
 
+import bg.openwallet.infra.keys.KeyBrokerRefusalException
+import bg.openwallet.infra.keys.KeyBrokerRefusalReason
 import tools.jackson.databind.node.ObjectNode
 import java.time.Clock
 import java.time.Duration
@@ -75,7 +77,13 @@ class TrustedTimeAnchorService(
             false
         }
         if (!due) return reconciled
-        val committed = engine.append(now, null, signer)
+        val committed = try {
+            engine.append(now, null, signer)
+        } catch (failure: Exception) {
+            if (!isBrokerTimeSeedMissing(failure)) throw failure
+            resubmitCurrentHeadToBroker()
+            engine.append(now, null, signer)
+        }
         deliverToBroker(committed)
         return true
     }
@@ -83,7 +91,21 @@ class TrustedTimeAnchorService(
     /** Persists the anchor for digest retrieval. Its current head is selected by the trust CAS. */
     @Synchronized fun prepareFinalAtTeardown(): ProjectionHead {
         runCatching { reconcileBrokerHead() }
-        return engine.prepareFinalAnchor(signer)
+        return try {
+            engine.prepareFinalAnchor(signer)
+        } catch (failure: Exception) {
+            if (!isBrokerTimeSeedMissing(failure)) throw failure
+            resubmitCurrentHeadToBroker()
+            engine.prepareFinalAnchor(signer)
+        }
+    }
+
+    /** Re-submits the durable current head to re-seed a restarted broker whose in-memory time anchor is absent. */
+    @Synchronized internal fun resubmitCurrentHeadToBroker() {
+        val last = engine.all().last()
+        val compact = last.compact.bytes()
+        signer.onCommittedTimeAnchor(compact.toString(Charsets.US_ASCII))
+        markAcknowledged(sha256Hex(compact))
     }
 
     private fun deliverToBroker(committed: ProjectionHead) {
@@ -122,4 +144,16 @@ class TrustedTimeAnchorService(
 
     /** Compatibility entry point with the same preparation-only behavior. */
     fun finalizeAtTeardown(): ProjectionHead = prepareFinalAtTeardown()
+}
+
+internal fun isBrokerTimeSeedMissing(failure: Throwable): Boolean {
+    var cursor: Throwable? = failure
+    val seen = HashSet<Throwable>()
+    while (cursor != null && seen.add(cursor)) {
+        if (cursor is KeyBrokerRefusalException && cursor.reason == KeyBrokerRefusalReason.UNAUTHENTICATED_TIME) {
+            return true
+        }
+        cursor = cursor.cause
+    }
+    return false
 }

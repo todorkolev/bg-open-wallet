@@ -147,26 +147,33 @@ internal data class TestEnvironment(
             val extraKeysById = extraBootstrapKeyRows.associateBy { it.text("logical_key_id") }
             val leafRows = testLeafTemplates.values.flatten().map { (artifact, keyId, purpose) ->
                 val (signer, cert) = certificates.getValue(keyId)
+                val expectedArtifacts = profile.expectedKeyArtifactIds(keyId) ?: listOf(artifact)
                 (extraKeysById[keyId]?.deepCopy() ?: keyRow(profile, signer, "CURRENT", 1, RUN_START,
-                    TEARDOWN.plus(Duration.ofDays(31)), RUN_START, TEARDOWN, listOf(artifact), purpose))
+                    TEARDOWN.plus(Duration.ofDays(31)), RUN_START, TEARDOWN.plus(Duration.ofDays(31)), expectedArtifacts, purpose))
                     .put("certificate_der_sha256", sha256Hex(cert))
             }
             val coveredIds = setOf(profile.bootstrapLogicalKeyId, profile.projection.logicalKeyId, profile.trustedTime.logicalKeyId) +
                 rootKeyRows.map { it.text("logical_key_id") } +
                 certificates.keys
-            val remainingCatalogueRows = profile.requiredKeyHistoryIds
+            val requiredIds = if (profile.executionOverlay == bg.openwallet.infra.keys.KeySelection.SYNTHETIC_FULL_V1.executionOverlay) {
+                profile.requiredKeyHistoryIds + bg.openwallet.infra.keys.KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS
+            } else {
+                profile.requiredKeyHistoryIds
+            }
+            val remainingCatalogueRows = requiredIds
                 .filter { it !in coveredIds }
                 .sorted()
                 .map { keyId ->
+                    val expectedArtifacts = requireNotNull(profile.expectedKeyArtifactIds(keyId)) { "missing canonical artifacts for $keyId" }
                     extraKeysById[keyId]?.deepCopy() ?: if (keyId in profile.ed25519KeyHistoryIds) {
                         ed25519KeyRow(profile, keyId, RUN_START, TEARDOWN.plus(Duration.ofDays(31)),
-                            RUN_START, TEARDOWN, listOf("TEST_${keyId.uppercase().replace('-', '_')}"))
+                            RUN_START, TEARDOWN.plus(Duration.ofDays(31)), expectedArtifacts)
                     } else {
                         keyRow(profile, TestSigner(keyId), "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)),
-                            RUN_START, TEARDOWN, listOf("TEST_${keyId.uppercase().replace('-', '_')}"))
+                            RUN_START, TEARDOWN.plus(Duration.ofDays(31)), expectedArtifacts)
                     }
                 }
-            val coveredPlusRemaining = coveredIds + profile.requiredKeyHistoryIds
+            val coveredPlusRemaining = coveredIds + requiredIds
             val additional = rootKeyRows + leafRows + remainingCatalogueRows +
                 extraBootstrapKeyRows.filter { it.text("logical_key_id") !in coveredPlusRemaining }
             val bootstrapHistory = keyHistory(profile, listOf(
@@ -346,17 +353,19 @@ private fun trustRootsAndRows(profile: CanonicalTrustProfile): Pair<ArrayNode, L
     val rows = mutableListOf<ObjectNode>()
     val validUntil = TEARDOWN.plus(Duration.ofDays(31))
     profile.activeTrustDomainIds.forEachIndexed { index, domain ->
-        val rootLogicalKeyId = profile.trustRootLogicalKeyIds.getValue(domain)
+        val template = profile.trustRootTemplates.getValue(domain)
+        val rootLogicalKeyId = template.rootLogicalKeyId
         val signer = TestSigner(rootLogicalKeyId)
         val rootDerDigest = "%064x".format(index + 1)
         val rootSpkiDigest = sha256Hex(signer.publicKeySpki())
-        roots.add(JSON.createObjectNode().put("trust_domain_id", domain).put("root_artifact_id", "ROOT_$domain")
+        val purposesNode = JSON.createArrayNode().also { arr -> template.purposes.forEach(arr::add) }
+        roots.add(JSON.createObjectNode().put("trust_domain_id", domain).put("root_artifact_id", template.rootArtifactId)
             .put("root_logical_key_id", rootLogicalKeyId).put("root_key_version_id", signer.keyVersionId)
             .put("root_der_sha256", rootDerDigest).put("root_spki_sha256", rootSpkiDigest)
-            .set("purposes", JSON.createArrayNode().add("VERIFY_$domain")).put("status", "CURRENT")
+            .set("purposes", purposesNode).put("status", "CURRENT")
             .put("valid_from", RUN_START.toString()).put("valid_until", validUntil.toString()))
         rows += keyRow(profile, signer, "CURRENT", 1, RUN_START, validUntil, RUN_START, validUntil,
-            listOf("ROOT_$domain"), "VERIFY_$domain")
+            profile.keyArtifactIds.getValue(rootLogicalKeyId), template.purposes.first())
             .put("certificate_der_sha256", rootDerDigest)
     }
     return roots to rows

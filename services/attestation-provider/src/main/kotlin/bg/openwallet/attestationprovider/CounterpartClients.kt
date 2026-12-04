@@ -205,6 +205,25 @@ internal class HttpStatusLifecycleCounterpart(
         return if (validity.isNull) null else validity.requireEpochInstant(FailureReason.STATUS_UNAVAILABLE)
     }
 
+    override fun findAllocationReferences(runId: String, associationId: String): List<StatusReference>? {
+        val body = JSON.createObjectNode().put("association_id", associationId).put("run_id", runId)
+        val response = postJson(client, resolveSubpath(baseUri, "allocations/lookup"), bearerToken, body)
+        val rows = response["references"] as? ArrayNode ?: return null
+        return try {
+            (0 until rows.size()).map { i ->
+                val row = rows[i] as? ObjectNode ?: throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+                StatusReference(
+                    ordinal = row["credential_ordinal"].requireInt(FailureReason.STATUS_UNAVAILABLE),
+                    uri = row["list_uri"].requireText(FailureReason.STATUS_UNAVAILABLE),
+                    index = row["status_index"].requireInt(FailureReason.STATUS_UNAVAILABLE),
+                    validUntil = row["credential_valid_until"].requireEpochInstant(FailureReason.STATUS_UNAVAILABLE),
+                )
+            }
+        } catch (_: ProtocolFailure) {
+            throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        }
+    }
+
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
         val body = JSON.createObjectNode()
             .put("association_id", associationId)

@@ -145,6 +145,11 @@ class WalletProviderService(
             it.statusSigner.validateAt(clock.instant())
             it.readers.values.forEach { reader -> reader.validateAt(clock.instant()) }
         }
+        try {
+            (statusCandidates as? WalletStatusLayout)?.ensureGenesisLayouts(config.wiaStatusUri, config.kaStatusUri)
+        } catch (_: java.sql.SQLException) {
+            // Database may not yet be reachable at process boot; readiness stays false until genesis layouts succeed.
+        }
     }
 
     private fun verifierProvisioning(): VerifierWalletProvisioning {
@@ -1371,7 +1376,12 @@ class WalletProviderService(
 
     fun ready(): Boolean {
         val probes = listOf(
-            ReadinessProbe(repositoryReadinessInFlight) { repository.ping() },
+            ReadinessProbe(repositoryReadinessInFlight) {
+                repository.ping() && runCatching {
+                    (statusCandidates as? WalletStatusLayout)?.ensureGenesisLayouts(config.wiaStatusUri, config.kaStatusUri)
+                    true
+                }.getOrDefault(false)
+            },
             ReadinessProbe(keyReadinessInFlight) { keys.ready() },
         )
         val results = AtomicReferenceArray<Boolean>(probes.size)

@@ -1,6 +1,7 @@
 package bg.openwallet.trustpublication
 
 import bg.openwallet.infra.keys.KeyCatalogue
+import bg.openwallet.infra.keys.KeySelection
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -86,15 +87,18 @@ class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
             val row = roots[index] as? ObjectNode ?: invalid()
             if (row.propertyNames().toSet() != profile.trustRootFields.toSet()) invalid()
             val domainId = row.text("trust_domain_id")
+            val template = profile.trustRootTemplates[domainId] ?: invalid()
             val rootLogicalKeyId = row.text("root_logical_key_id")
-            if (profile.trustRootLogicalKeyIds[domainId] != rootLogicalKeyId) invalid()
+            if (row.text("root_artifact_id") != template.rootArtifactId ||
+                rootLogicalKeyId != template.rootLogicalKeyId
+            ) invalid()
             listOf("root_der_sha256", "root_spki_sha256").forEach { if (!row.text(it).matches(Regex("^[0-9a-f]{64}$"))) invalid() }
             val expectedRootVersion = "$rootLogicalKeyId.${B64.encodeToString(hexToBytes(row.text("root_spki_sha256")))}"
             if (row.text("root_key_version_id") != expectedRootVersion) invalid()
             if (row.text("status") != "CURRENT" || !row.instant("valid_from").isBefore(row.instant("valid_until"))) invalid()
             val purposes = row["purposes"] as? ArrayNode ?: invalid()
             val values = (0 until purposes.size()).map { purposes[it].takeIf(JsonNode::isString)?.asString() ?: invalid() }
-            if (values.isEmpty() || values != values.sorted() || values.size != values.toSet().size) invalid()
+            if (values != template.purposes) invalid()
             if (byRootLogicalKeyId.put(rootLogicalKeyId, row) != null) invalid()
             domainId
         }
@@ -109,41 +113,48 @@ class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
         bootstrapVersion: String,
     ) {
         if (history.isEmpty) invalid()
-        var prior: Pair<String, Long>? = null
+        var lastLogical = ""
+        val seen = LinkedHashMap<String, ObjectNode>(history.size())
         val rows = (0 until history.size()).map { index ->
             val row = history[index] as? ObjectNode ?: invalid()
             if (row.propertyNames().toSet() != profile.keyHistoryFields.toSet()) invalid()
+            if (row.text("state") != "CURRENT") invalid()
             val logical = row.text("logical_key_id")
+            if (logical <= lastLogical || seen.put(logical, row) != null) invalid()
+            lastLogical = logical
             val sequence = row["activation_sequence"]?.takeIf(JsonNode::isIntegralNumber)?.asLong() ?: invalid()
-            val ordering = logical to sequence
-            if (prior?.let { it.first > logical || it.first == logical && it.second >= sequence } == true) invalid()
-            prior = ordering
+            if (sequence != 1L) invalid()
             val artifacts = row["artifact_ids"] as? ArrayNode ?: invalid()
             val artifactValues = (0 until artifacts.size()).map { artifacts[it].takeIf(JsonNode::isString)?.asString() ?: invalid() }
-            if (artifactValues.isEmpty() || artifactValues != artifactValues.sorted() || artifactValues.size != artifactValues.toSet().size) invalid()
+            val expectedArtifacts = profile.expectedKeyArtifactIds(logical) ?: invalid()
+            if (artifactValues.isEmpty() || artifactValues != artifactValues.sorted() ||
+                artifactValues.size != artifactValues.toSet().size || artifactValues != expectedArtifacts
+            ) invalid()
             val jwk = row["public_jwk"] as? ObjectNode ?: invalid()
             val expectedKty = if (logical in profile.ed25519KeyHistoryIds) "OKP" else "EC"
             if (jwk.text("kty") != expectedKty) invalid()
             val jwkSpki = verifyJwk(jwk)
+            val validFrom = row.instant("valid_from")
+            val validUntil = row.instant("valid_until")
+            val signingNotBefore = row.instant("signing_not_before")
+            val signingNotAfter = row.instant("signing_not_after")
             if (!row.text("spki_sha256").matches(Regex("^[0-9a-f]{64}$")) ||
                 row.text("spki_sha256") != sha256Hex(jwkSpki) ||
                 row.text("certificate_der_sha256") != "NONE" && !row.text("certificate_der_sha256").matches(Regex("^[0-9a-f]{64}$")) ||
-                !row.instant("valid_from").isBefore(row.instant("valid_until")) ||
-                !row.instant("signing_not_before").isBefore(row.instant("signing_not_after")) ||
-                row.instant("signing_not_before") < row.instant("valid_from") ||
-                row.instant("signing_not_after") > row.instant("valid_until") ||
-                row.text("state") !in setOf("CURRENT", "NEXT", "RETIRED_VALIDATION_ONLY", "REVOKED")
+                !validFrom.isBefore(validUntil) ||
+                signingNotBefore != validFrom ||
+                signingNotAfter != validUntil
             ) invalid()
             row
         }
-        val grouped = rows.groupBy { it.text("logical_key_id") }
-        if (grouped.any { (_, values) -> values.count { it.text("state") == "CURRENT" } != 1 || values.any { it.text("state") == "NEXT" } }) invalid()
-        val allowedAdditional = KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS.toSet()
-        if (!grouped.keys.containsAll(profile.requiredKeyHistoryIds) ||
-            (grouped.keys - profile.requiredKeyHistoryIds).any { it !in allowedAdditional }
-        ) invalid()
+        val expectedCatalogue = if (profile.executionOverlay == KeySelection.SYNTHETIC_FULL_V1.executionOverlay) {
+            profile.requiredKeyHistoryIds + KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS
+        } else {
+            profile.requiredKeyHistoryIds
+        }
+        if (seen.keys != expectedCatalogue) invalid()
         for ((rootLogicalKeyId, rootRow) in verifiedRoots) {
-            val keyRow = grouped[rootLogicalKeyId]?.singleOrNull { it.text("state") == "CURRENT" } ?: invalid()
+            val keyRow = seen[rootLogicalKeyId] ?: invalid()
             if (keyRow.text("key_version_id") != rootRow.text("root_key_version_id") ||
                 keyRow.text("spki_sha256") != rootRow.text("root_spki_sha256") ||
                 keyRow.text("certificate_der_sha256") != rootRow.text("root_der_sha256") ||
@@ -151,10 +162,10 @@ class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
                 keyRow.text("valid_until") != rootRow.text("valid_until")
             ) invalid()
         }
-        val projectionRows = grouped[profile.projection.logicalKeyId] ?: invalid()
-        if (projectionRows.singleOrNull { it.text("state") == "CURRENT" }?.text("key_version_id") != initialProjectionVersion) invalid()
-        val bootstrapRows = grouped[profile.bootstrapLogicalKeyId] ?: invalid()
-        if (bootstrapRows.singleOrNull { it.text("state") == "CURRENT" }?.text("key_version_id") != bootstrapVersion) invalid()
+        val projectionRow = seen[profile.projection.logicalKeyId] ?: invalid()
+        if (projectionRow.text("key_version_id") != initialProjectionVersion) invalid()
+        val bootstrapRow = seen[profile.bootstrapLogicalKeyId] ?: invalid()
+        if (bootstrapRow.text("key_version_id") != bootstrapVersion) invalid()
         rows.forEach { row ->
             val expected = "${row.text("logical_key_id")}.${B64.encodeToString(hexToBytes(row.text("spki_sha256")))}"
             if (row.text("key_version_id") != expected) invalid()

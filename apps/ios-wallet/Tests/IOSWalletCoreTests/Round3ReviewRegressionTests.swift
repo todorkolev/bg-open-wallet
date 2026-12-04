@@ -105,7 +105,7 @@ private func round3Instance(_ id: String, _ issuerSigned: Data) -> SingleUsePidI
 @MainActor
 private func round3Model(_ pool: PidBatchPool, roots: [Data], policy: ProximityReaderAccessPolicy? = nil) throws -> WalletViewModel {
     let gateway = try SyntheticDemoGateway()
-    return WalletViewModel(demo: gateway, live: gateway, locale: .en, pidBatchPool: pool,
+    return WalletViewModel(demo: gateway, live: gateway, locale: .en, trustedTime: Date.init, pidBatchPool: pool,
                            readerTrustRoots: roots, readerAccessPolicy: policy)
 }
 

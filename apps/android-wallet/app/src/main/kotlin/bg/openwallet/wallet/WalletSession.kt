@@ -43,6 +43,15 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     val trustStore: bg.openwallet.wallet.trust.WalletTrustStore by lazy {
         bg.openwallet.wallet.trust.WalletTrustStore.android(application)
     }
+    /** Accepted signed-UTC + OS monotonic trusted-time state machine (`synthetic-trusted-time-v1`). */
+    internal val walletTrustedTime: WalletTrustedTime? by lazy {
+        WalletTrustedTime.fromRelease(BuildConfig.TRUSTED_TIME_PINS, android.os.SystemClock::elapsedRealtime)
+    }
+    internal var trustedTimeOverride: (() -> Instant?)? = null
+
+    /** Returns accepted signed+monotonic trusted time, or `null` fail-closed (never system wall-clock). */
+    fun trustedTimeNow(): Instant? = trustedTimeOverride?.invoke() ?: walletTrustedTime?.now()
+
     var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
         private set
 
@@ -153,7 +162,12 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         rights.reset()
     }
 
-    private val factory = WalletGatewayFactory(application, signingPrompt)
+    private val factory = WalletGatewayFactory(
+        application = application,
+        prompt = signingPrompt,
+        trustedTimeClientProvider = { walletTrustedTime },
+        trustedTimeNowProvider = ::trustedTimeNow,
+    )
     val physicalKeyLane = factory.physicalKeyLane
 
     init {
@@ -223,6 +237,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                 return existing
             }
             liveGateway = created
+            (created as? LiveWalletHttpGateway)?.startPoaReplenishmentScheduler(viewModelScope)
             return created
         }
     }

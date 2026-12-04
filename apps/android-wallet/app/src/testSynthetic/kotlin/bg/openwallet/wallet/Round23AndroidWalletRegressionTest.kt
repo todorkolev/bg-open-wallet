@@ -127,7 +127,10 @@ class Round23AndroidWalletRegressionTest {
         val (rpJws, projPub) = TestX509.rpRegistryProjectionJws(readerLeaf, crl2, now, runId = runId)
         store.importReaderAccessState(crl2, rpJws, listOf(projPub))
 
-        val provisioned = store.proximityReaderAccessPolicy(runId)
+        val provisioned = store.proximityReaderAccessPolicy(
+            runId,
+            expectedGenesisDigest = LivePidPairActivation.sha256Hex(rpJws.toByteArray(Charsets.US_ASCII)),
+        )
         assertTrue(
             MdocDeviceRequestVerifier.parse(signedRequest, transcript, listOf(rpRoot), now = now, readerAccessPolicy = provisioned).readerAuthVerified,
         )

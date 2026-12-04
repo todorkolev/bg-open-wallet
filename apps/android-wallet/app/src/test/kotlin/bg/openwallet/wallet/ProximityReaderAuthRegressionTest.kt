@@ -54,6 +54,7 @@ class ProximityReaderAuthRegressionTest {
                 sendOverTransport = { sent += it.copyOf(); true },
                 requestGate = requestGate,
                 onAwaitingConsent = { consentShown = true },
+                trustedTime = { java.time.Instant.now() },
                 readerAccessPolicy = policy,
             )
         }
@@ -65,6 +66,7 @@ class ProximityReaderAuthRegressionTest {
             controller.receiveIncomingSessionEstablishment(
                 reader.establishment(reader.signedRequest(pki)),
                 trustedReaderRoots = roots,
+                trustedTime = { java.time.Instant.now() },
                 readerAccessPolicy = policy,
             )
         }.isFailure)
@@ -164,6 +166,7 @@ class ProximityReaderAuthRegressionTest {
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         val pool = PidBatchPool(lowWaterMark = 1)
@@ -195,6 +198,7 @@ class ProximityReaderAuthRegressionTest {
             reader.establishment(reader.signedRequest(pki)),
             trustedReaderRoots = listOf(pki.root),
             sendOverTransport = { sent += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         assertTrue(controller.refusePendingPresentation(MdocRefusalReason.SCREEN_LOCK_REQUIRED))

@@ -102,6 +102,14 @@ internal class HttpContractHarness(
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
             application.beanFactory.registerSingleton("canonicalEndpointHeaderFilter", CanonicalEndpointHeaderFilter())
+            application.beanFactory.registerSingleton(
+                "contractHarnessH2Customizer",
+                org.springframework.boot.web.server.WebServerFactoryCustomizer<org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory> { factory ->
+                    factory.addServerCustomizers(org.springframework.boot.reactor.netty.NettyServerCustomizer { httpServer ->
+                        installPidH2HeaderOrderRecorder(httpServer)
+                    })
+                },
+            )
             // A hostile singleton-shaped decoy proves composition tokens ignore manually
             // registered instances and require Spring-processed bean definitions.
             application.beanFactory.registerSingleton("manualCompositionDecoy", PidProviderApplication())
@@ -116,6 +124,7 @@ internal class HttpContractHarness(
     private val startedServerPort = (context as ReactiveWebServerApplicationContext).webServer?.port
         ?.also { check(context.isActive && it > 0) { "the HTTP composition did not start" } }
         ?: error("the HTTP composition has no started web server")
+    internal val localPort: Int get() = startedServerPort
 
     val bootedCompositionRoot: String = context.getBeanNamesForAnnotation(EnableAutoConfiguration::class.java)
         .filter { context.beanFactory.containsBeanDefinition(it) && context.beanFactory.containsSingleton(it) }

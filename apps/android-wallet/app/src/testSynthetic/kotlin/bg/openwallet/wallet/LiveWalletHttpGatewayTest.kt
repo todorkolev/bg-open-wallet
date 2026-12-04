@@ -96,9 +96,14 @@ class LiveWalletHttpGatewayTest {
                 ),
             ))
 
+        var onMetadataFetch: (() -> Unit)? = null
+
         fun deferredIssuance(offer: ByteArray = json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN))) {
             var requests = 0
-            route("/.well-known/openid-credential-issuer/membership") { respond(it, 200, issuerMetadata()) }
+            route("/.well-known/openid-credential-issuer/membership") {
+                onMetadataFetch?.invoke()
+                respond(it, 200, issuerMetadata())
+            }
             route("/membership/credential-offer") {
                 respond(it, 200, offer)
             }
@@ -517,6 +522,29 @@ class LiveWalletHttpGatewayTest {
             assertEquals(FullIssue.INVALID_ISSUANCE_MODE, (refusal as FullRefusal).issue)
             assertTrue(runtime.journal().entries().isEmpty())
             assertEquals(0, polls)
+        }
+    }
+
+    @Test
+    fun round24Finding21_deferredMembershipReChecks900SecondDeadlineAfterMetadataFetchBeforeSendingPost() = runBlocking {
+        Services().use { runtime ->
+            runtime.deferredIssuance()
+            val authorization = MembershipAuthorization(runtime.clock)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            // Advance close to the 900s deadline so the initial check passes, then cross the deadline during metadata fetch!
+            runtime.clock.now = runtime.clock.now.plusSeconds(895)
+            var collectPosts = 0
+            runtime.onMetadataFetch = {
+                runtime.clock.now = runtime.clock.now.plusSeconds(10)
+            }
+            runtime.route("/membership/collect") {
+                collectPosts++
+                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to MembershipAuthorization.credential(0))))))
+            }
+            val refusal = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.REQUEST_EXPIRED, (refusal as FullRefusal).issue)
+            assertEquals("Must never transmit deferred POST after 900s deadline crossed during metadata fetch", 0, collectPosts)
+            assertTrue("Expired pending deferred transaction must be terminalized", runtime.journal().entries().isEmpty())
         }
     }
 

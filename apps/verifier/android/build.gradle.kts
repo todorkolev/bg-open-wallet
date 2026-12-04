@@ -4,7 +4,11 @@ import com.google.gson.stream.JsonToken
 import java.io.File
 import java.io.InputStreamReader
 import java.net.URI
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.cert.CertificateFactory
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
 plugins {
@@ -69,7 +73,8 @@ androidComponents {
             sourcePath.set(trustAnchorsDir)
             packagePath.set("bg/openwallet/verifier/proximity")
             fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", VERIFIER_STATUS_BUNDLE,
-                "poa-verifier-trust.json", "poa-document-signer-crl.b64", "verifier-trusted-time.json"))
+                "poa-verifier-trust.json", "poa-document-signer-crl.b64", "verifier-trusted-time.json",
+                "rp-access-crl.b64", "rp-registry-projection.jws", "rp-projection-signers.base64"))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
         }
         variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)
@@ -225,13 +230,24 @@ abstract class ProvisionTrustAssets : DefaultTask() {
             val bytes = file.readBytes()
             require(name != "status-lists.jws" || !bytes.hasUtf8Bom()) { "$name must not start with a UTF-8 BOM" }
             val text = bytes.toString(Charsets.US_ASCII)
-            if (name.endsWith(".base64")) {
+            if (name == "rp-projection-signers.base64") {
+                val keyFactory = KeyFactory.getInstance("EC")
+                val keys = text.lineSequence().map { line -> line.filterNot(Char::isWhitespace) }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .map { keyFactory.generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(it))) }
+                    .toList()
+                require(keys.isNotEmpty()) { "$name contains no EC SPKI public keys" }
+            } else if (name.endsWith(".base64")) {
                 val factory = CertificateFactory.getInstance("X.509")
                 val certificates = text.lineSequence().map { line -> line.filterNot(Char::isWhitespace) }
                     .filter { it.isNotEmpty() && !it.startsWith("#") }
                     .map { factory.generateCertificate(Base64.getDecoder().decode(it).inputStream()) }
                     .toList()
                 require(certificates.isNotEmpty()) { "$name contains no certificates" }
+            } else if (name.endsWith(".b64")) {
+                val crlDer = Base64.getDecoder().decode(text.filterNot(Char::isWhitespace))
+                require(crlDer.isNotEmpty()) { "$name is empty" }
+                CertificateFactory.getInstance("X.509").generateCRL(crlDer.inputStream())
             } else if (name == "status-lists.jws") {
                 val snapshots = text.trim().lineSequence().map(String::trim).toList()
                 require(snapshots.size in 1..32) { "$name must contain at most 32 snapshots" }
@@ -328,6 +344,25 @@ abstract class VerifyStatusBundleProvisioning : DefaultTask() {
         statusBundle.appendText(" ")
         check(runCatching { ProvisionTrustAssets.validate(statusBundle.name, statusBundle) }
             .exceptionOrNull()?.message == "status-lists.jws exceeds the trust asset size limit")
+
+        // Finding #2: validate all 3 ReaderAuth packaged resources (rp-registry-projection.jws, rp-projection-signers.base64, rp-access-crl.b64).
+        val rpProjection = File(temporaryDir, "rp-registry-projection.jws")
+        rpProjection.writeText(first)
+        ProvisionTrustAssets.validate(rpProjection.name, rpProjection)
+
+        val keyPair = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        val rpSigners = File(temporaryDir, "rp-projection-signers.base64")
+        rpSigners.writeText(Base64.getEncoder().encodeToString(keyPair.public.encoded) + "\n")
+        ProvisionTrustAssets.validate(rpSigners.name, rpSigners)
+        val emptySigners = File(temporaryDir, "rp-projection-signers.base64")
+        emptySigners.writeText("# empty\n")
+        check(runCatching { ProvisionTrustAssets.validate(emptySigners.name, emptySigners) }.isFailure)
+
+        val badCrl = File(temporaryDir, "rp-access-crl.b64")
+        badCrl.writeText(Base64.getEncoder().encodeToString(byteArrayOf(0x30, 0x00)))
+        check(runCatching { ProvisionTrustAssets.validate(badCrl.name, badCrl) }.isFailure)
     }
 }
 

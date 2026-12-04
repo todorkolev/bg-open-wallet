@@ -1265,6 +1265,10 @@ private fun LifecycleRejected.stableCode(): String = when (reason) {
 }
 
 private const val WALLET_ATTESTATION_AUTHORITY = "https://wallet-provider.bg-open-wallet.test"
+internal val WALLET_ATTESTATION_H2_HEADERS = listOf(
+    ":method", ":scheme", ":authority", ":path",
+    "wallet-unit-authorization", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
+)
 private val WALLET_ATTESTATION_HEADERS = listOf(
     "host", "wallet-unit-authorization", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
 )

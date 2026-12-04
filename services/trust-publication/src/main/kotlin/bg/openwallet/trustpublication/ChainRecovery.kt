@@ -378,7 +378,8 @@ internal class ChainPageVerifier(
         if (predecessor.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
             successor.instant("signing_not_after") <= cutover ||
             successor.instant("signing_not_after") != context.teardown ||
-            successor.instant("valid_until") < finalValidity ||
+            successor.instant("valid_from") != context.runStart ||
+            successor.instant("valid_until") != finalValidity ||
             kid != signer.text("key_version_id") || issued < signer.instant("signing_not_before") ||
             issued > signer.instant("signing_not_after") ||
             issued != context.teardown && issued == signer.instant("signing_not_after") ||

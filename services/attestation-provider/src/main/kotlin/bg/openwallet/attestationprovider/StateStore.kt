@@ -590,6 +590,21 @@ internal class AttestationStateStore(
         }.map(BatchRecord::copySafe)
     }
 
+    @Synchronized fun expiredAllocationIntents(now: Instant, dpopJkt: String? = null): List<AllocationIntent> = withLockedState {
+        allocationIntents.values.filter { intent ->
+            (dpopJkt == null || intent.dpopJkt == dpopJkt) &&
+                intent.grantExpiresAt != null && !now.isBefore(intent.grantExpiresAt)
+        }.map(AllocationIntent::copy)
+    }
+
+    @Synchronized fun removeAllocationIntent(grantJti: String): Boolean = mutate(JournalWrite.SETTLEMENT) {
+        if (!allocationIntents.containsKey(grantJti)) return@mutate false
+        val staged = LinkedHashMap(allocationIntents).apply { remove(grantJti) }
+        persistUnlocked(allocationIntentRows = staged.values)
+        allocationIntents.remove(grantJti)
+        true
+    }
+
     @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = mutate(JournalWrite.SETTLEMENT, reuseLoaded = true) {
         purgeExpiredReplayMarkersUnlocked(now)
         purgeRawUnlocked { it.phase == BatchPhase.COMMITTED && now >= it.recoveryDeadline() && !isUnclaimed(it) }
@@ -673,7 +688,7 @@ internal class AttestationStateStore(
             batchValidUntil = updatedValidity,
             generationId = updatedGeneration,
             dpopJkt = existing.dpopJkt ?: intent.dpopJkt,
-            grantExpiresAt = existing.grantExpiresAt ?: intent.grantExpiresAt,
+            grantExpiresAt = listOfNotNull(existing.grantExpiresAt, intent.grantExpiresAt).minOrNull(),
         )
         if (updated != existing) {
             val nextLastGeneration = maxOf(lastGenerationId, updatedGeneration)
@@ -849,11 +864,37 @@ internal class AttestationStateStore(
     }
 
     private fun purgeExpiredReplayMarkersUnlocked(now: Instant): Int {
-        val staged = purgeExpiredReplayMarkersStaged(now) ?: return 0
+        val stagedBatches = purgeExpiredReplayMarkersStaged(now)
+        val liveNonces = nonces.filterTo(linkedMapOf()) { now.isBefore(it.value.expiresAt) }
+        val liveDpop = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
+        val liveExtendedTokens = extendedTokenUses.filterTo(linkedMapOf()) { now.isBefore(it.value) }
+        val noncesChanged = liveNonces.size != nonces.size
+        val dpopChanged = liveDpop.size != dpopReplay.size
+        val extendedChanged = liveExtendedTokens.size != extendedTokenUses.size
+        if (stagedBatches == null && !noncesChanged && !dpopChanged && !extendedChanged) return 0
         val count = batches.values.count { it.hasReplayMarkers && it.isReplayMarkerExpired(now) }
-        persistUnlocked(batchRowsMap = staged)
-        batches.clear()
-        batches.putAll(staged)
+        persistUnlocked(
+            nonceRows = liveNonces.values,
+            dpopReplayRows = liveDpop,
+            batchRowsMap = stagedBatches ?: batches,
+            extendedTokenRows = liveExtendedTokens,
+        )
+        if (noncesChanged) {
+            nonces.clear()
+            nonces.putAll(liveNonces)
+        }
+        if (dpopChanged) {
+            dpopReplay.clear()
+            dpopReplay.putAll(liveDpop)
+        }
+        if (extendedChanged) {
+            extendedTokenUses.clear()
+            extendedTokenUses.putAll(liveExtendedTokens)
+        }
+        if (stagedBatches != null) {
+            batches.clear()
+            batches.putAll(stagedBatches)
+        }
         return count
     }
 

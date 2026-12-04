@@ -138,7 +138,7 @@ internal fun poaLifecycleHttpProof(
     val lifecycle = PoaInternalLifecycle(inputs, StatusStateStore(repository, seal), repository, database, transactions, database, lifecycleSigner, seal)
     val publicHttp = PoaPublicHttp(inputs, repository, database, transactions, seal, releaseDelay = Duration.ZERO)
     val routes = poaLifecycleRouter(PoaLifecycleHttp(bearer, lifecycle)).andOther(poaPublicRouter(publicHttp))
-    val server = HttpServer.create().host("127.0.0.1").port(0)
+    val server = installStatusH2HeaderOrderRecorder(HttpServer.create().host("127.0.0.1").port(0))
         .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(routes))).bindNow()
     try {
         HttpClient.newHttpClient().use { client ->
@@ -643,6 +643,172 @@ internal fun poaLifecycleHttpProof(
             }.one().block()
             check(committedBindingState == ("COMMITTED" to true)) {
                 "binding must transition to COMMITTED after successful cascade, got $committedBindingState"
+            }
+
+            // --- R24 #4: REAL HTTP/2 (h2c) wire test proving swapped pseudo-header order is rejected & canonical succeeds ---
+            run {
+                fun encodeNeverIndexed(headers: List<Pair<String, String>>): ByteArray {
+                    val out = java.io.ByteArrayOutputStream()
+                    for ((name, value) in headers) {
+                        out.write(0x10)
+                        fun writeStr(s: String) {
+                            val bytes = s.toByteArray(Charsets.US_ASCII)
+                            if (bytes.size < 127) out.write(bytes.size) else {
+                                out.write(127)
+                                var rem = bytes.size - 127
+                                while (rem >= 128) { out.write((rem and 0x7f) or 0x80); rem = rem ushr 7 }
+                                out.write(rem)
+                            }
+                            out.write(bytes)
+                        }
+                        writeStr(name); writeStr(value)
+                    }
+                    return out.toByteArray()
+                }
+                fun writeFrame(out: java.io.OutputStream, type: Int, flags: Int, stream: Int, payload: ByteArray) {
+                    out.write(byteArrayOf(
+                        ((payload.size ushr 16) and 0xff).toByte(),
+                        ((payload.size ushr 8) and 0xff).toByte(),
+                        (payload.size and 0xff).toByte(),
+                        type.toByte(), flags.toByte(),
+                        ((stream ushr 24) and 0x7f).toByte(), ((stream ushr 16) and 0xff).toByte(),
+                        ((stream ushr 8) and 0xff).toByte(), (stream and 0xff).toByte(),
+                    ))
+                    out.write(payload)
+                }
+                fun sendH2cRetire(pseudoHeaders: List<Pair<String, String>>, dpopProof: String): Pair<Int, ByteArray> {
+                    val regular = listOf(
+                        "authorization" to "DPoP $gen3CommittedReceipt",
+                        "dpop" to dpopProof,
+                        "content-type" to POA_RETIREMENT_REQUEST_CONTENT_TYPE,
+                        "content-encoding" to "bgow-pad-v1",
+                        "accept-encoding" to "bgow-pad-v1",
+                        "content-length" to gen2RetireBody.size.toString(),
+                        "cache-control" to "no-store",
+                    )
+                    java.net.Socket("127.0.0.1", server.port()).use { sock ->
+                        sock.soTimeout = 10_000
+                        val out = java.io.BufferedOutputStream(sock.getOutputStream())
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        out.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        writeFrame(out, 4, 0, 0, byteArrayOf(0, 1, 0, 0, 0, 0))
+                        writeFrame(out, 1, 4, 1, encodeNeverIndexed(pseudoHeaders + regular))
+                        var off = 0
+                        while (off < gen2RetireBody.size) {
+                            val chunk = minOf(16_384, gen2RetireBody.size - off)
+                            val end = off + chunk == gen2RetireBody.size
+                            writeFrame(out, 0, if (end) 1 else 0, 1, gen2RetireBody.copyOfRange(off, off + chunk))
+                            off += chunk
+                        }
+                        out.flush()
+                        var status = -1
+                        val respBody = java.io.ByteArrayOutputStream()
+                        while (true) {
+                            val hdr = ByteArray(9)
+                            var r = 0
+                            while (r < 9) { val n = inp.read(hdr, r, 9 - r); check(n >= 0); r += n }
+                            val len = ((hdr[0].toInt() and 0xff) shl 16) or ((hdr[1].toInt() and 0xff) shl 8) or (hdr[2].toInt() and 0xff)
+                            val type = hdr[3].toInt() and 0xff
+                            val flags = hdr[4].toInt() and 0xff
+                            val payload = ByteArray(len)
+                            var pr = 0
+                            while (pr < len) { val n = inp.read(payload, pr, len - pr); check(n >= 0); pr += n }
+                            when (type) {
+                                4 -> if (flags and 1 == 0) { writeFrame(out, 4, 1, 0, ByteArray(0)); out.flush() }
+                                1 -> {
+                                    val decoded = io.netty.handler.codec.http2.DefaultHttp2HeadersDecoder(false)
+                                        .decodeHeaders(1, io.netty.buffer.Unpooled.wrappedBuffer(payload))
+                                    status = decoded.status().toString().toInt()
+                                }
+                                0 -> {
+                                    respBody.write(payload)
+                                    if (flags and 1 != 0) return status to respBody.toByteArray()
+                                }
+                            }
+                        }
+                    }
+                }
+                val retirePath = "/proof-of-age/v1/$runId/prior-generation-retirements"
+                val (swappedStatus, swappedBody) = sendH2cRetire(
+                    listOf(":method" to "POST", ":scheme" to "https", ":path" to retirePath, ":authority" to "status.bg-open-wallet.test"),
+                    signDpop(familyKey, gen3CommittedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond),
+                )
+                check(swappedStatus == 400 && swappedBody.size == POA_RETIREMENT_PADDED_BYTES) {
+                    "Swapped HTTP/2 pseudo-header order on PoA retirement must return padded 400, got $swappedStatus (${swappedBody.size} bytes)"
+                }
+                val (okStatus, okBody) = sendH2cRetire(
+                    listOf(":method" to "POST", ":scheme" to "https", ":authority" to "status.bg-open-wallet.test", ":path" to retirePath),
+                    signDpop(familyKey, gen3CommittedReceipt, retireEndpoint, newAssociationId(), clock.instant().epochSecond),
+                )
+                check(okStatus == 200 && okBody.size == POA_RETIREMENT_PADDED_BYTES) {
+                    "Canonical HTTP/2 pseudo-header order on PoA retirement must return padded 200, got $okStatus (${okBody.size} bytes)"
+                }
+                println("PROOF R24-#4 status_poa_h2_pseudo_header_order swapped=400 canonical=200")
+            }
+
+            // --- R24 #13: 30-item PoA batch landing EXACTLY on index 9,216 seals list-1 AND opens/links list-2 in SAME transaction ---
+            run {
+                val rolloverRunId = newAssociationId()
+                val rolloverInputs = inputs.copy(runId = rolloverRunId)
+                val rolloverLifecycle = PoaInternalLifecycle(rolloverInputs, StatusStateStore(repository, seal), repository, database, transactions, database, lifecycleSigner, seal)
+                val rolloverServer = HttpServer.create().host("127.0.0.1").port(0)
+                    .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(poaLifecycleRouter(PoaLifecycleHttp(bearer, rolloverLifecycle))))).bindNow()
+                try {
+                    fun postRollover(path: String, node: ObjectNode): ObjectNode {
+                        val req = HttpRequest.newBuilder(URI("http://127.0.0.1:${rolloverServer.port()}$POA_LIFECYCLE_PATH/$path"))
+                            .header("Content-Type", "application/json").header("Accept", "application/json")
+                            .header("Authorization", "Bearer $bearer")
+                            .POST(HttpRequest.BodyPublishers.ofByteArray(Jcs.encode(node))).build()
+                        val resp = client.send(req, HttpResponse.BodyHandlers.ofByteArray())
+                        check(resp.statusCode() == 200) { "rollover $path failed: ${resp.statusCode()} ${String(resp.body())}" }
+                        return JSON.readTree(resp.body()) as ObjectNode
+                    }
+                    // Initial 30-item batch opens list-1 (assigned_count = 30).
+                    postRollover("allocate", JSON.createObjectNode().put("run_id", rolloverRunId)
+                        .put("association_id", newAssociationId()).put("count", 30).put("valid_until", validUntil.epochSecond))
+                    val list1Id = "$rolloverRunId:poa:1"
+                    // Advance list-1 to 9,186 assigned (exactly 30 below STATUS_ROLLOVER_ASSIGNMENTS = 9,216).
+                    val fillCount = STATUS_ROLLOVER_ASSIGNMENTS - 60
+                    database.sql(
+                        """UPDATE status_index_allocation SET index_state='ASSIGNED', status_value=0, assigned_at=:now
+                           WHERE list_id=:id AND status_index IN (
+                               SELECT status_index FROM status_index_allocation
+                               WHERE list_id=:id AND index_state='UNUSED_ALLOCATABLE'
+                               ORDER BY status_index LIMIT :fill
+                           )""",
+                    ).bind("now", clock.instant()).bind("id", list1Id).bind("fill", fillCount).fetch().rowsUpdated().block()
+                    database.sql("UPDATE status_list SET assigned_count=:assigned WHERE list_id=:id")
+                        .bind("assigned", STATUS_ROLLOVER_ASSIGNMENTS - 30).bind("id", list1Id).fetch().rowsUpdated().block()
+
+                    // Now allocate a 30-item batch landing EXACTLY on index 9,216!
+                    val exactRefs = postRollover("allocate", JSON.createObjectNode().put("run_id", rolloverRunId)
+                        .put("association_id", newAssociationId()).put("count", 30).put("valid_until", validUntil.epochSecond))["references"]
+                    check(exactRefs.size() == 30)
+                    check((0 until 30).all { exactRefs[it]["list_uri"].asString() == "$issuer/poa/v1/$rolloverRunId/list-1" })
+
+                    // In that EXACT same transaction, list-1 MUST be frozen AND successor list-2 MUST be opened & linked!
+                    val list1Row = database.sql(
+                        "SELECT assigned_count, allocation_frozen, successor_list_id FROM status_list WHERE list_id=:id",
+                    ).bind("id", list1Id).map { row, _ ->
+                        Triple(
+                            row.get("assigned_count", Int::class.javaObjectType)!!,
+                            row.get("allocation_frozen", Boolean::class.javaObjectType)!!,
+                            row.get("successor_list_id", String::class.java),
+                        )
+                    }.one().block()!!
+                    check(list1Row == Triple(STATUS_ROLLOVER_ASSIGNMENTS, true, "$rolloverRunId:poa:2")) {
+                        "list-1 must be frozen and linked to list-2 immediately upon landing on 9,216, got $list1Row"
+                    }
+                    val list2Row = database.sql(
+                        "SELECT assigned_count, allocation_frozen FROM status_list WHERE list_id=:id",
+                    ).bind("id", "$rolloverRunId:poa:2").map { row, _ ->
+                        row.get("assigned_count", Int::class.javaObjectType)!! to row.get("allocation_frozen", Boolean::class.javaObjectType)!!
+                    }.one().block()
+                    check(list2Row == (0 to false)) { "successor list-2 must be open immediately with 0 assigned, got $list2Row" }
+                    println("PROOF R24-#13 exact_9216_batch_rollover=immediate list1_frozen=true list2_linked=true")
+                } finally {
+                    rolloverServer.disposeNow()
+                }
             }
 
             // --- R16 #6 (status-service): Internal POST /retire also invalidates allocated-but-uncommitted reservations ---

@@ -438,9 +438,11 @@ struct IssuanceView: View {
             WalletLabel(hasValidPID ? "issuance.age.ready" : "issuance.age.detail")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            WalletAction(key: "issuance.age", icon: "arrow.clockwise", prominent: false,
-                         disabled: !hasValidPID || model.state.isRunning(.issuance)) {
-                Task { _ = await model.perform(.issuance) { try await $0.issueAge() } }
+            if model.canTriggerManualPoaReplenishment {
+                WalletAction(key: "issuance.age", icon: "arrow.clockwise", prominent: false,
+                             disabled: !hasValidPID || model.state.isRunning(.issuance)) {
+                    Task { _ = await model.perform(.issuance) { try await $0.issueAge() } }
+                }
             }
         }
     }

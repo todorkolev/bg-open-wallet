@@ -86,6 +86,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testOpaquePoaNonceAndMobileLockDeadlines(database)
         reset(database)
         testR23PidNonceFreshnessTeardownAndV21LineageUpgrade(database)
+        reset(database)
+        testR24IssuerNonceExpiryUnderDbLock(database)
     }
 }
 
@@ -1896,6 +1898,65 @@ private fun testStatusMigrationBackfillsIssuedReferences(database: EmbeddedPostg
         }
     }
     println("PROOF postgres-wallet-status-migration legacy-wia=preserved invalidated-legacy-ka=preserved")
+}
+
+/** R24 #12: Issuer nonce expiring while the DB transaction waits under lock MUST reject before commit for BOTH PID and PoA. */
+private fun testR24IssuerNonceExpiryUnderDbLock(database: EmbeddedPostgres) {
+    val fixture = seedFixture(database)
+    val start = fixture.clock.instant()
+    val teardownAt = start.plusSeconds(86_400)
+    val expiresAt = start.plusSeconds(300)
+
+    // 1. PoA nonce expires after lock acquisition (before commit) -> rejected and NOT stored.
+    val poaNonce = PoaIssuerNonce(poaNonceDigest("AAAAAAAAAAAAAAAAAAAAAA", SecureValues().challenge256()), start, expiresAt)
+    var poaTicks = 0
+    val poaErr = runCatching {
+        fixture.repository.registerPoaNonce(
+            poaNonce, start,
+            currentTime = { if (poaTicks++ == 0) start.plusSeconds(299) else expiresAt },
+            teardown = teardownAt,
+        )
+    }.exceptionOrNull() as? WalletProviderException
+    check(poaErr?.code == "WUA_ISSUER_NONCE_INVALID") { "PoA nonce expired before commit must fail, got $poaErr" }
+    check(fixture.repository.findPoaNonce(poaNonce.digest) == null)
+    check(count(database, "wp_poa_issuer_nonce") == 0L)
+
+    // 2. PoA nonce already expired when lock is acquired -> rejected and NOT stored.
+    val poaNonce2 = PoaIssuerNonce(poaNonceDigest("AAAAAAAAAAAAAAAAAAAAAA", SecureValues().challenge256()), start, expiresAt)
+    val poaErr2 = runCatching {
+        fixture.repository.registerPoaNonce(poaNonce2, start, currentTime = { expiresAt }, teardown = teardownAt)
+    }.exceptionOrNull() as? WalletProviderException
+    check(poaErr2?.code == "WUA_ISSUER_NONCE_INVALID")
+    check(fixture.repository.findPoaNonce(poaNonce2.digest) == null)
+
+    // 3. PID nonce expires after lock acquisition (before commit) -> rejected and NOT stored.
+    val pidNonce = PidIssuerNonce(pidNonceDigest("AAAAAAAAAAAAAAAAAAAAAA", SecureValues().challenge256()), start, expiresAt)
+    var pidTicks = 0
+    val pidErr = runCatching {
+        fixture.repository.registerPidNonce(
+            pidNonce, start,
+            currentTime = { if (pidTicks++ == 0) start.plusSeconds(299) else expiresAt },
+            teardown = teardownAt,
+        )
+    }.exceptionOrNull() as? WalletProviderException
+    check(pidErr?.code == "WUA_ISSUER_NONCE_INVALID") { "PID nonce expired before commit must fail, got $pidErr" }
+    check(fixture.repository.findPidNonce(pidNonce.digest) == null)
+    check(count(database, "wp_pid_issuer_nonce") == 0L)
+
+    // 4. PID nonce already expired when lock is acquired -> rejected and NOT stored.
+    val pidNonce2 = PidIssuerNonce(pidNonceDigest("AAAAAAAAAAAAAAAAAAAAAA", SecureValues().challenge256()), start, expiresAt)
+    val pidErr2 = runCatching {
+        fixture.repository.registerPidNonce(pidNonce2, start, currentTime = { expiresAt }, teardown = teardownAt)
+    }.exceptionOrNull() as? WalletProviderException
+    check(pidErr2?.code == "WUA_ISSUER_NONCE_INVALID")
+    check(fixture.repository.findPidNonce(pidNonce2.digest) == null)
+
+    // 5. Non-expired PID and PoA nonces still commit cleanly.
+    fixture.repository.registerPoaNonce(poaNonce, start, currentTime = { start.plusSeconds(10) }, teardown = teardownAt)
+    fixture.repository.registerPidNonce(pidNonce, start, currentTime = { start.plusSeconds(10) }, teardown = teardownAt)
+    check(fixture.repository.findPoaNonce(poaNonce.digest) != null)
+    check(fixture.repository.findPidNonce(pidNonce.digest) != null)
+    println("PROOF R24-#12 poa_and_pid_nonce_expiry_rechecked_under_lock_before_commit=true")
 }
 
 private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = true) {

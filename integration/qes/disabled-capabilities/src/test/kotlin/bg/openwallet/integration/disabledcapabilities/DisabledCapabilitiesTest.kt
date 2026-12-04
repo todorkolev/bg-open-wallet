@@ -1909,6 +1909,9 @@ private fun sourceScannerRegressions() {
             let divExpr = a / b / c
             let ratio = (x + 1) / (y + 2)
             let unwrapped = opt! / 2
+            let reducedSpaced = [8,2].reduce(16, /) / 2
+            let reducedTight = [8,2].reduce(16, /)/2
+            let groupRegex = /(foo|bar)/
             func check(_ s: String) -> Bool {
                 return s.contains(/\(foo/) && "v=\(s.contains(/\{/))" != ""
             }
@@ -1917,10 +1920,20 @@ private fun sourceScannerRegressions() {
     """.trimIndent()
     val swiftRegexNames = names(swiftBareRegex, "swift", "RegexSafe.swift")
     checkThat(
-        listOf("struct:RegexSafe", "let:openParen", "let:openBrace", "let:slashInClass", "let:divExpr", "func:check", "func:qesSignAfterBareRegex")
-            .all { it in swiftRegexNames },
+        listOf(
+            "struct:RegexSafe", "let:openParen", "let:openBrace", "let:slashInClass", "let:divExpr",
+            "let:reducedSpaced", "let:reducedTight", "let:groupRegex", "func:check", "func:qesSignAfterBareRegex",
+        ).all { it in swiftRegexNames },
         "Swift bare-slash regex literal inventory failed: $swiftRegexNames",
     )
+    // Round 24 F17: isolated Swift division operator arguments (both spaced and tight) must lex cleanly.
+    for ((label, expr) in listOf(
+        "spaced" to "let x = [8,2].reduce(16, /) / 2",
+        "tight" to "let x = [8,2].reduce(16, /)/2",
+    )) {
+        val inv = DisabledCapabilitiesOracle.declarationInventory(mapOf("Probe.swift" to expr), "swift")
+        checkThat(inv == listOf("Probe.swift:let:x"), "Swift division operator ($label) misparsed: $inv")
+    }
     expectRedWith("AC4_IOS_SWIFT_BARE_REGEX_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(emptyMap(), mapOf("RegexSafe.swift" to swiftBareRegex))
     }

@@ -8,6 +8,7 @@ import bg.openwallet.androidwallet.OnlinePresentationState
 import bg.openwallet.androidwallet.PresentationFetchStatus
 import bg.openwallet.androidwallet.TextDisclosureValue
 import bg.openwallet.androidwallet.MinimizedDisclosure
+import bg.openwallet.integration.truststatus.AtomicTrustStatusCache
 import bg.openwallet.integration.truststatus.CacheRejectionReason
 import bg.openwallet.integration.truststatus.candidate
 import bg.openwallet.statusservice.EmbeddedPostgres
@@ -238,7 +239,19 @@ private fun freshnessAndPolicyFailClosedAc2() {
     }
     checkThat(fresh.cache.current() != null, "partial/mixed attacks retain prior complete cache")
 
-    val blockedFlow = preparedOnlineFlow(cacheOrchestrator, fresh)
+    // A rejected refresh must NOT disable an already-committed, still-unexpired prior complete snapshot!
+    val retainedFlow = preparedOnlineFlow(cacheOrchestrator, fresh)
+    val retainedReview = preDisclosureReview().also { it.acknowledge(0) }
+    val retainedDisclosure = retainedFlow.authorize(retainedReview)
+    checkThat(retainedDisclosure.attributes.keys == Canon.ATTRIBUTES, "rejected refresh preserves still-valid prior cache authorization")
+
+    // An unpopulated cache whose commit was rejected remains unauthorizable.
+    val unpopulatedOrchestrator = presentationOrchestrator()
+    val unpopulatedCache = AtomicTrustStatusCache(Canon.PROFILE_ID, Canon.RUN_ID, fresh.clock)
+    expectCache(CacheRejectionReason.PARTIAL) {
+        unpopulatedOrchestrator.commitTrustStatus(unpopulatedCache, candidate.copy(pidMdocLists = emptyList()))
+    }
+    val blockedFlow = preparedOnlineFlow(unpopulatedOrchestrator, fresh.copy(cache = unpopulatedCache))
     val blockedReview = preDisclosureReview().also { it.acknowledge(0) }
     expectFailure<IllegalArgumentException>("TRUST_STATUS_CACHE_NOT_AUTHORIZABLE", { "NOT_AUTHORIZABLE" in (it.message ?: "") }) {
         blockedFlow.authorize(blockedReview)

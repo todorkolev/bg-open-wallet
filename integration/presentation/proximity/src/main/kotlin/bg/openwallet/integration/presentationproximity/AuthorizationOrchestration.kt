@@ -62,8 +62,9 @@ data class RegisteredPresentationPolicy(
 data class CachedCredentialReference(val listUri: String, val statusIndex: Int)
 
 /**
- * The sole integration path into the fixed proximity core. A rejected cache
- * commit latches authorization closed until a complete real commit succeeds.
+ * The sole integration path into the fixed proximity core. A failed refresh
+ * never disables an already-committed, still-unexpired prior complete snapshot;
+ * only an unpopulated or expired cache is refused.
  */
 class ProximityPresentationAuthorizationOrchestrator(
     private val policy: RegisteredPresentationPolicy,
@@ -79,7 +80,9 @@ class ProximityPresentationAuthorizationOrchestrator(
     ): TrustStatusCacheSnapshot = try {
         cache.commit(candidate).also { cacheAuthorizable[cache] = true }
     } catch (failure: RuntimeException) {
-        cacheAuthorizable[cache] = false
+        if (cache.current() == null) {
+            cacheAuthorizable[cache] = false
+        }
         throw failure
     }
 
@@ -134,10 +137,17 @@ class ProximityPresentationAuthorizationOrchestrator(
     }
 
     private fun requireCache(cache: AtomicTrustStatusCache, trustedNow: Instant): TrustStatusCacheSnapshot {
+        val snapshot = cache.current()
+        if (snapshot == null) {
+            throw IllegalArgumentException(
+                when {
+                    cache.hasExpiredSnapshot() -> "TRUST_STATUS_CACHE_STALE"
+                    cacheAuthorizable[cache] == false -> "TRUST_STATUS_CACHE_NOT_AUTHORIZABLE"
+                    else -> "TRUST_STATUS_CACHE_UNAVAILABLE"
+                },
+            )
+        }
         require(cacheAuthorizable[cache] == true) { "TRUST_STATUS_CACHE_NOT_AUTHORIZABLE" }
-        val snapshot = cache.current() ?: throw IllegalArgumentException(
-            if (cache.hasExpiredSnapshot()) "TRUST_STATUS_CACHE_STALE" else "TRUST_STATUS_CACHE_UNAVAILABLE",
-        )
         require(snapshot.profileId == policy.profileId && snapshot.runId == policy.runId) { "TRUST_STATUS_CACHE_NAMESPACE_MISMATCH" }
         val compactValues = buildList {
             add(snapshot.trustCompact())

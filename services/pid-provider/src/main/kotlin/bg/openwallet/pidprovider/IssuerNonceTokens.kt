@@ -4,18 +4,110 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyFactory
 import java.security.KeyPair
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.TrustManagerFactory
+
+internal const val ENV_INTERNAL_TLS_CA_FILE = "BGOW_INTERNAL_TLS_CA_FILE"
+internal const val ENV_INTERNAL_TLS_CERT_FILE = "BGOW_INTERNAL_TLS_CERT_FILE"
+internal const val ENV_INTERNAL_TLS_KEY_FILE = "BGOW_INTERNAL_TLS_KEY_FILE"
+
+internal fun defaultInternalNonceHttpClient(sslContext: SSLContext = SSLContext.getDefault()): HttpClient =
+    HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(Duration.ofSeconds(2))
+        .sslContext(sslContext)
+        .sslParameters(SSLParameters().apply {
+            protocols = arrayOf("TLSv1.3")
+            endpointIdentificationAlgorithm = "HTTPS"
+        })
+        .build()
+
+internal fun internalTlsHttpClientFromEnvironment(environment: Map<String, String>): HttpClient {
+    val ca = environment[ENV_INTERNAL_TLS_CA_FILE]?.trim()?.takeIf(String::isNotEmpty)
+    val cert = environment[ENV_INTERNAL_TLS_CERT_FILE]?.trim()?.takeIf(String::isNotEmpty)
+    val key = environment[ENV_INTERNAL_TLS_KEY_FILE]?.trim()?.takeIf(String::isNotEmpty)
+    if (ca == null && cert == null && key == null) {
+        return defaultInternalNonceHttpClient(SSLContext.getDefault())
+    }
+    require(ca != null && cert != null && key != null) {
+        "Internal TLS mTLS client requires all of $ENV_INTERNAL_TLS_CA_FILE, $ENV_INTERNAL_TLS_CERT_FILE, and $ENV_INTERNAL_TLS_KEY_FILE"
+    }
+    return defaultInternalNonceHttpClient(loadInternalMtlsSslContext(Path.of(ca), Path.of(cert), Path.of(key)))
+}
+
+internal fun loadInternalMtlsSslContext(caFile: Path, certFile: Path, keyFile: Path): SSLContext {
+    fun readableFile(path: Path, label: String): ByteArray {
+        require(Files.isRegularFile(path) && Files.isReadable(path)) { "$label is not a readable regular file: $path" }
+        val bytes = Files.readAllBytes(path)
+        require(bytes.isNotEmpty()) { "$label must not be empty: $path" }
+        return bytes
+    }
+    val certFactory = CertificateFactory.getInstance("X.509")
+    val caCerts = certFactory.generateCertificates(readableFile(caFile, ENV_INTERNAL_TLS_CA_FILE).inputStream())
+        .map { it as X509Certificate }
+    require(caCerts.isNotEmpty()) { "$ENV_INTERNAL_TLS_CA_FILE contains no X.509 certificates" }
+    val clientChain = certFactory.generateCertificates(readableFile(certFile, ENV_INTERNAL_TLS_CERT_FILE).inputStream())
+        .map { it as X509Certificate }
+    require(clientChain.isNotEmpty()) { "$ENV_INTERNAL_TLS_CERT_FILE contains no X.509 certificates" }
+    val privateKey = parsePkcs8PemPrivateKey(readableFile(keyFile, ENV_INTERNAL_TLS_KEY_FILE).toString(Charsets.US_ASCII))
+
+    val trustStore = KeyStore.getInstance("PKCS12").apply {
+        load(null, null)
+        caCerts.forEachIndexed { index, cert -> setCertificateEntry("ca-$index", cert) }
+    }
+    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustStore) }
+
+    val password = CharArray(0)
+    val keyStore = KeyStore.getInstance("PKCS12").apply {
+        load(null, password)
+        setKeyEntry("client", privateKey, password, clientChain.toTypedArray())
+    }
+    val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
+    return SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, tmf.trustManagers, SecureRandom()) }
+}
+
+private fun parsePkcs8PemPrivateKey(pem: String): PrivateKey {
+    val begin = "-----BEGIN PRIVATE KEY-----"
+    val end = "-----END PRIVATE KEY-----"
+    val start = pem.indexOf(begin)
+    val stop = pem.indexOf(end)
+    require(start >= 0 && stop > start) { "$ENV_INTERNAL_TLS_KEY_FILE must contain a PKCS#8 PEM private key" }
+    val body = pem.substring(start + begin.length, stop).replace(Regex("\\s+"), "")
+    val der = Base64.getDecoder().decode(body)
+    val spec = PKCS8EncodedKeySpec(der)
+    for (algorithm in listOf("EC", "RSA", "Ed25519")) {
+        try {
+            return KeyFactory.getInstance(algorithm).generatePrivate(spec)
+        } catch (_: Exception) {
+            // Try next supported key algorithm.
+        }
+    }
+    throw IllegalArgumentException("$ENV_INTERNAL_TLS_KEY_FILE does not hold a supported EC, RSA, or Ed25519 PKCS#8 private key")
+}
 
 class IssuerNonceTokens(
     private val signer: KeyPair,
     callbackBaseUrl: String? = null,
     callbackSecret: ByteArray? = null,
-    client: HttpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(2)).build(),
+    client: HttpClient = defaultInternalNonceHttpClient(),
 ) {
     private val callback = callbackBaseUrl?.let { base ->
         val secret = callbackSecret ?: throw IllegalArgumentException("Wallet Provider nonce callback requires a deployment HMAC key")
@@ -52,8 +144,7 @@ class IssuerNonceTokens(
 class IssuerNonceCallback(
     baseUrl: String,
     secret: ByteArray,
-    private val client: HttpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(2)).build(),
+    private val client: HttpClient = defaultInternalNonceHttpClient(),
 ) {
     private val endpoint = baseUrl.let { base ->
         val uri = try {

@@ -216,6 +216,9 @@ internal class AttestationService(
         val dpopJkt = dpop.jkt
 
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
+        store.expiredAllocationIntents(now, dpopJkt)
+            .sortedBy { it.generationId ?: Long.MAX_VALUE }
+            .forEach { settleExpiredAllocationIntent(it) }
         (store.expiredInFlight(now, dpopJkt) + store.unretiredTerminal(dpopJkt))
             .distinctBy(BatchRecord::generationId)
             .sortedBy(BatchRecord::generationId)
@@ -241,7 +244,7 @@ internal class AttestationService(
             verified.kaStatus.expiresAt).truncatedTo(ChronoUnit.SECONDS)
         val intent = when (val begun = store.beginAllocation(
             AllocationIntent(grant.jti, requestDigest, randomB64(16, random), proposedValidUntil,
-                dpopJkt = dpopJkt, grantExpiresAt = grant.expiresAt),
+                dpopJkt = dpopJkt, grantExpiresAt = minOf(grant.expiresAt, verified.proofExpiresAt)),
             now, accessToken.epochId,
         )) {
             is BeginAllocationResult.ExistingBatch -> return recover(begun.record, requestDigest, dpopJkt, accessToken, clock.instant())
@@ -355,6 +358,17 @@ internal class AttestationService(
                     )
                 }
             }
+            store.expiredAllocationIntents(now).sortedBy { it.generationId ?: Long.MAX_VALUE }.forEach { intent ->
+                try {
+                    if (settleExpiredAllocationIntent(intent)) count++
+                } catch (failure: Exception) {
+                    if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+                    System.getLogger(AttestationService::class.java.name).log(
+                        System.Logger.Level.WARNING,
+                        "Scheduled expired allocation-intent settlement failed for association ${intent.associationId} (${failure.javaClass.simpleName})",
+                    )
+                }
+            }
             store.dueRetirements(now).sortedBy { it.batch.generationId }.forEach { (generation, unclaimed) ->
                 try {
                     if (unclaimed && !store.terminalIfUnclaimed(generation.generationId, generation.phase)) return@forEach
@@ -372,6 +386,19 @@ internal class AttestationService(
         } finally {
             issuanceLock.unlock()
         }
+    }
+
+    private fun settleExpiredAllocationIntent(intent: AllocationIntent): Boolean {
+        val validUntil = statusLifecycle.findAllocationValidity(runId, intent.associationId)
+        if (validUntil != null) {
+            val references = statusLifecycle.findAllocationReferences(runId, intent.associationId)
+                ?: statusLifecycle.allocate(runId, intent.associationId, CanonicalAttestationProfile.batchSize, validUntil)
+            val command = RetirementCommand(runId, intent.generationId ?: 1L, references.toList())
+            val evidence = statusLifecycle.retire(command)
+            verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, retirementDigest(command), statusEvidenceKey)
+        }
+        store.removeAllocationIntent(intent.grantJti)
+        return validUntil != null
     }
 
     private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {

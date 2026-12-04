@@ -35,14 +35,23 @@ policy:
 #                 hsm_cluster selects the cluster: the three independent witness domains
 #                 (release-operator, independent-review, audit) live on the INDEPENDENT witness
 #                 cluster (terraform aws_cloudhsm_v2_cluster.witness), each with its own dedicated
-#                 CU, distinct workload SPIFFE identity, and paired P-256 ES256 + Ed25519 C2SP keys,
+#                 CU (alphanumeric + underscores only, <= 31 chars per AWS CloudHSM username rules),
+#                 distinct workload SPIFFE identity, and paired P-256 ES256 + Ed25519 C2SP keys,
 #                 so a compromise of the main cluster or another domain cannot forge cosignatures.
+#                 AWS CloudHSM v2 supports Ed25519 (CKM_EDDSA) ONLY on hsm2m.medium clusters in
+#                 NON_FIPS mode; the main cluster stays mode = FIPS.
 #   partitioned - Thales Luna / Utimaco / Entrust: one partition (slot) per key domain, so
 #                 slotListIndex = slot_index (0..10); the chart's hsmSlots[].slotIndex must match.
 slot_model:
   cloudhsm:
     slot_list_index: 0
     isolation: per-domain-crypto-user
+    cluster_modes:
+      main: FIPS
+      witness: NON_FIPS
+    cluster_hsm_types:
+      main: hsm2m.medium
+      witness: hsm2m.medium
     clusters:
       main: [pid-issuer-signing-key, mdl-ehic-issuer-signing-key, wua-ka-signer-key, trust-lote-signer-key,
              rp-access-ca-signing-key, rp-registration-ca-signing-key, status-list-signer-key,
@@ -61,7 +70,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-pid-issuer
+      - cu_bgow_pid_issuer
     logical_key_id: pid-issuer-signing-key
     key_label: bgow-pid-issuer-ec-p384-v1
     purpose: "PID Issuer signing key for SD-JWT VC and ISO/IEC 18013-5 mdoc Person Identification Data"
@@ -81,7 +90,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-attestation-issuer
+      - cu_bgow_attest_issuer
     logical_key_id: mdl-ehic-issuer-signing-key
     key_label: bgow-mdl-ehic-issuer-ec-p256-v1
     purpose: "mDL, EHIC, and QEAA/EAA attestation issuer signing key"
@@ -104,7 +113,7 @@ slots:
     # HSM sessions. Application workloads sign through ops-keys over SPIFFE mTLS and never
     # mount PKCS#11 modules, client credentials, or HSM PINs.
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-wua-ka
+      - cu_bgow_wua_ka
     logical_key_id: wua-ka-signer-key
     key_label: bgow-wua-ka-signer-ec-p256-v1
     purpose: "Wallet Unit Attestation (WUA), Key Attestation (KA), and remote-wipe directive signer"
@@ -124,7 +133,7 @@ slots:
     hsm_cluster: main
     custody: offline
     cloudhsm_crypto_users:
-      - bgow-cu-trust-publisher
+      - cu_bgow_trust_pub
     logical_key_id: trust-lote-signer-key
     key_label: bgow-trust-lote-ec-p384-v1
     purpose: "Trusted List and List of Trusted Entities (ETSI TS 119 612 / TS 119 602) publication signer"
@@ -143,7 +152,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-rp-access-ca
+      - cu_bgow_rp_access_ca
     logical_key_id: rp-access-ca-signing-key
     key_label: bgow-rp-access-ca-ec-p384-v1
     purpose: "Relying Party Access Certificate Authority (ETSI TS 119 411-8) X.509 and CRL signing key"
@@ -163,7 +172,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-rp-registration-ca
+      - cu_bgow_rp_reg_ca
     logical_key_id: rp-registration-ca-signing-key
     key_label: bgow-rp-registration-ca-ec-p384-v1
     purpose: "Relying Party Registration Certificate Authority signing key"
@@ -183,7 +192,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-status-list
+      - cu_bgow_status_list
     logical_key_id: status-list-signer-key
     key_label: bgow-status-list-ec-p256-v1
     purpose: "IETF Token Status List and WUA/PID/Attestation revocation status signer"
@@ -203,7 +212,7 @@ slots:
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-transparency-log
+      - cu_bgow_tlog
     logical_key_id: transparency-log-signing-key
     key_label: bgow-transparency-log-ec-p256-v1
     purpose: "Release transparency log checkpoint (Signed Tree Head) signer"
@@ -224,7 +233,7 @@ slots:
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-witness-release-operator
+      - cu_bgow_wit_release
     logical_key_id: witness-release-operator-jws-signing-key
     key_label: bgow-witness-release-operator-ec-p256-v1
     purpose: "Independent release-operator transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"
@@ -260,7 +269,7 @@ slots:
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-witness-independent-review
+      - cu_bgow_wit_review
     logical_key_id: witness-independent-review-jws-signing-key
     key_label: bgow-witness-independent-review-ec-p256-v1
     purpose: "Independent independent-review transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"
@@ -296,7 +305,7 @@ slots:
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-witness-audit
+      - cu_bgow_wit_audit
     logical_key_id: witness-audit-jws-signing-key
     key_label: bgow-witness-audit-ec-p256-v1
     purpose: "Independent audit transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"

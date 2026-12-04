@@ -613,6 +613,7 @@ class ProximityAndPidBatchTest {
             sessionEstablishmentCbor = reader1.establishment(reader1.signedRequest(pki)),
             trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         assertEquals("eu.europa.ec.av.1", parsed.docType)
@@ -638,6 +639,7 @@ class ProximityAndPidBatchTest {
             sessionEstablishmentCbor = reader2.establishment(reader2.signedRequest(pki)),
             trustedReaderRoots = roots,
             sendOverTransport = { transmitted += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         assertEquals(2, pool.remainingCount)
@@ -882,6 +884,7 @@ class ProximityAndPidBatchTest {
             sessionEstablishmentCbor = estFail,
             trustedReaderRoots = roots,
             sendOverTransport = { sentFail += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         val failOutcome = controller.approvePendingPresentation { transcript, req ->
@@ -920,6 +923,7 @@ class ProximityAndPidBatchTest {
             sessionEstablishmentCbor = estOk,
             trustedReaderRoots = roots,
             sendOverTransport = { sentOk += it.copyOf(); true },
+            trustedTime = { java.time.Instant.now() },
             readerAccessPolicy = policy,
         )
         val okOutcome = controller.approvePendingPresentation { transcript, req ->

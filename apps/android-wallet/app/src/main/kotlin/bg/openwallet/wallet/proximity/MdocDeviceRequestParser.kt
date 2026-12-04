@@ -2,6 +2,8 @@ package bg.openwallet.wallet.proximity
 
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
+import bg.openwallet.androidwallet.MdocRefusalReason
+import bg.openwallet.androidwallet.MdocRequestRefused
 import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import java.math.BigInteger
 import java.security.cert.X509Certificate
@@ -16,37 +18,52 @@ typealias ParsedMdocDeviceRequest = bg.openwallet.androidwallet.ParsedMdocDevice
  * `ReaderAuthenticationBytes`, `x5chain` to a trusted reader root, access-certificate CRL and
  * current signed RP registration/service/instance/purpose binding, reader EKU, validity and RP
  * identity), only one `DocRequest` is accepted, and `intentToRetain = true` is refused.
+ *
+ * Freshness checks require explicit accepted signed+monotonic trusted time (`now`); when absent,
+ * offline disclosure fails closed and never falls back to adjustable device wall-clock time.
  */
 object MdocDeviceRequestParser {
-    /** Fail-closed parse: throws [bg.openwallet.androidwallet.MdocRequestRefused] on any policy failure. */
+    /** Fail-closed parse: throws [bg.openwallet.androidwallet.MdocRequestRefused] on any policy failure or absent trusted time. */
     fun parse(
         deviceRequestCbor: ByteArray,
         sessionTranscript: ByteArray,
         trustedReaderRoots: List<X509Certificate> = emptyList(),
-        now: Instant = Instant.now(),
+        now: Instant? = null,
         readerAccessPolicy: ProximityReaderAccessPolicy? = null,
-    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.parse(
-        deviceRequestCbor = deviceRequestCbor,
-        sessionTranscript = sessionTranscript,
-        trustedReaderRoots = trustedReaderRoots,
-        now = now,
-        readerAccessPolicy = readerAccessPolicy,
-    )
+    ): ParsedMdocDeviceRequest {
+        val acceptedNow = now ?: throw MdocRequestRefused(
+            MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+            "Accepted trusted time is unavailable for offline ReaderAuth freshness",
+        )
+        return MdocDeviceRequestVerifier.parse(
+            deviceRequestCbor = deviceRequestCbor,
+            sessionTranscript = sessionTranscript,
+            trustedReaderRoots = trustedReaderRoots,
+            now = acceptedNow,
+            readerAccessPolicy = readerAccessPolicy,
+        )
+    }
 
     /** Structural parse plus ReaderAuth evaluation, without retention/ReaderAuth enforcement. */
     fun inspect(
         deviceRequestCbor: ByteArray,
         sessionTranscript: ByteArray,
         trustedReaderRoots: List<X509Certificate> = emptyList(),
-        now: Instant = Instant.now(),
+        now: Instant? = null,
         readerAccessPolicy: ProximityReaderAccessPolicy? = null,
-    ): ParsedMdocDeviceRequest = MdocDeviceRequestVerifier.inspect(
-        deviceRequestCbor = deviceRequestCbor,
-        sessionTranscript = sessionTranscript,
-        trustedReaderRoots = trustedReaderRoots,
-        now = now,
-        readerAccessPolicy = readerAccessPolicy,
-    )
+    ): ParsedMdocDeviceRequest {
+        val acceptedNow = now ?: throw MdocRequestRefused(
+            MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+            "Accepted trusted time is unavailable for offline ReaderAuth freshness",
+        )
+        return MdocDeviceRequestVerifier.inspect(
+            deviceRequestCbor = deviceRequestCbor,
+            sessionTranscript = sessionTranscript,
+            trustedReaderRoots = trustedReaderRoots,
+            now = acceptedNow,
+            readerAccessPolicy = readerAccessPolicy,
+        )
+    }
 
     /** Converts an ECDSA DER signature (from AndroidKeyStore) into 64-byte IEEE P1363 (r || s) for COSE_Sign1. */
     internal fun derToP1363(der: ByteArray): ByteArray {

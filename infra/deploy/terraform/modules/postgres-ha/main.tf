@@ -81,15 +81,24 @@ resource "aws_db_parameter_group" "postgres18_tls13" {
     apply_method = "pending-reboot"
   }
 
+  # Disable raw connection/disconnection logging and suppress failing SQL statement logging so
+  # uncoarsened client IP/port/session metadata and inline SQL literals are never emitted
+  # (docs/components/ops-obs.md).
   parameter {
     name         = "log_connections"
-    value        = "1"
+    value        = "0"
     apply_method = "immediate"
   }
 
   parameter {
     name         = "log_disconnections"
-    value        = "1"
+    value        = "0"
+    apply_method = "immediate"
+  }
+
+  parameter {
+    name         = "log_min_error_statement"
+    value        = "panic"
     apply_method = "immediate"
   }
 
@@ -152,7 +161,10 @@ resource "aws_db_instance" "this" {
   final_snapshot_identifier           = var.final_snapshot_suffix != "" ? "${var.name_prefix}-postgres-final-${var.final_snapshot_suffix}" : "${var.name_prefix}-postgres-final-${random_id.final_snapshot.hex}"
   auto_minor_version_upgrade          = false
   iam_database_authentication_enabled = true
-  enabled_cloudwatch_logs_exports     = ["postgresql", "upgrade"]
+  # Raw direct export of the PostgreSQL engine log to CloudWatch is disabled so connection-identifying
+  # records and query diagnostics cannot bypass the OPS-OBS allowlisting/coarsening collector
+  # (docs/components/ops-obs.md). Only major/minor upgrade lifecycle logs are exported directly.
+  enabled_cloudwatch_logs_exports = ["upgrade"]
 }
 
 output "db_endpoint" {

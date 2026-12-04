@@ -68,9 +68,10 @@ data class RegisteredPresentationPolicy(
 data class CachedCredentialReference(val listUri: String, val statusIndex: Int)
 
 /**
- * Integration-owned composition gate around the fixed wallet core. A cache
- * rejection latches this driver closed until a complete real cache commit is
- * restored, and no disclosure callback is entered before every gate passes.
+ * Integration-owned composition gate around the fixed wallet core. A failed
+ * refresh never disables an already-committed, still-unexpired prior complete
+ * snapshot; only an unpopulated or expired cache is refused, and no disclosure
+ * callback is entered before every gate passes.
  */
 class OnlinePresentationAuthorizationOrchestrator(
     private val policy: RegisteredPresentationPolicy,
@@ -86,7 +87,9 @@ class OnlinePresentationAuthorizationOrchestrator(
     ): TrustStatusCacheSnapshot = try {
         cache.commit(candidate).also { cacheAuthorizable[cache] = true }
     } catch (failure: RuntimeException) {
-        cacheAuthorizable[cache] = false
+        if (cache.current() == null) {
+            cacheAuthorizable[cache] = false
+        }
         throw failure
     }
 
@@ -153,10 +156,17 @@ class OnlinePresentationAuthorizationOrchestrator(
     }
 
     private fun requireCache(cache: AtomicTrustStatusCache, trustedNow: Instant): TrustStatusCacheSnapshot {
+        val snapshot = cache.current()
+        if (snapshot == null) {
+            throw IllegalArgumentException(
+                when {
+                    cache.hasExpiredSnapshot() -> "TRUST_STATUS_CACHE_STALE"
+                    cacheAuthorizable[cache] == false -> "TRUST_STATUS_CACHE_NOT_AUTHORIZABLE"
+                    else -> "TRUST_STATUS_CACHE_UNAVAILABLE"
+                },
+            )
+        }
         require(cacheAuthorizable[cache] == true) { "TRUST_STATUS_CACHE_NOT_AUTHORIZABLE" }
-        val snapshot = cache.current() ?: throw IllegalArgumentException(
-            if (cache.hasExpiredSnapshot()) "TRUST_STATUS_CACHE_STALE" else "TRUST_STATUS_CACHE_UNAVAILABLE",
-        )
         require(snapshot.profileId == policy.profileId && snapshot.runId == policy.runId) { "TRUST_STATUS_CACHE_NAMESPACE_MISMATCH" }
         val compactValues = buildList {
             add(snapshot.trustCompact())

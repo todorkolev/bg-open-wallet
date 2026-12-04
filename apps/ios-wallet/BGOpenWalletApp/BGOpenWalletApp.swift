@@ -160,15 +160,20 @@ struct BGOpenWalletApp: App {
             let signingHistory = info("BGOWPIDSigningHistoryBase64")
                 .flatMap { Data(base64Encoded: $0) }
                 .flatMap { try? PIDSigningHistory.fromRelease($0) }
-            let runPlannedTeardown = parsePlannedTeardown(info("BGOWRunPlannedTeardown")) ?? signingHistory?.plannedTeardown
+            let walletTrustedTime = info("BGOWTrustedTimePinsBase64")
+                .flatMap { WalletTrustedTime.fromRelease($0) }
+            let runPlannedTeardown = parsePlannedTeardown(info("BGOWRunPlannedTeardown"))
+                ?? signingHistory?.plannedTeardown
+                ?? walletTrustedTime?.plannedTeardown
             let poaStatusKey = info("BGOWPoAStatusSignerSPKI").flatMap { Data(base64Encoded: $0) }
                 .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) }
             let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
             let poaTrust = signingHistory.flatMap { history in
-                info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.map {
-                    LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
-                        crl: $0, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey,
-                        pidRoots: issuerRoots, plannedTeardown: runPlannedTeardown,
+                info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.flatMap { crlData in
+                    guard let requiredTeardown = runPlannedTeardown else { return nil }
+                    return LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
+                        crl: crlData, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey,
+                        pidRoots: issuerRoots, plannedTeardown: requiredTeardown,
                         crlStore: PartitionedLivePoaCRLStore(storage: storage))
                 }
             }
@@ -190,8 +195,10 @@ struct BGOpenWalletApp: App {
                 runID: info("BGOWLiveRunID"),
                 crlBase64: info("BGOWReaderAccessCRLBase64"),
                 rpRegistryProjectionJWS: info("BGOWRPRegistryProjectionJWS"),
-                projectionSignersSPKIBase64: info("BGOWRPProjectionSignersSPKIBase64")
+                projectionSignersSPKIBase64: info("BGOWRPProjectionSignersSPKIBase64"),
+                expectedGenesisDigest: info("BGOWRPProjectionGenesisSHA256")
             )
+            let trustedTimeReader: @Sendable () -> Date? = { walletTrustedTime?.now() }
             let live = LiveWalletHTTPGateway(
                 transport: transport, domains: domains, catalogue: catalogue, membership: membership, storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
@@ -217,8 +224,10 @@ struct BGOpenWalletApp: App {
                 poaIssuerTrust: poaTrust,
                 poaHardwareAttester: AppleAppAttestHolderHardwareAttester(),
                 plannedTeardown: runPlannedTeardown,
-                trustedTime: { nil }
+                trustedTime: trustedTimeReader,
+                trustedTimeClient: walletTrustedTime
             )
+            Task { await live.startPoaReplenishmentScheduler() }
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live
             enrollmentKeys = liveKeys
@@ -239,7 +248,8 @@ struct BGOpenWalletApp: App {
                                     readerAccessPolicy: readerAccessPolicy,
                                     issuerTrustRoots: issuerRoots,
                                     pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
-                                    allowsDemoMode: walletAllowsDemoMode)
+                                    allowsDemoMode: walletAllowsDemoMode,
+                                    trustedTime: trustedTimeReader)
             credentialRedirect = URL(string: "https://" + domains.authority("wallet") + "/oauth2/ios/callback")
             loadFailure = nil
         } catch StartupFailure.trustAnchorsMissing {

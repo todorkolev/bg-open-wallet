@@ -6,6 +6,7 @@ import bg.openwallet.apps.operatorportal.OperatorOidcVerifier
 import bg.openwallet.apps.operatorportal.OperatorRefusal
 import bg.openwallet.apps.operatorportal.parseJson
 import com.sun.net.httpserver.HttpExchange
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -22,6 +23,31 @@ internal fun operatorReads() {
             exchange.respond(mapOf("status" to "UP"))
         } else {
             exchange.respond(mapOf("reason" to "ROUTE_REFUSED"), 404)
+        }
+    }
+    if (module == OperatorModule.RP) {
+        val rpCurrentRoute = "/rp-registry/$run/current.jws"
+        val rpGenesisRoute = "/rp-registry/$run/genesis.jws"
+        workload.createContext("/rp-registry/") { exchange ->
+            val reqPath = exchange.requestURI.rawPath
+            if ((exchange.requestMethod != "GET" && exchange.requestMethod != "HEAD") ||
+                exchange.requestURI.rawQuery != null
+            ) {
+                exchange.respond(mapOf("reason" to "ROUTE_REFUSED"), 405)
+                return@createContext
+            }
+            val body = when (reqPath) {
+                rpGenesisRoute -> if (Files.isRegularFile(rpProjectionGenesisPath)) Files.readString(rpProjectionGenesisPath) else null
+                rpCurrentRoute -> if (Files.isRegularFile(rpProjectionPath)) {
+                    json.readTree(Files.readAllBytes(rpProjectionPath)).lastOrNull()?.asString()
+                } else null
+                else -> null
+            }
+            if (body == null) {
+                exchange.respond(mapOf("reason" to "ROUTE_REFUSED"), 404)
+            } else {
+                exchange.send(body, 200, "application/vnd.bg-open-wallet.signed-chain-object.v1+jws")
+            }
         }
     }
     workload.createContext("/") { exchange ->

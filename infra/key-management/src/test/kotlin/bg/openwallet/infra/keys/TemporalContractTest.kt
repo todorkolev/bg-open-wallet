@@ -39,11 +39,7 @@ private fun history(id: String, key: KeyPair, validUntil: String = "2030-03-01T0
             "x" to ts(b64(scalar32(point.affineX))), "y" to ts(b64(scalar32(point.affineY))))
     }
     return tj("logical_key_id" to ts(id), "key_version_id" to ts(version(id, key)),
-        "artifact_ids" to JsonArray(mutableListOf(ts(when (id) {
-            "trust-projection-signer" -> "PROJECTION_TRUST"
-            "trusted-time-signer" -> "TRUSTED_TIME_SIGNED_ANCHOR"
-            else -> "TRUST_SYNTHETIC_RUN_BOOTSTRAP"
-        }))),
+        "artifact_ids" to JsonArray(RunBootstrapJws.canonicalKeyArtifactIds.getValue(id).map(::ts).toMutableList()),
         "purpose" to ts("TRUST_BOOTSTRAP"), "algorithm" to ts(if (isEd25519) "ED25519" else "ES256"),
         "public_jwk" to jwk,
         "spki_sha256" to ts(sha(key.public.encoded)), "certificate_der_sha256" to ts(certDerSha256),
@@ -120,16 +116,18 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
     val validUntil = horizon.expiresAt.plus(31, ChronoUnit.DAYS).toString()
     val anchor0 = anchorJws(time, version("trusted-time-signer", time), horizon, 0, horizon.runStart,
         exactExpiry(horizon.runStart), null)
-    val roots = JsonArray(canonicalFixtureRootKeys.entries.map { (name, rootLogicalKeyId) ->
+    val roots = JsonArray(RunBootstrapJws.canonicalTrustRoots.values.map { template ->
+        val name = template.trustDomainId
+        val rootLogicalKeyId = template.rootLogicalKeyId
         val rootKey = fixtureSharedKeys.getValue(rootLogicalKeyId)
         val rootSpki = sha(rootKey.public.encoded)
         val rootDer = sha("$name:der".toByteArray())
-        tj("trust_domain_id" to ts(name), "root_artifact_id" to ts("ROOT_$name"),
+        tj("trust_domain_id" to ts(name), "root_artifact_id" to ts(template.rootArtifactId),
             "root_logical_key_id" to ts(rootLogicalKeyId), "root_key_version_id" to
                 ts("$rootLogicalKeyId.${b64(java.util.HexFormat.of().parseHex(rootSpki))}"),
             "root_der_sha256" to ts(rootDer),
             "root_spki_sha256" to ts(rootSpki),
-            "purposes" to JsonArray(mutableListOf(ts("VERIFY_$name"))), "status" to ts("CURRENT"),
+            "purposes" to JsonArray(template.purposes.map(::ts).toMutableList()), "status" to ts("CURRENT"),
             "valid_from" to ts("2029-12-31T00:00:00Z"), "valid_until" to ts(validUntil))
     }.toMutableList())
     val rootDerByKeyId = canonicalFixtureRootKeys.entries.associate { (name, rootKeyId) ->
@@ -137,11 +135,7 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
     }
     val extraRows = fixtureSharedKeys.entries.map { (keyId, keyPair) ->
         val certDigest = rootDerByKeyId[keyId] ?: if (keyId in fixtureLeafArtifacts) sha(keyId.toByteArray()) else "NONE"
-        history(keyId, keyPair, validUntil = validUntil, certDerSha256 = certDigest).objectValue().apply {
-            fixtureLeafArtifacts[keyId]?.let { artifact ->
-                members["artifact_ids"] = JsonArray(mutableListOf(ts(artifact)))
-            }
-        }
+        history(keyId, keyPair, validUntil = validUntil, certDerSha256 = certDigest).objectValue()
     }
     val genesis = mapOf("PROJECTION_RP_REGISTRY" to sha("rp-zero".toByteArray()),
         "STATUS_PID_PAIR_SNAPSHOT" to sha("pid-zero".toByteArray()),
@@ -259,6 +253,7 @@ internal fun initialProjection(fixture: TemporalFixture, bootstrapJws: String,
     ).objectValue().members)
     nextFields["state"] = ts("NEXT")
     nextFields["activation_sequence"] = JsonInteger(2)
+    nextFields["valid_from"] = ts(fixture.binding.horizon.runStart.toString())
     nextFields["signing_not_before"] = ts(fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).toString())
     nextFields["signing_not_after"] = ts(fixture.binding.horizon.expiresAt.toString())
     val nextRow = JsonObject(nextFields)
@@ -1162,7 +1157,7 @@ internal fun certificateBootstrap(fixture: TemporalFixture, issued: Map<String, 
         history.removeAll { it.members["logical_key_id"] == ts(subject) }
         val (der, spki) = value
         history += tj("logical_key_id" to ts(subject), "key_version_id" to ts(RunCertificatePlan.keyVersionId(subject, spki)),
-            "artifact_ids" to JsonArray(mutableListOf(ts("CERTIFICATE_" + subject.uppercase()))),
+            "artifact_ids" to JsonArray(RunBootstrapJws.canonicalKeyArtifactIds.getValue(subject).map(::ts).toMutableList()),
             "purpose" to ts("TRUST_BOOTSTRAP"), "algorithm" to ts("ES256"),
             "public_jwk" to tj("kty" to ts("EC"), "crv" to ts("P-256"), "x" to ts(b64(spki.copyOfRange(27, 59))),
                 "y" to ts(b64(spki.copyOfRange(59, 91)))),

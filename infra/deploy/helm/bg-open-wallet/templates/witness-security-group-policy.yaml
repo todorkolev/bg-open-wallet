@@ -3,18 +3,24 @@
 {{- if not (regexMatch "^sg-([0-9a-f]{8}|[0-9a-f]{17})$" $group) -}}
 {{- fail "global.hsm.witness.podSecurityGroupId must be the Terraform witness_pod_security_group_id" -}}
 {{- end }}
-# Scoped strictly to the independent witness OPS-KEYS broker (ops-keys-witness), never to the
-# witness-service application workload (application pods hold no direct HSM network/PIN access).
+{{- /*
+Scoped strictly to the 3 independent witness OPS-KEYS brokers (release-operator,
+independent-review, audit), never to the witness-service application workload
+(application pods hold no direct HSM network/PIN access).
+*/ -}}
+{{- range $witnessBroker := list "ops-keys-witness-release-operator" "ops-keys-witness-independent-review" "ops-keys-witness-audit" }}
+---
 apiVersion: vpcresources.k8s.aws/v1beta1
 kind: SecurityGroupPolicy
 metadata:
-  name: {{ include "bg-open-wallet.serviceName" (dict "root" . "serviceName" "ops-keys-witness") | quote }}
-  namespace: {{ .Release.Namespace | quote }}
+  name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $witnessBroker) | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "bg-open-wallet.selectorLabels" (dict "root" . "serviceName" "ops-keys-witness") | nindent 6 }}
+      {{- include "bg-open-wallet.selectorLabels" (dict "root" $ "serviceName" $witnessBroker) | nindent 6 }}
   securityGroups:
     groupIds:
       - {{ $group | quote }}
+{{- end }}
 {{- end }}

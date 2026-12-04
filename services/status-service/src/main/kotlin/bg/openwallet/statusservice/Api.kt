@@ -36,40 +36,54 @@ class StatusHttpHandler(
     }
 
     @Synchronized
+    private fun isFinalTrustCommitted(now: Instant): Boolean {
+        val teardown = plannedTeardown ?: return false
+        if (now < teardown) return false
+        val final = preparedFinalHead(now)
+        val digest = final?.let { sha256Hex(it.compact.bytes()) }
+        val currentStatusDigests = if (final == null) emptyList() else finalReader?.statusDigests().orEmpty()
+        val warmHit = digest != null && verifiedFinalDigest == digest
+        val trusted = runCatching {
+            if (warmHit) {
+                if (finalReader != null) {
+                    val expectedDigests = verifiedFinalStatusDigests
+                        ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                    if (currentStatusDigests != expectedDigests) {
+                        throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                    }
+                    FinalStatusListDigest.requireComplete(currentStatusDigests, runId)
+                }
+                true
+            } else {
+                finalTrustCommitted(digest, currentStatusDigests)
+            }
+        }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+        if (trusted || verifiedFinalDigest != null) {
+            if (!trusted || final == null) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+            if (!warmHit && finalReader != null) {
+                runCatching { FinalStatusListDigest.requireComplete(currentStatusDigests, runId) }
+                    .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+            }
+            requireFinalPidObjects(final)
+            verifiedFinalDigest = digest
+            if (finalReader != null) verifiedFinalStatusDigests = currentStatusDigests
+            return true
+        }
+        return false
+    }
+
+    @Synchronized
     private fun pidHead(target: Long? = null): PairSnapshotHead {
         val now = clock.instant()
         val teardown = plannedTeardown
         if (teardown != null && now >= teardown) {
-            val final = preparedFinalHead(now)
-            val digest = final?.let { sha256Hex(it.compact.bytes()) }
-            val currentStatusDigests = if (final == null) emptyList() else finalReader?.statusDigests().orEmpty()
-            val warmHit = digest != null && verifiedFinalDigest == digest
-            val trusted = runCatching {
-                if (warmHit) {
-                    if (finalReader != null) {
-                        val expectedDigests = verifiedFinalStatusDigests
-                            ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-                        if (currentStatusDigests != expectedDigests) {
-                            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-                        }
-                        FinalStatusListDigest.requireComplete(currentStatusDigests, runId)
-                    }
-                    true
-                } else {
-                    finalTrustCommitted(digest, currentStatusDigests)
-                }
-            }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
-            if (trusted || verifiedFinalDigest != null) {
-                if (!trusted || final == null || (target != null && target != final.sequence)) {
+            if (isFinalTrustCommitted(now)) {
+                val final = preparedFinalHead(now) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                if (target != null && target != final.sequence) {
                     throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 }
-                if (!warmHit && finalReader != null) {
-                    runCatching { FinalStatusListDigest.requireComplete(currentStatusDigests, runId) }
-                        .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
-                }
-                requireFinalPidObjects(final)
-                verifiedFinalDigest = digest
-                if (finalReader != null) verifiedFinalStatusDigests = currentStatusDigests
                 return final
             }
             return chain.ordinaryHeadOrNull()?.takeIf {
@@ -229,7 +243,7 @@ class StatusHttpHandler(
             }
             val statusLists = JSON.createArrayNode()
             manifest.statusLists.forEach { row ->
-                val layoutNode = JSON.readTree(row.layoutJson)
+                val layoutNode = normalizeFinalLayoutNode(row.layoutJson)
                 statusLists.add(
                     JSON.createObjectNode()
                         .put("status_type", row.statusType)
@@ -359,10 +373,9 @@ class StatusHttpHandler(
         if (store == null && finalReader == null) return ServerResponse.notFound().build()
         val uri = lane.runPrefix(runId, issuer) + listId
         return Mono.fromCallable {
-            val now = clock.instant()
-            val head = if (plannedTeardown != null && now >= plannedTeardown) {
-                preparedFinalHead(now) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            } else pidHead()
+            // Always route through pidHead() so ordinary public PID list URLs stay on pre-teardown bytes
+            // until finalTrustCommitted flips true, then switch atomically to final tombstones.
+            val head = pidHead()
             val isFinal = plannedTeardown == head.issuedAt || chain.finalHeadOrNull()?.sequence == head.sequence
             val digest = digestInHead(head, lane.snapshotField, uri) ?: return@fromCallable null
             val stored = store?.get(digest)
@@ -374,9 +387,6 @@ class StatusHttpHandler(
             val maxAge = remainingCacheSeconds(bytes, responseNow, isFinal)
             Triple(head, bytes, maxAge)
         }.subscribeOn(Schedulers.boundedElastic()).flatMap { (head, bytes, maxAge) ->
-            if (plannedTeardown != null && head.issuedAt != plannedTeardown && clock.instant() >= plannedTeardown) {
-                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            }
             requireStillServeable(head)
             val cache = if (maxAge >= 1L) CacheControl.maxAge(maxAge, TimeUnit.SECONDS).cachePublic().mustRevalidate()
             else CacheControl.noStore()
@@ -406,13 +416,22 @@ class StatusHttpHandler(
         val uri = "${issuer.trimEnd('/')}/$lane/v1/$runId/$listId"
         return Mono.fromCallable {
             val now = clock.instant()
-            val sealedNow = seal?.isOpen() == false || (plannedTeardown != null && !now.isBefore(plannedTeardown))
-            if (sealedNow) {
+            if (isFinalTrustCommitted(now)) {
                 val tombstone = if (walletStatusLists != null) walletStatusLists.loadFinalTombstone(type, uri)
                     else finalReader?.statusObject(uri)
                 if (tombstone == null) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
                 val bytes = tombstone.bytes()
                 val maxAge = remainingCacheSeconds(bytes, clock.instant(), isFinal = true)
+                return@fromCallable bytes to maxAge
+            }
+            val sealedNow = seal?.isOpen() == false || (plannedTeardown != null && !now.isBefore(plannedTeardown))
+            if (sealedNow) {
+                // Before trust commit, ordinary public WIA/KA URLs MUST NOT expose prepared final tombstones;
+                // continue serving still-unexpired pre-teardown ordinary bytes until finalTrustCommitted flips.
+                val ordinary = walletStatusLists?.loadLastPublishedOrdinary(type, uri)
+                    ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                val bytes = ordinary.compact.bytes()
+                val maxAge = remainingCacheSeconds(bytes, clock.instant(), isFinal = false)
                 return@fromCallable bytes to maxAge
             }
             val service = walletStatusLists ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)

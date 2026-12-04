@@ -44,6 +44,9 @@ fun main(args: Array<String>) {
         "R16_CASCADE_RECHECKS_DEADLINE_AFTER_UPSTREAM_READS" to ::r16CascadeRechecksDeadlineAfterUpstreamReads,
         "R16_PID_SNAPSHOT_SUCCESSORS_AFTER_ENDPOINT" to ::r16PidSnapshotSuccessorsAfterEndpoint,
         "R23_PID_SNAPSHOT_CONSUMER_VALIDATION_AND_EXPIRY" to ::r23PidSnapshotConsumerValidationAndExpiry,
+        "R24_COMPACT_LAYOUT_AND_250_LIST_MANIFEST_BUDGET" to ::r24CompactLayoutAnd250ListManifestBudget,
+        "R24_PID_SNAPSHOT_CONSUMER_GENESIS_PIN_AND_TIME_RULES" to ::r24PidSnapshotConsumerGenesisPinAndTimeRules,
+        "R24_STATUS_LIST_READER_SIGNED_AND_HTTP_CONTRACTS" to ::r24StatusListReaderSignedAndHttpContracts,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -160,24 +163,25 @@ private fun ac2() {
     check(chain.current().sequence == 0L && chain.chainPage(0, 0)["objects"].size() == 1)
     val wrongEpoch = sd.copy(epoch = 1)
     expectRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH) { publisher.publish(at.plusSeconds(1), listOf(mdoc), listOf(wrongEpoch), sha256Hex(head.compact.bytes())) }
-    val consumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock)
+    val consumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock, sha256Hex(head.compact.bytes()))
     val mrow = SnapshotListRow(mdoc.uri, sha256Hex(mdoc.compact.bytes()))
     val srow = SnapshotListRow(sd.uri, sha256Hex(sd.compact.bytes()))
     // Finding 17: Non-canonical PID lane URLs (missing /v1/, swapped lane, wrong run) must be rejected by PidSnapshotConsumer.
     run {
-        val nonCanonicalConsumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock)
         val badMdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-mdoc/run/m", at, 0)
         objects.putIfAbsent(sha256Hex(badMdoc.compact.bytes()), badMdoc.compact)
         val badChain = PairSnapshotChain("onboarding-synthetic-v1", "run", InMemorySnapshotPersistence(), clock, headVerifier)
         val badPublisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, badChain, PrivateOperationSeal.inMemoryForTest())
         val badHead = badPublisher.publish(at, listOf(badMdoc), listOf(sd), null)
+        val nonCanonicalConsumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock, sha256Hex(badHead.compact.bytes()))
         check(!nonCanonicalConsumer.stageAndCommit(badHead, listOf(SnapshotListRow(badMdoc.uri, sha256Hex(badMdoc.compact.bytes()))), listOf(srow)))
         val swappedMdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-sd-jwt/v1/run/m", at, 0)
         objects.putIfAbsent(sha256Hex(swappedMdoc.compact.bytes()), swappedMdoc.compact)
         val swappedChain = PairSnapshotChain("onboarding-synthetic-v1", "run", InMemorySnapshotPersistence(), clock, headVerifier)
         val swappedPublisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, swappedChain, PrivateOperationSeal.inMemoryForTest())
         val swappedHead = swappedPublisher.publish(at, listOf(swappedMdoc), listOf(sd), null)
-        check(!nonCanonicalConsumer.stageAndCommit(swappedHead, listOf(SnapshotListRow(swappedMdoc.uri, sha256Hex(swappedMdoc.compact.bytes()))), listOf(srow)))
+        val swappedConsumer = PidSnapshotConsumer("onboarding-synthetic-v1", "run", signer, objects, clock, sha256Hex(swappedHead.compact.bytes()))
+        check(!swappedConsumer.stageAndCommit(swappedHead, listOf(SnapshotListRow(swappedMdoc.uri, sha256Hex(swappedMdoc.compact.bytes()))), listOf(srow)))
     }
     check(consumer.stageAndCommit(head, listOf(mrow), listOf(srow)))
     val prior = consumer.current()
@@ -898,6 +902,7 @@ private fun m3HangingListNeverStarvesHealthyAssociations() {
     val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
     server.executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
     server.createContext("/") { exchange ->
+        exchange.responseHeaders.set("Content-Type", "application/statuslist+jwt")
         exchange.sendResponseHeaders(200, 0)
         runCatching { while (true) { exchange.responseBody.write(65); exchange.responseBody.flush(); Thread.sleep(50) } }
     }
@@ -1391,14 +1396,14 @@ private fun r23PidSnapshotConsumerValidationAndExpiry() {
     )
     for (badList in badCases) {
         val (badHead, badMdocRows) = signSnapshot(badList)
-        val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock)
+        val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, sha256Hex(badHead.compact.bytes()))
         check(!consumer.stageAndCommit(badHead, badMdocRows, validSdRows)) {
             "PidSnapshotConsumer must reject malformed/expired PID status list"
         }
         check(consumer.current() == null)
     }
 
-    val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock)
+    val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, sha256Hex(validHead.compact.bytes()))
     check(consumer.stageAndCommit(validHead, validMdocRows, validSdRows))
     check(consumer.current()?.sequence == 0L)
     clock.advanceSeconds(24L * 3600L - 1L)
@@ -1406,4 +1411,191 @@ private fun r23PidSnapshotConsumerValidationAndExpiry() {
     clock.advanceSeconds(1L)
     check(consumer.current() == null) { "PidSnapshotConsumer.current() must fail closed once accepted.expiresAt is reached" }
     println("PROOF R23-#7 consumer_bits_lst_exp=validated current_expired=fail_closed")
+}
+
+private fun r24CompactLayoutAnd250ListManifestBudget() {
+    val random = SecureRandom()
+    val pidList = StatusList.create("pid-r24-compact", StatusListType.PID_MDOC, random)
+    repeat(100) { pidList.allocate(RandomIndexSource { random.nextInt(STATUS_ENTRY_COUNT) }) }
+    val layout = pidList.finalLayout()
+    val encoded = encodeFinalLayout(layout)
+    val node = JSON.readTree(encoded)
+    check(node["encoding"].asString() == PACKED_2BIT_LAYOUT_ENCODING)
+    val bitmapStr = node["bitmap"].asString()
+    check('=' !in bitmapStr) { "packed-2bit-v1 bitmap must be unpadded base64url" }
+    val packed = java.util.Base64.getUrlDecoder().decode(bitmapStr)
+    check(packed.size == STATUS_ENTRY_COUNT / 4) { "packed bitmap must be exactly 4096 bytes, got ${packed.size}" }
+    for (i in 0 until STATUS_ENTRY_COUNT) {
+        val code = (packed[i / 4].toInt() ushr ((i % 4) * 2)) and 3
+        val expected = when {
+            i in layout.assignedIndices -> 1
+            i in layout.decoyInvalidIndices -> 2
+            i in layout.decoySuspendedIndices -> 3
+            else -> 0
+        }
+        check(code == expected) { "packed-2bit-v1 mismatch at index $i: got $code expected $expected" }
+    }
+
+    // Legacy verbose layout JSON transparently normalizes to compact packed-2bit-v1.
+    val legacyJson = Jcs.encode(
+        JSON.createObjectNode()
+            .set("assigned_indices", JSON.createArrayNode().also { arr -> layout.assignedIndices.sorted().forEach(arr::add) })
+            .set("decoy_invalid_indices", JSON.createArrayNode().also { arr -> layout.decoyInvalidIndices.sorted().forEach(arr::add) })
+            .set("decoy_suspended_indices", JSON.createArrayNode().also { arr -> layout.decoySuspendedIndices.sorted().forEach(arr::add) }),
+    )
+    check(Jcs.encode(normalizeFinalLayoutNode(legacyJson)).contentEquals(encoded))
+
+    // A 250-list manifest using packed-2bit-v1 must be well under 2 MiB (and far below the 16 MiB cap)!
+    val runId = "AAAAAAAAAAAAAAAAAAAAAA"
+    val manifestLists = JSON.createArrayNode()
+    repeat(250) { idx ->
+        manifestLists.add(
+            JSON.createObjectNode()
+                .put("status_type", "PROOF_OF_AGE_MDOC")
+                .put("list_uri", "https://status.bg-open-wallet.test/poa/v1/$runId/list-${idx + 1}")
+                .put("compact_jwt_sha256", "%064x".format(idx + 1))
+                .put("path", "/final-publication/v1/$runId/objects/${"%064x".format(idx + 1)}.jwt")
+                .set("layout", JSON.readTree(encoded)),
+        )
+    }
+    val manifest = JSON.createObjectNode()
+        .put("schema_version", 1)
+        .put("profile_id", "onboarding-synthetic-v1")
+        .put("run_id", runId)
+        .set("final_pid_snapshot", JSON.createObjectNode()
+            .put("compact_jws_sha256", "a".repeat(64))
+            .put("path", "/pid-pair-snapshot/v1/$runId/objects/${"a".repeat(64)}.jws"))
+        .set("status_lists", manifestLists)
+    val manifestBytes = Jcs.encode(manifest)
+    check(manifestBytes.size < 2 * 1024 * 1024) {
+        "250-list manifest must be < 2 MiB, got ${manifestBytes.size} bytes"
+    }
+    println("PROOF R24-#5 packed_2bit_v1_roundtrip=exact manifest_250_lists_bytes=${manifestBytes.size} under_2mib=true")
+}
+
+private fun r24PidSnapshotConsumerGenesisPinAndTimeRules() {
+    val start = Instant.parse("2026-06-01T12:00:00Z")
+    val teardown = start.plus(Duration.ofDays(10))
+    val clock = MutableClock(start)
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "BBBBBBBBBBBBBBBBBBBBBB"
+    val signer = TestSigner("pid-status-signer")
+    val authority = TestAuthority()
+    val store = InMemoryPublishedObjectStore()
+    val listPublisher = StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
+    val mdocUri = "https://status.bg-open-wallet.test/pid-mdoc/v1/$runId/list-1"
+    val sdUri = "https://status.bg-open-wallet.test/pid-sd-jwt/v1/$runId/list-1"
+    val mdocList = PidStatusLists.restore(mdocUri, StatusListType.PID_MDOC, PidStatusLists.newLayout(mdocUri, StatusListType.PID_MDOC, emptySet(), SecureRandom()), emptyMap())
+    val sdList = PidStatusLists.restore(sdUri, StatusListType.PID_SD_JWT_VC, PidStatusLists.newLayout(sdUri, StatusListType.PID_SD_JWT_VC, emptySet(), SecureRandom()), emptyMap())
+
+    fun buildSnapshot(seq: Long, issuedAt: Instant, expiresAt: Instant, prevDigest: String): Triple<PairSnapshotHead, List<SnapshotListRow>, List<SnapshotListRow>> {
+        val m = listPublisher.publish(mdocList, mdocUri, issuedAt, seq)
+        val s = listPublisher.publish(sdList, sdUri, issuedAt, seq)
+        val md = sha256Hex(m.compact.bytes()); val sd = sha256Hex(s.compact.bytes())
+        store.putIfAbsent(md, m.compact); store.putIfAbsent(sd, s.compact)
+        val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
+            .put("sequence", seq).put("issued_at", issuedAt.toString()).put("expires_at", expiresAt.toString())
+            .put("previous_digest", prevDigest)
+            .set(PidStatusLane.MDOC.snapshotField, JSON.createArrayNode().add(JSON.createObjectNode().put("uri", mdocUri).put("compact_jws_sha256", md)))
+            .set(PidStatusLane.SD_JWT.snapshotField, JSON.createArrayNode().add(JSON.createObjectNode().put("uri", sdUri).put("compact_jws_sha256", sd)))
+        val compact = CompactJwsCodec(signer).sign(payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false)
+        return Triple(PairSnapshotHead(seq, issuedAt, expiresAt, prevDigest, compact), listOf(SnapshotListRow(mdocUri, md)), listOf(SnapshotListRow(sdUri, sd)))
+    }
+
+    val (genesis, gMdoc, gSd) = buildSnapshot(0L, start, start.plus(Duration.ofHours(24)), "0".repeat(64))
+    val genesisDigest = sha256Hex(genesis.compact.bytes())
+
+    // 1. Unpinned / mismatched genesis digest MUST be rejected!
+    val wrongPinConsumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, "f".repeat(64), teardown)
+    check(!wrongPinConsumer.stageAndCommit(genesis, gMdoc, gSd) && wrongPinConsumer.current() == null)
+
+    // 2. Non-24h ordinary validity period MUST be rejected even if genesis digest is pinned!
+    val (badValidity, bvM, bvS) = buildSnapshot(0L, start, start.plus(Duration.ofHours(48)), "0".repeat(64))
+    val badValidityConsumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, sha256Hex(badValidity.compact.bytes()), teardown)
+    check(!badValidityConsumer.stageAndCommit(badValidity, bvM, bvS) && badValidityConsumer.current() == null)
+
+    // 3. Future issued_at beyond 5-minute skew MUST be rejected!
+    val (futureSnap, fM, fS) = buildSnapshot(0L, start.plusSeconds(301), start.plusSeconds(301).plus(Duration.ofHours(24)), "0".repeat(64))
+    val futureConsumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, sha256Hex(futureSnap.compact.bytes()), teardown)
+    check(!futureConsumer.stageAndCommit(futureSnap, fM, fS) && futureConsumer.current() == null)
+
+    // 4. Valid pinned genesis commits, rejects backwards issued_at and bad successor validity, accepts exact teardown+31d final!
+    val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock, genesisDigest, teardown)
+    check(consumer.stageAndCommit(genesis, gMdoc, gSd) && consumer.current()?.sequence == 0L)
+
+    val (backwards, bwM, bwS) = buildSnapshot(1L, start.minusSeconds(1), start.minusSeconds(1).plus(Duration.ofHours(24)), genesisDigest)
+    check(!consumer.stageAndCommit(backwards, bwM, bwS) && consumer.current()?.sequence == 0L)
+
+    val (badSuccessorValidity, bsvM, bsvS) = buildSnapshot(1L, start.plusSeconds(60), start.plus(Duration.ofHours(12)), genesisDigest)
+    check(!consumer.stageAndCommit(badSuccessorValidity, bsvM, bsvS) && consumer.current()?.sequence == 0L)
+
+    // Advance to planned teardown: exact teardown + 31d final snapshot is accepted!
+    clock.advanceSeconds(Duration.between(start, teardown).seconds)
+    val (finalSnap, fnM, fnS) = buildSnapshot(1L, teardown, teardown.plus(Duration.ofDays(31)), genesisDigest)
+    check(consumer.stageAndCommit(finalSnap, fnM, fnS) && consumer.current()?.sequence == 1L)
+    println("PROOF R24-#9 genesis_pin=enforced ordinary_24h=enforced skew_5m=enforced final_teardown_31d=enforced")
+}
+
+private fun r24StatusListReaderSignedAndHttpContracts() {
+    val now = Instant.parse("2026-06-01T12:00:00Z")
+    val clock = MutableClock(now)
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "CCCCCCCCCCCCCCCCCCCCCC"
+    val pidSigner = TestSigner("pid-status-signer")
+    val wiaSigner = TestSigner("wia-status-signer")
+    val authority = TestAuthority()
+
+    // 1. verifyPidStatusListJws rejects non-canonical issuer even when starting with https://!
+    val evilPidPublisher = StatusListPublisher(profileId, runId, "https://evil.example", listOf(pidSigner), authority, PrivateOperationSeal.inMemoryForTest())
+    val pidUri = "https://status.bg-open-wallet.test/pid-mdoc/v1/$runId/list-1"
+    val pidList = PidStatusLists.restore(pidUri, StatusListType.PID_MDOC, PidStatusLists.newLayout(pidUri, StatusListType.PID_MDOC, emptySet(), SecureRandom()), emptyMap())
+    val evilCompact = evilPidPublisher.publish(pidList, pidUri, now, epoch = 0L).compact.bytes()
+    expectRefusal(RefusalCode.INVALID_WIRE) {
+        pidSigner.verifyPidStatusListJws(evilCompact, pidUri, profileId, runId, 0L, now)
+    }
+
+    // 2. WIA/KA reader rejects signed lifetime != 2_678_400s!
+    val wiaPublisher = StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", listOf(wiaSigner), authority, PrivateOperationSeal.inMemoryForTest())
+    val wiaList = StatusList.create("r24-15-wia", StatusListType.WIA_CLIENT_STATUS, SecureRandom())
+    val wiaUri = "https://status.bg-open-wallet.test/wia/v1/$runId/list-1"
+    val shortLifetime = wiaPublisher.publish(wiaList, wiaUri, now, expiry = now.plusSeconds(3600)).compact.bytes()
+    val longLifetime = wiaPublisher.publish(wiaList, wiaUri, now, expiry = now.plusSeconds(STATUS_EXPIRY_SECONDS + 1)).compact.bytes()
+    val exactLifetime = wiaPublisher.publish(wiaList, wiaUri, now, expiry = now.plusSeconds(STATUS_EXPIRY_SECONDS)).compact.bytes()
+    val reader = VerifiedHttpStatusListReader(listOf(wiaSigner), clock, "https://status.bg-open-wallet.test", profileId, runId, { _, _, _ -> true }, fetch = { null })
+    val ref = StatusReference(wiaUri, (0 until STATUS_ENTRY_COUNT).first { wiaList.valueAt(it) == 0 })
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, shortLifetime, ref) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, longLifetime, ref) == UpstreamState.UNVERIFIABLE)
+    check(reader.classify(StatusListType.WIA_CLIENT_STATUS, exactLifetime, ref) == UpstreamState.VALID)
+
+    // 3. WIA/KA HTTP reader enforces exact Content-Type: application/statuslist+jwt and 262_144-byte max body!
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/wrong-type") { ex ->
+        val body = "ok".toByteArray()
+        ex.responseHeaders.set("Content-Type", "application/json")
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+    }
+    server.createContext("/oversized") { ex ->
+        val body = ByteArray(262_145) { 65 }
+        ex.responseHeaders.set("Content-Type", "application/statuslist+jwt")
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+    }
+    server.createContext("/exact") { ex ->
+        val body = ByteArray(262_144) { 65 }
+        ex.responseHeaders.set("Content-Type", "application/statuslist+jwt")
+        ex.sendResponseHeaders(200, body.size.toLong())
+        ex.responseBody.use { it.write(body) }
+    }
+    server.start()
+    try {
+        val client = java.net.http.HttpClient.newHttpClient()
+        val base = "http://127.0.0.1:${server.address.port}"
+        check(VerifiedHttpStatusListReader.fetchBounded(client, java.net.URI("$base/wrong-type"), Duration.ofSeconds(2)) == null)
+        check(VerifiedHttpStatusListReader.fetchBounded(client, java.net.URI("$base/oversized"), Duration.ofSeconds(2)) == null)
+        check(VerifiedHttpStatusListReader.fetchBounded(client, java.net.URI("$base/exact"), Duration.ofSeconds(2))?.size == 262_144)
+    } finally {
+        server.stop(0)
+    }
+    println("PROOF R24-#15 canonical_pid_issuer=enforced wia_ka_exact_31d_exp=enforced http_content_type_and_256kib=enforced")
 }

@@ -40,14 +40,19 @@ class TrustPublicationConfiguration {
     @Bean fun canonicalTrustProfile(): CanonicalTrustProfile = CanonicalTrustProfile.load()
 
     @ConditionalOnMissingBean(TrustRuntimeInputs::class)
-    @Bean fun trustRuntimeInputs(profile: CanonicalTrustProfile, environment: Environment): TrustRuntimeInputs =
-        ProductionTrustRuntime.load(profile, System.getenv(), environment.getProperty("bgow.trust.read-only") == "true")
+    @Bean fun trustRuntimeInputs(profile: CanonicalTrustProfile, environment: Environment): TrustRuntimeInputs {
+        val mergedEnv = mergedTrustEnvironment(environment)
+        val readOnly = environment.getProperty("bgow.trust.read-only") == "true"
+        return ProductionTrustRuntime.load(profile, mergedEnv, readOnly)
+    }
 
     @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs,
-        anchors: TrustedTimeAnchorService): TrustProjectionService = TrustProjectionService(
+        anchors: TrustedTimeAnchorService, environment: Environment): TrustProjectionService = TrustProjectionService(
         profile, inputs.bootstrap, inputs.currentTrustSigner, inputs.successorTrustSigner, inputs.initialTrustDecision,
         inputs.projectionPersistence, inputs.clock,
-        inputs.finalStatus ?: RuntimeFinalStatusPublicationSource.fromEnvironmentOrNull(profile, inputs.bootstrap.context, System.getenv()),
+        inputs.finalStatus ?: RuntimeFinalStatusPublicationSource.fromEnvironmentOrNull(
+            profile, inputs.bootstrap.context, mergedTrustEnvironment(environment),
+        ),
         anchors,
     )
 
@@ -78,9 +83,12 @@ class TrustPublicationConfiguration {
             .andRoute(path(profile.trustedTime.successorsPagePathTemplate), handler::timeSuccessors)
             .andRoute(path(profile.refreshPathTemplate), handler::refresh)
 
-    /** B-H2: read-only EU LOTL / member-state TSL endpoints; they answer 503 until configured. */
-    @Bean fun euTrustListService(environment: Environment): EuTrustListService =
-        EuTrustListService(EuTrustListSettings.fromProperties(environment::getProperty), EuTrustChainResolver.httpsFetcher())
+    /**
+     * External EU LOTL / member-state TSL retrieval is strictly disabled in the synthetic read API
+     * (docs/components/svc-trust.md:19-22). Incoming read API requests never perform outbound HTTPS
+     * fetches; external retrieval belongs only to a separate restricted-egress worker process.
+     */
+    @Bean fun euTrustListService(): EuTrustListService = EuTrustListService.disabled()
 
     @Bean fun euTrustListRoutes(service: EuTrustListService): RouterFunction<ServerResponse> {
         val handler = EuTrustListHttpHandler(service)
@@ -96,17 +104,68 @@ class TrustPublicationConfiguration {
     }
 
     @ConditionalOnProperty(name = ["bgow.trust.read-only"], havingValue = "false", matchIfMissing = true)
-    @Bean fun trustSchedulers(projections: TrustProjectionService, anchors: TrustedTimeAnchorService): TrustSchedulers = TrustSchedulers(projections, anchors)
+    @Bean fun trustSchedulers(
+        projections: TrustProjectionService,
+        anchors: TrustedTimeAnchorService,
+        environment: Environment,
+    ): TrustSchedulers {
+        val mergedEnv = mergedTrustEnvironment(environment)
+        val active = ProductionTrustRuntime.resolveMode(
+            mergedEnv,
+            readOnly = environment.getProperty("bgow.trust.read-only") == "true",
+        ) == TrustRuntimeMode.ACTIVE
+        return TrustSchedulers(projections, anchors, active)
+    }
 }
 
-class TrustSchedulers(private val projections: TrustProjectionService, private val anchors: TrustedTimeAnchorService) {
-    @Scheduled(fixedDelay = 250) fun projectionHeartbeat() { projections.heartbeatIfDue() }
-    @Scheduled(fixedDelay = 250) fun trustedTimeHeartbeat() { anchors.heartbeatIfDue() }
+private val TRUST_ENV_KEYS = listOf(
+    "BGOW_TRUST_MODE",
+    "BGOW_TRUST_RUN_ID",
+    "BGOW_TRUST_BOOTSTRAP_PATH",
+    "BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_PATH",
+    "BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256",
+    "BGOW_TRUST_PROJECTION_CHAIN_PATH",
+    "BGOW_TRUST_TIME_CHAIN_PATH",
+    "BGOW_TRUST_TIME_GENESIS_PATH",
+    "BGOW_TRUST_INITIAL_DECISION_PATH",
+    "BGOW_TRUST_WORKLOAD_TLS_KEYSTORE",
+    "BGOW_TRUST_WORKLOAD_TLS_PASSWORD_FILE",
+    "BGOW_TRUST_WORKLOAD_TRUST_ROOT_DER",
+    "BGOW_TRUST_BROKER_SERVER_SPIFFE_ID",
+    "BGOW_TRUST_BROKER_TRUST_ADDRESS",
+    "BGOW_TRUST_BROKER_TIME_ADDRESS",
+    "BGOW_TRUST_FINAL_STATUS_DIR",
+    "BGOW_TRUST_FINAL_STATUS_URL",
+    "BGOW_TRUST_FINAL_STATUS_CA_CERT_PATH",
+)
+
+private fun mergedTrustEnvironment(environment: Environment): Map<String, String> {
+    val merged = LinkedHashMap<String, String>(System.getenv())
+    for (key in TRUST_ENV_KEYS) {
+        val value = environment.getProperty(key)?.takeIf(String::isNotBlank)
+            ?: environment.getProperty(key.lowercase().replace('_', '.'))?.takeIf(String::isNotBlank)
+        if (value != null) merged[key] = value
+    }
+    return merged
+}
+
+class TrustSchedulers(
+    private val projections: TrustProjectionService,
+    private val anchors: TrustedTimeAnchorService,
+    private val enabled: Boolean = true,
+) {
+    @Scheduled(fixedDelay = 250) fun projectionHeartbeat() { if (enabled) projections.heartbeatIfDue() }
+    @Scheduled(fixedDelay = 250) fun trustedTimeHeartbeat() { if (enabled) anchors.heartbeatIfDue() }
     @Scheduled(fixedDelay = 100) fun teardownFinalization() {
+        if (!enabled) return
         try {
             projections.finalizeAtTeardownIfDue()
         } catch (failure: Exception) {
-            projections.recordMissedTeardownFailure(failure)
+            try {
+                projections.recordMissedTeardownFailure(failure)
+            } catch (persistFailure: Exception) {
+                failure.addSuppressed(persistFailure)
+            }
             System.err.println("Teardown finalization failed (run evidence incomplete): ${failure.message ?: failure::class.simpleName}")
         }
     }

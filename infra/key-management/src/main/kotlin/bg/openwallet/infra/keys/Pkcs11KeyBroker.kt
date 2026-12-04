@@ -1278,12 +1278,17 @@ class Pkcs11KeyBroker(
         temporal?.requireOrdinaryPrivateUse(keyId)
         if (lives.containsKey(keyId) || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
         val bytes = readPlaintext(plaintext, maximumPlaintextBytes, expectedPlaintextSha256)
+        temporal?.requireOrdinaryPrivateUse(keyId)
         val key = instantiate(definition)
         val nonce = ByteArray(12).also(random::nextBytes)
         return try {
+            temporal?.requireOrdinaryPrivateUse(keyId)
             val ciphertext = token.encrypt(keyId, nonce, recordAad(authenticatedData, keyId, key.versionId), bytes)
             // The object key itself is non-extractable. No DEK is exported or wrapped.
             OpaqueWrappedObject(keyId, key.versionId, nonce, ciphertext, byteArrayOf(), byteArrayOf())
+        } catch (failure: KeyBrokerRefusalException) {
+            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
+            throw failure
         } catch (failure: Exception) {
             endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
             refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
@@ -1329,6 +1334,7 @@ class Pkcs11KeyBroker(
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
         val bytes = readPlaintext(plaintext, maximumPlaintextBytes, expectedPlaintextSha256)
+        temporal?.requireOrdinaryPrivateUse(keyId)
         val ring = envelopes.computeIfAbsent(keyId) {
             val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
             loadEnvelope(definition, Duration.ofMinutes(pattern.decryptOverlapMinutes()))
@@ -1338,12 +1344,16 @@ class Pkcs11KeyBroker(
             version.requireMintableAt(lifecycleNow())
             val nonce = ByteArray(12).also(random::nextBytes)
             val marker = Base64.getEncoder().encodeToString(nonce)
+            temporal?.requireOrdinaryPrivateUse(keyId)
             if (!version.usedNonces.add(marker)) refused(KeyBrokerRefusalReason.NONCE_REUSE)
             persistEnvelope(keyId, ring)  // Burn the nonce before any token encryption can occur.
             return try {
+                temporal?.requireOrdinaryPrivateUse(keyId)
                 val ciphertext = token.encrypt(version.tokenObjectId, nonce,
                     recordAad(authenticatedData, keyId, version.key.versionId), bytes)
                 OpaqueWrappedObject(keyId, version.key.versionId, nonce, ciphertext, byteArrayOf(), byteArrayOf())
+            } catch (failure: KeyBrokerRefusalException) {
+                throw failure
             } catch (failure: Exception) {
                 refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
             }

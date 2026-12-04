@@ -425,6 +425,20 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(app.contains("\"BGOWReaderRootsDERBase64\""))
     let plist = try String(contentsOf: appRoot.appendingPathComponent("Info.plist"), encoding: .utf8)
     #expect(plist.contains("<key>BGOWReaderRootsDERBase64</key><string>$(BGOW_READER_ROOTS_DER_BASE64)</string>"))
+    // Round 24 Finding #2: All 3 ReaderAuth inputs + genesis pin + trusted-time pins + teardown declared in Info.plist
+    #expect(plist.contains("<key>BGOWReaderAccessCRLBase64</key><string>$(BGOW_READER_ACCESS_CRL_BASE64)</string>"))
+    #expect(plist.contains("<key>BGOWRPRegistryProjectionJWS</key><string>$(BGOW_RP_REGISTRY_PROJECTION_JWS)</string>"))
+    #expect(plist.contains("<key>BGOWRPProjectionSignersSPKIBase64</key><string>$(BGOW_RP_PROJECTION_SIGNERS_SPKI_BASE64)</string>"))
+    #expect(plist.contains("<key>BGOWRPProjectionGenesisSHA256</key><string>$(BGOW_RP_PROJECTION_GENESIS_SHA256)</string>"))
+    #expect(plist.contains("<key>BGOWTrustedTimePinsBase64</key><string>$(BGOW_TRUSTED_TIME_PINS_BASE64)</string>"))
+    #expect(plist.contains("<key>BGOWRunPlannedTeardown</key><string>$(BGOW_RUN_PLANNED_TEARDOWN)</string>"))
+    // Round 24 Finding #1, #10, #13: Live app wires WalletTrustedTime (never `{ nil }`), schedules PoA, gates manual PoA button
+    #expect(!app.contains("trustedTime: { nil }"))
+    #expect(app.contains("WalletTrustedTime.fromRelease("))
+    #expect(app.contains("trustedTimeClient: walletTrustedTime"))
+    #expect(app.contains("startPoaReplenishmentScheduler()"))
+    let docsView = try String(contentsOf: appRoot.appendingPathComponent("DocumentsView.swift"), encoding: .utf8)
+    #expect(docsView.contains("if model.canTriggerManualPoaReplenishment"))
 
     let state = try String(contentsOf: packageRoot.appendingPathComponent("Sources/IOSWalletCore/WalletAppState.swift"), encoding: .utf8)
     let approve = try #require(state.range(of: "public func approveIncomingBlePresentation("))

@@ -353,10 +353,10 @@ internal fun WalletApp(
                                             ageCredential = ageCredential,
                                             busy = session.busy,
                                             onAgeCheck = { openFull(FullDestination.PREDICATE, WalletScreen.DOCUMENT) },
-                                            onReplenishAge = {
-                                                if (session.canTriggerManualPoaReplenishment()) {
-                                                    session.run { issueProofOfAge() }
-                                                }
+                                            onReplenishAge = if (session.canTriggerManualPoaReplenishment()) {
+                                                { session.run { issueProofOfAge() } }
+                                            } else {
+                                                null
                                             },
                                             onDelete = {
                                                 session.run(onDone = { screen = origin }) { removeCredential(item.kind, item.id) }

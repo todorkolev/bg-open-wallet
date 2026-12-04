@@ -431,6 +431,7 @@ public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
     public let poaDrainingAliases: Set<String>?
     public let poaRetirementRecoveryBlocked: Bool?
     public let poaCutoverAtEpochMillis: Int64?
+    public let poaRetiredEpochID: String?
 
     public init(
         available: [SingleUsePidInstance],
@@ -441,7 +442,8 @@ public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
         poaEpochID: String? = nil,
         poaDrainingAliases: Set<String>? = nil,
         poaRetirementRecoveryBlocked: Bool? = nil,
-        poaCutoverAtEpochMillis: Int64? = nil
+        poaCutoverAtEpochMillis: Int64? = nil,
+        poaRetiredEpochID: String? = nil
     ) {
         self.available = available
         self.consumedInstanceIDs = consumedInstanceIDs
@@ -452,6 +454,7 @@ public struct PidBatchPoolSnapshot: Sendable, Equatable, Codable {
         self.poaDrainingAliases = poaDrainingAliases
         self.poaRetirementRecoveryBlocked = poaRetirementRecoveryBlocked
         self.poaCutoverAtEpochMillis = poaCutoverAtEpochMillis
+        self.poaRetiredEpochID = poaRetiredEpochID
     }
 }
 
@@ -558,6 +561,7 @@ public final class PidBatchPool: @unchecked Sendable {
     private var poaEpochID: String?
     private var poaDrainingAliases: Set<String>?
     private var poaCutoverAtEpochMillis: Int64?
+    private var poaRetiredEpochID: String?
     private let persistence: (any PidBatchPoolPersistence)?
     private let onDestroyKeyAlias: (@Sendable (String) throws -> Void)?
     private var available: [StoredInstance] = []
@@ -596,6 +600,7 @@ public final class PidBatchPool: @unchecked Sendable {
                 poaDrainingAliases = restored.poaDrainingAliases
                 poaRetirementRecoveryBlocked = restored.poaRetirementRecoveryBlocked ?? false
                 poaCutoverAtEpochMillis = restored.poaCutoverAtEpochMillis
+                poaRetiredEpochID = restored.poaRetiredEpochID
                 for item in restored.available {
                     if isAdmitted(item),
                        !consumedInstanceIDs.contains(item.instanceID),
@@ -644,6 +649,12 @@ public final class PidBatchPool: @unchecked Sendable {
         }
     }
 
+    public func isPoaRetirementFinished(epochID: String) -> Bool {
+        lock.withLock {
+            poaEpochID == epochID && poaRetiredEpochID == epochID && poaDrainingAliases == nil
+        }
+    }
+
     func markPoaRetirementRecoveryBlocked(_ blocked: Bool) throws {
         try lock.withLock {
             guard poaRetirementRecoveryBlocked != blocked else { return }
@@ -660,6 +671,10 @@ public final class PidBatchPool: @unchecked Sendable {
     func finishPoaRetirement(epochID: String) throws {
         try lock.withLock {
             guard poaEpochID == epochID else { throw WalletIssue.invalidTransition }
+            if poaRetiredEpochID == epochID && poaDrainingAliases == nil && !poaRetirementRecoveryBlocked {
+                try deletePendingKeysLocked()
+                return
+            }
             let deletions = pendingKeyDeletions.union(poaDrainingAliases ?? [])
             try persistSnapshotLocked(
                 availableItems: available,
@@ -669,11 +684,13 @@ public final class PidBatchPool: @unchecked Sendable {
                 ageEpoch: poaEpochID,
                 drainingAliases: .some(nil),
                 retirementBlocked: false,
-                cutoverAtMillis: .some(nil)
+                cutoverAtMillis: .some(nil),
+                retiredEpochID: .some(epochID)
             )
             poaRetirementRecoveryBlocked = false
             poaDrainingAliases = nil
             poaCutoverAtEpochMillis = nil
+            poaRetiredEpochID = epochID
             pendingKeyDeletions = deletions
             try deletePendingKeysLocked()
         }
@@ -814,6 +831,7 @@ public final class PidBatchPool: @unchecked Sendable {
             } else {
                 nextCutoverAtMillis = poaCutoverAtEpochMillis
             }
+            let nextRetiredEpochID: String? = (supersedePID || agePack) ? nil : poaRetiredEpochID
             let retired = available.filter { item in predecessorPairs.contains { $0.covers(item.detachedCopy()) } } + draining + supersededPoa
             let retiredIDs = Set(retired.map(\.instanceID))
             let remaining = available.filter { !retiredIDs.contains($0.instanceID) }
@@ -860,7 +878,8 @@ public final class PidBatchPool: @unchecked Sendable {
                     pairs: nextPairs, keyDeletions: pendingKeyDeletions.union(aliases),
                     ageEpoch: nextPoaEpoch, drainingAliases: .some(nextDraining),
                     retirementBlocked: nextRetirementBlocked,
-                    cutoverAtMillis: .some(nextCutoverAtMillis)
+                    cutoverAtMillis: .some(nextCutoverAtMillis),
+                    retiredEpochID: .some(nextRetiredEpochID)
                 )
             } catch {
                 for index in candidateCopies.indices {
@@ -882,6 +901,7 @@ public final class PidBatchPool: @unchecked Sendable {
             poaDrainingAliases = nextDraining
             poaRetirementRecoveryBlocked = nextRetirementBlocked
             poaCutoverAtEpochMillis = nextCutoverAtMillis
+            poaRetiredEpochID = nextRetiredEpochID
             for copy in candidateCopies {
                 available.append(copy)
                 queuedInstanceIDs.insert(copy.instanceID)
@@ -926,7 +946,8 @@ public final class PidBatchPool: @unchecked Sendable {
             consumedAliases: consumedKeyAliases.union(aliases), pairs: clearPID ? [] : activatedPairs, keyDeletions: deletions,
             ageEpoch: clearPoa ? nil : poaEpochID, drainingAliases: .some(clearPoa ? nil : poaDrainingAliases),
             retirementBlocked: clearPoa ? false : poaRetirementRecoveryBlocked,
-            cutoverAtMillis: clearPoa ? .some(nil) : nil)
+            cutoverAtMillis: clearPoa ? .some(nil) : nil,
+            retiredEpochID: clearPoa ? .some(nil) : nil)
         for index in available.indices where ids.contains(available[index].instanceID) { available[index].wipe() }
         available = remaining
         queuedInstanceIDs.subtract(ids)
@@ -940,6 +961,7 @@ public final class PidBatchPool: @unchecked Sendable {
             poaDrainingAliases = nil
             poaRetirementRecoveryBlocked = false
             poaCutoverAtEpochMillis = nil
+            poaRetiredEpochID = nil
         }
         try deletePendingKeysLocked()
     }
@@ -1041,7 +1063,8 @@ public final class PidBatchPool: @unchecked Sendable {
             consumedKeyAliases: consumedKeyAliases, activatedPairs: activatedPairs, pendingKeyDeletions: pendingKeyDeletions,
             poaEpochID: poaEpochID, poaDrainingAliases: poaDrainingAliases,
             poaRetirementRecoveryBlocked: poaRetirementRecoveryBlocked,
-            poaCutoverAtEpochMillis: poaCutoverAtEpochMillis
+            poaCutoverAtEpochMillis: poaCutoverAtEpochMillis,
+            poaRetiredEpochID: poaRetiredEpochID
         )
     }
 
@@ -1054,7 +1077,8 @@ public final class PidBatchPool: @unchecked Sendable {
         ageEpoch: String? = nil,
         drainingAliases: Set<String>?? = nil,
         retirementBlocked: Bool? = nil,
-        cutoverAtMillis: Int64?? = nil
+        cutoverAtMillis: Int64?? = nil,
+        retiredEpochID: String?? = nil
     ) throws {
         guard let persistence else { return }
         let snap = PidBatchPoolSnapshot(
@@ -1065,7 +1089,8 @@ public final class PidBatchPool: @unchecked Sendable {
             poaEpochID: drainingAliases == nil ? poaEpochID : ageEpoch,
             poaDrainingAliases: drainingAliases ?? poaDrainingAliases,
             poaRetirementRecoveryBlocked: retirementBlocked ?? poaRetirementRecoveryBlocked,
-            poaCutoverAtEpochMillis: cutoverAtMillis ?? poaCutoverAtEpochMillis
+            poaCutoverAtEpochMillis: cutoverAtMillis ?? poaCutoverAtEpochMillis,
+            poaRetiredEpochID: retiredEpochID ?? poaRetiredEpochID
         )
         try persistence.save(snap)
     }
