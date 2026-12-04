@@ -79,9 +79,16 @@ internal class WalletGatewayFactory(private val application: Application, privat
             EncryptedWalletStorage.android(application,
                 "live-pid-oauth-${bg.openwallet.wallet.net.LiveCredentialHooks.storageId(settings.runId)}", "bgow.wallet.pid-oauth.v1")
         }
+        val pidSigningHistory = bg.openwallet.wallet.net.PidSigningHistory.fromRelease(BuildConfig.PID_SIGNING_HISTORY)
+        val runPlannedTeardown = settings.plannedTeardown ?: pidSigningHistory?.plannedTeardown
         val authorization = LiveCredentialWiring.authorization(credentialKeys, settings, transport, pidOAuth = pidOAuth)
-        val membership = configuration { LiveCredentialWiring.fullMembership(application, credentialKeys, settings, transport,
-            authorization, credentialHooks.eaaIssuerRoots) }
+        val membership = configuration {
+            LiveCredentialWiring.fullMembership(
+                application, credentialKeys, settings, transport,
+                authorization, credentialHooks.eaaIssuerRoots,
+                plannedTeardown = runPlannedTeardown,
+            )
+        }
         return LiveWalletHttpGateway(
             settings, transport, configuration { preferences.checkpoints(settings) },
             physicalWalletKeys = walletKeys,
@@ -93,6 +100,7 @@ internal class WalletGatewayFactory(private val application: Application, privat
                 BuildConfig.POA_DOCUMENT_CRL,
                 java.net.URI("https://trust." + "bg-open-wallet.test"),
                 BuildConfig.POA_STATUS_SIGNER_SPKI,
+                plannedTeardown = runPlannedTeardown,
                 crlStore = bg.openwallet.wallet.net.EncryptedPoaCrlStore {
                     bg.openwallet.wallet.storage.EncryptedWalletStorage.android(
                         application,
@@ -106,7 +114,7 @@ internal class WalletGatewayFactory(private val application: Application, privat
             credentialKeys = credentialKeys,
             pidActivationReceiptKey = LiveCredentialWiring.receiptKey(BuildConfig.PID_ACTIVATION_RECEIPT_SPKI),
             pidSdJwtRoots = LiveCredentialWiring.issuerRoots(BuildConfig.PID_SD_JWT_ISSUER_ROOTS),
-            pidSigningHistory = bg.openwallet.wallet.net.PidSigningHistory.fromRelease(BuildConfig.PID_SIGNING_HISTORY),
+            pidSigningHistory = pidSigningHistory,
             credentialVault = credentialHooks.vault(
                 bg.openwallet.wallet.storage.EncryptedWalletStorage.android(
                     application,

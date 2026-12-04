@@ -42,11 +42,41 @@ internal fun ProjectionSigner.verifyPidStatusListJws(
     profileId: String,
     runId: String,
     epoch: Long,
+    now: Instant? = null,
 ): tools.jackson.databind.node.ObjectNode {
+    if (compact.size > 262_144) throw StatusRefusal(RefusalCode.INVALID_WIRE)
     val payload = CompactJwsCodec(this).verify(compact, "statuslist+jwt", PID_STATUS_LIST_FIELDS, statusHeader = true)
-    if (payload["sub"]?.asString() != uri || payload["profile_id"]?.asString() != profileId ||
-        payload["run_id"]?.asString() != runId || payload["pid_status_epoch"]?.asLong() != epoch
-    ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+    val sub = payload["sub"]?.takeIf { it.isString }?.asString()
+    val profile = payload["profile_id"]?.takeIf { it.isString }?.asString()
+    val run = payload["run_id"]?.takeIf { it.isString }?.asString()
+    val pidEpoch = payload["pid_status_epoch"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
+    if (sub != uri || profile != profileId || run != runId || pidEpoch != epoch) {
+        throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+    }
+    val iss = payload["iss"]?.takeIf { it.isString }?.asString()
+    val iat = payload["iat"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
+    val exp = payload["exp"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
+    val ttl = payload["ttl"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
+    if (iss.isNullOrBlank() || !iss.startsWith("https://") || iat == null || exp == null || ttl != STATUS_TTL_SECONDS ||
+        exp <= iat || exp - iat != STATUS_EXPIRY_SECONDS
+    ) {
+        throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    }
+    if (now != null) {
+        val issuedAt = Instant.ofEpochSecond(iat)
+        val expiresAt = Instant.ofEpochSecond(exp)
+        if (!now.isBefore(expiresAt) || issuedAt.isAfter(now.plusSeconds(300))) {
+            throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
+    }
+    val statusList = payload["status_list"] as? tools.jackson.databind.node.ObjectNode
+        ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    val bits = statusList["bits"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()
+        ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    if (bits != 2) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    val lst = statusList["lst"]?.takeIf { it.isString }?.asString()
+        ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    decodeStatusList(2, lst)
     return payload
 }
 
@@ -177,14 +207,18 @@ class PidSnapshotConsumer(
         if ((mdoc + sdJwt).any { row ->
                 val bytes = objectStore.get(row.compactJwsSha256)?.bytes()
                 bytes == null || sha256Hex(bytes) != row.compactJwsSha256 ||
-                    runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence) }.isFailure
+                    runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence, now = clock.instant()) }.isFailure
             }
         ) return false
         accepted = candidate.copy(compact = ExactBytes(candidate.compact.bytes()))
         return true
     }
 
-    @Synchronized fun current(): PairSnapshotHead? = accepted?.copy(compact = ExactBytes(accepted!!.compact.bytes()))
+    @Synchronized fun current(): PairSnapshotHead? {
+        val current = accepted ?: return null
+        if (!clock.instant().isBefore(current.expiresAt)) return null
+        return current.copy(compact = ExactBytes(current.compact.bytes()))
+    }
 
     private fun snapshotRows(node: tools.jackson.databind.JsonNode?): List<SnapshotListRow>? {
         if (node == null || !node.isArray) return null

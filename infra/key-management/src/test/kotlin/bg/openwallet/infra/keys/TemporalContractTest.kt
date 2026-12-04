@@ -26,22 +26,30 @@ private fun scalar32(value: BigInteger): ByteArray = value.toByteArray().let { b
 private fun keypair(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
     initialize(ECGenParameterSpec("secp256r1"))
 }.generateKeyPair()
+private fun ed25519Keypair(): KeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
 private fun version(id: String, key: KeyPair) = "$id.${b64(MessageDigest.getInstance("SHA-256").digest(key.public.encoded))}"
-private fun history(id: String, key: KeyPair): JsonValue {
-    val point = (key.public as ECPublicKey).w
+private fun history(id: String, key: KeyPair, validUntil: String = "2030-03-01T00:00:00Z", certDerSha256: String = "NONE"): JsonValue {
+    val isEd25519 = id in RunBootstrapJws.ed25519KeyHistoryIds
+    val jwk = if (isEd25519) {
+        val spki = key.public.encoded
+        tj("kty" to ts("OKP"), "crv" to ts("Ed25519"), "x" to ts(b64(spki.copyOfRange(spki.size - 32, spki.size))))
+    } else {
+        val point = (key.public as ECPublicKey).w
+        tj("kty" to ts("EC"), "crv" to ts("P-256"),
+            "x" to ts(b64(scalar32(point.affineX))), "y" to ts(b64(scalar32(point.affineY))))
+    }
     return tj("logical_key_id" to ts(id), "key_version_id" to ts(version(id, key)),
         "artifact_ids" to JsonArray(mutableListOf(ts(when (id) {
             "trust-projection-signer" -> "PROJECTION_TRUST"
             "trusted-time-signer" -> "TRUSTED_TIME_SIGNED_ANCHOR"
             else -> "TRUST_SYNTHETIC_RUN_BOOTSTRAP"
         }))),
-        "purpose" to ts("TRUST_BOOTSTRAP"), "algorithm" to ts("ES256"),
-        "public_jwk" to tj("kty" to ts("EC"), "crv" to ts("P-256"),
-            "x" to ts(b64(scalar32(point.affineX))), "y" to ts(b64(scalar32(point.affineY)))),
-        "spki_sha256" to ts(sha(key.public.encoded)), "certificate_der_sha256" to ts("NONE"),
-        "valid_from" to ts("2029-12-31T00:00:00Z"), "valid_until" to ts("2030-02-01T00:00:00Z"),
+        "purpose" to ts("TRUST_BOOTSTRAP"), "algorithm" to ts(if (isEd25519) "ED25519" else "ES256"),
+        "public_jwk" to jwk,
+        "spki_sha256" to ts(sha(key.public.encoded)), "certificate_der_sha256" to ts(certDerSha256),
+        "valid_from" to ts("2029-12-31T00:00:00Z"), "valid_until" to ts(validUntil),
         "signing_not_before" to ts("2029-12-31T00:00:00Z"),
-        "signing_not_after" to ts("2030-02-01T00:00:00Z"),
+        "signing_not_after" to ts(validUntil),
         "state" to ts("CURRENT"), "activation_sequence" to JsonInteger(1))
 }
 internal data class TemporalFixture(val payload: ByteArray, val binding: BootstrapBinding,
@@ -79,13 +87,26 @@ internal fun exactExpiry(issued: Instant): Instant = issued.plus(24, ChronoUnit.
 /** The one documented exception: the single final head signed at the exact teardown expires 31 days later. */
 internal fun finalHeadExpiry(teardown: Instant): Instant = teardown.plus(31, ChronoUnit.DAYS)
 
-private val leafHistory by lazy {
-    trustLeaves.values.flatten().map { (artifact, keyId, _) ->
-        history(keyId, keypair()).objectValue().apply {
-            members["artifact_ids"] = JsonArray(mutableListOf(ts(artifact)))
-            members["certificate_der_sha256"] = ts(sha(keyId.toByteArray()))
-        }
-    }
+private val canonicalFixtureRootKeys = linkedMapOf(
+    "PID_MDOC" to "pid-mdoc-iaca",
+    "PID_SD_JWT" to "pid-jwt-root-ca",
+    "PROOF_OF_AGE_MDOC" to "poa-mdoc-iaca",
+    "RP_ACCESS" to "rp-access-ca",
+    "SPIFFE_WORKLOAD" to "spire-upstream-ca",
+    "SYNTHETIC_DEVICE_SIGNING" to "device-signing-ca",
+    "TOKEN_STATUS_LISTS" to "status-root-ca",
+    "TRANSPORT_TLS" to "transport-tls-root-ca",
+    "WIA_KA" to "wp-wua-root-ca",
+)
+
+private val fixtureSharedKeys: Map<String, KeyPair> by lazy {
+    RunBootstrapJws.requiredE2eKeyHistoryIds
+        .filter { it !in setOf("synthetic-run-bootstrap-signer", "trust-projection-signer", "trusted-time-signer") }
+        .associateWith { id -> if (id in RunBootstrapJws.ed25519KeyHistoryIds) ed25519Keypair() else keypair() }
+}
+
+private val fixtureLeafArtifacts: Map<String, String> by lazy {
+    trustLeaves.values.flatten().associate { (artifact, keyId, _) -> keyId to artifact }
 }
 
 internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.ofHours(25)): TemporalFixture {
@@ -96,18 +117,32 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
     val generated = Instant.parse("2030-01-01T00:00:00Z")
     val horizon = RunHorizon("onboarding-synthetic-v1", "SYNTHETIC_E2E_V1", "temporal-contract-run",
         generated, generated.plus(10, ChronoUnit.MINUTES), generated.plus(runLength))
+    val validUntil = horizon.expiresAt.plus(31, ChronoUnit.DAYS).toString()
     val anchor0 = anchorJws(time, version("trusted-time-signer", time), horizon, 0, horizon.runStart,
         exactExpiry(horizon.runStart), null)
-    val roots = JsonArray(trustLeaves.keys.sorted().mapIndexed { index, name ->
-        val rootSpki = sha("$name:spki".toByteArray())
+    val roots = JsonArray(canonicalFixtureRootKeys.entries.map { (name, rootLogicalKeyId) ->
+        val rootKey = fixtureSharedKeys.getValue(rootLogicalKeyId)
+        val rootSpki = sha(rootKey.public.encoded)
+        val rootDer = sha("$name:der".toByteArray())
         tj("trust_domain_id" to ts(name), "root_artifact_id" to ts("ROOT_$name"),
-            "root_logical_key_id" to ts("root-$index"), "root_key_version_id" to
-                ts("root-$index.${b64(java.util.HexFormat.of().parseHex(rootSpki))}"),
-            "root_der_sha256" to ts(sha("$name:der".toByteArray())),
+            "root_logical_key_id" to ts(rootLogicalKeyId), "root_key_version_id" to
+                ts("$rootLogicalKeyId.${b64(java.util.HexFormat.of().parseHex(rootSpki))}"),
+            "root_der_sha256" to ts(rootDer),
             "root_spki_sha256" to ts(rootSpki),
             "purposes" to JsonArray(mutableListOf(ts("VERIFY_$name"))), "status" to ts("CURRENT"),
-            "valid_from" to ts("2029-12-31T00:00:00Z"), "valid_until" to ts("2030-02-01T00:00:00Z"))
+            "valid_from" to ts("2029-12-31T00:00:00Z"), "valid_until" to ts(validUntil))
     }.toMutableList())
+    val rootDerByKeyId = canonicalFixtureRootKeys.entries.associate { (name, rootKeyId) ->
+        rootKeyId to sha("$name:der".toByteArray())
+    }
+    val extraRows = fixtureSharedKeys.entries.map { (keyId, keyPair) ->
+        val certDigest = rootDerByKeyId[keyId] ?: if (keyId in fixtureLeafArtifacts) sha(keyId.toByteArray()) else "NONE"
+        history(keyId, keyPair, validUntil = validUntil, certDerSha256 = certDigest).objectValue().apply {
+            fixtureLeafArtifacts[keyId]?.let { artifact ->
+                members["artifact_ids"] = JsonArray(mutableListOf(ts(artifact)))
+            }
+        }
+    }
     val genesis = mapOf("PROJECTION_RP_REGISTRY" to sha("rp-zero".toByteArray()),
         "STATUS_PID_PAIR_SNAPSHOT" to sha("pid-zero".toByteArray()),
         "TRUSTED_TIME_SIGNED_ANCHOR" to sha(anchor0.toByteArray(Charsets.US_ASCII)))
@@ -120,8 +155,11 @@ internal fun temporalFixture(runLength: java.time.Duration = java.time.Duration.
         "bootstrap_signer_spki_sha256" to ts(sha(bootstrap.public.encoded)),
         "initial_trust_projection_signer_key_version_id" to ts(version("trust-projection-signer", trust)),
         "trust_roots" to roots,
-        "key_history" to JsonArray((listOf(history("synthetic-run-bootstrap-signer", bootstrap),
-            history("trust-projection-signer", trust), history("trusted-time-signer", time)) + leafHistory)
+        "key_history" to JsonArray((listOf(
+            history("synthetic-run-bootstrap-signer", bootstrap, validUntil = validUntil),
+            history("trust-projection-signer", trust, validUntil = validUntil),
+            history("trusted-time-signer", time, validUntil = validUntil),
+        ) + extraRows)
             .sortedBy { it.objectValue().members.getValue("logical_key_id").stringValue() }.toMutableList()),
         "initial_monotonic_chain_genesis_digests" to JsonObject(LinkedHashMap(genesis.mapValues { ts(it.value) })))
     return TemporalFixture(CanonicalJson.bytes(body), binding, bootstrap, trust, next, time, anchor0)
@@ -214,7 +252,11 @@ internal fun initialProjection(fixture: TemporalFixture, bootstrapJws: String,
         }
         history += JsonObject(fields)
     }
-    val nextFields = LinkedHashMap(history("trust-projection-signer", fixture.nextKey).objectValue().members)
+    val nextFields = LinkedHashMap(history(
+        "trust-projection-signer",
+        fixture.nextKey,
+        validUntil = fixture.binding.horizon.expiresAt.plus(31, ChronoUnit.DAYS).toString(),
+    ).objectValue().members)
     nextFields["state"] = ts("NEXT")
     nextFields["activation_sequence"] = JsonInteger(2)
     nextFields["signing_not_before"] = ts(fixture.binding.horizon.runStart.plus(24, ChronoUnit.HOURS).toString())
@@ -1109,9 +1151,10 @@ internal fun certificateBootstrap(fixture: TemporalFixture, issued: Map<String, 
     val roots = body.members.getValue("trust_roots").arrayValue().values.map(JsonValue::objectValue).toMutableList()
     val history = body.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue).toMutableList()
     val window = { subject: String -> listOf(horizon.runStart, RunCertificatePlan.row(subject)!!.notAfter(horizon)).map { ts(it.toString()) } }
-    issued.keys.filter { RunCertificatePlan.row(it)!!.root }.forEachIndexed { index, subject ->
+    issued.keys.filter { RunCertificatePlan.row(it)!!.root }.forEach { subject ->
         val (der, spki) = issued.getValue(subject)
-        roots[index].members.putAll(linkedMapOf("root_logical_key_id" to ts(subject),
+        val rootRow = roots.single { it.members["root_logical_key_id"] == ts(subject) }
+        rootRow.members.putAll(linkedMapOf("root_logical_key_id" to ts(subject),
             "root_key_version_id" to ts(RunCertificatePlan.keyVersionId(subject, spki)), "root_der_sha256" to ts(sha(der)),
             "root_spki_sha256" to ts(sha(spki)), "valid_from" to window(subject)[0], "valid_until" to window(subject)[1]))
     }
@@ -1156,7 +1199,8 @@ internal fun bootstrapRowNegatives(horizon: RunHorizon, subjects: Collection<Str
     val rows = subjects.map { RunCertificatePlan.row(it)!! }
     val root = rows.first { it.root }.subject
     val leaf = rows.first { !it.root }.subject
-    val other = sha("unrelated-spki".toByteArray())
+    val otherSpki = p256().public.encoded
+    val other = sha(otherSpki)
     fun key(history: List<JsonObject>, id: String) = history.single { it.members["logical_key_id"] == ts(id) }.members
     fun trust(roots: List<JsonObject>) = roots.single { it.members["root_logical_key_id"] == ts(root) }.members
     fun window(history: List<JsonObject>, id: String, from: Instant?, until: Instant?) {
@@ -1170,6 +1214,8 @@ internal fun bootstrapRowNegatives(horizon: RunHorizon, subjects: Collection<Str
         "leaf SPKI digest" to { _, history ->
             key(history, leaf)["spki_sha256"] = ts(other)
             key(history, leaf)["key_version_id"] = ts("$leaf." + b64(java.util.HexFormat.of().parseHex(other)))
+            key(history, leaf)["public_jwk"] = tj("kty" to ts("EC"), "crv" to ts("P-256"),
+                "x" to ts(b64(otherSpki.copyOfRange(27, 59))), "y" to ts(b64(otherSpki.copyOfRange(59, 91))))
         },
         "root SPKI digest in trust_roots" to { roots, _ ->
             trust(roots)["root_spki_sha256"] = ts(other)
@@ -1312,11 +1358,17 @@ internal fun temporalRunCertificateStateTest() {
             val (edited, editedBinding) = bootstrap(negative.second)
             target.bindBootstrapInputs(editedBinding)
             unchanged(name, { target.acceptSignedBootstrap(edited) }, KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
-            // The broker of a cross-domain leaf issued nothing and compares nothing: the accepted op 17 is unchanged.
+            // The broker of a cross-domain leaf issued nothing: it refuses globally malformed bootstraps
+            // (root/key_history mismatch, missing canonical key/root, signing-window mismatch) and only accepts
+            // leaf-specific issuance mismatches that belong to another issuing domain.
             val bystander = state("bystander-$index")
             bystander.prepareProspective(h, fixture.binding.lockSha256)
             bystander.bindBootstrapInputs(editedBinding)
-            if (negative.first.startsWith("signing_not")) {
+            val globallyMalformed = negative.first.startsWith("signing_not") ||
+                negative.first.startsWith("root ") ||
+                negative.first.startsWith("trust_roots ") ||
+                negative.first.startsWith("missing ")
+            if (globallyMalformed) {
                 refuse(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON) { bystander.acceptSignedBootstrap(edited) }
             } else bystander.acceptSignedBootstrap(edited)
         }

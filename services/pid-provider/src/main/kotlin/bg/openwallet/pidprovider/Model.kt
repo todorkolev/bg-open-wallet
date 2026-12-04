@@ -17,6 +17,11 @@ open class ProtocolFailure(
     internal open val errorCode: String? = null,
 ) : RuntimeException(reason.name)
 
+class DpopNonceChallengeException(
+    val dpopNonce: String,
+    val resourceChallenge: Boolean,
+) : RuntimeException("use_dpop_nonce")
+
 internal class InsufficientKeyAssurance : ProtocolFailure(FailureReason.WRONG_BODY) {
     override val errorCode = "INSUFFICIENT_KEY_ASSURANCE"
 }
@@ -101,7 +106,12 @@ data class PairView(
     val reissuanceKind: ReissuanceKind,
 )
 
-data class NonceResult(val nonce: String, val expiresAt: Instant)
+data class NonceResult(
+    val nonce: String,
+    val expiresAt: Instant,
+    val dpopNonce: String? = null,
+    val issuedAt: Instant = expiresAt.minusSeconds(300),
+)
 data class TokenResult(
     val accessToken: String,
     val expiresAt: Instant,

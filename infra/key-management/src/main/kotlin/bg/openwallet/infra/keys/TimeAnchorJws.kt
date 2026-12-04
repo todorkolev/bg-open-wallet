@@ -148,8 +148,21 @@ internal object TimeAnchorJws {
         ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
     }
 
-    fun requireOrdinaryInput(input: ByteArray, keyVersionId: String, horizon: RunHorizon,
-                             now: Instant, headSequence: Long?, headDigest: String?, headIssuedAt: Instant?) {
+    fun isTimeAnchorInput(input: ByteArray): Boolean =
+        !input.contentEquals("BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(Charsets.US_ASCII)) &&
+            runCatching { publicationType(input) == TYP }.getOrDefault(false)
+
+    fun requireOrdinaryInput(
+        input: ByteArray,
+        keyVersionId: String,
+        horizon: RunHorizon,
+        now: Instant,
+        headSequence: Long?,
+        headDigest: String?,
+        headIssuedAt: Instant?,
+        minIssuedAt: Instant? = null,
+        requireFreshSuccessorAt: Instant? = null,
+    ) {
         // The existing opaque key-identification probe is not a JWS signing input.
         if (input.contentEquals("BGOW_TRUST_PUBLICATION_KEY_V1".toByteArray(Charsets.US_ASCII))) return
         require(input.size <= 16_384 - 87)
@@ -174,11 +187,17 @@ internal object TimeAnchorJws {
         require(headSequence != null && headDigest != null && headIssuedAt != null &&
             !ChainWindow.isFinalHead(headIssuedAt, horizon))
         val issued = timestamp(payload.text("issued_at"))
+        val expires = timestamp(payload.text("expires_at"))
         require(issued >= horizon.runStart && issued < horizon.expiresAt &&
-            issued >= headIssuedAt && issued <= now.plusSeconds(300) &&
+            issued >= headIssuedAt && (minIssuedAt == null || issued >= minIssuedAt) &&
+            issued <= now.plusSeconds(300) &&
+            (requireFreshSuccessorAt == null || (
+                expires > requireFreshSuccessorAt &&
+                    Duration.between(requireFreshSuccessorAt, issued).abs() <= Duration.ofMinutes(5)
+                )) &&
             payload.members.getValue("sequence").integerValue() == Math.addExact(headSequence, 1) &&
             payload.text("previous_digest") == headDigest)
-        ChainWindow.requireExact(issued, timestamp(payload.text("expires_at")), horizon)
+        ChainWindow.requireExact(issued, expires, horizon)
     }
 
     private fun timestamp(text: String): Instant = ChainWindow.timestamp(text)

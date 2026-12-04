@@ -36,14 +36,34 @@ private data class CoverResponse(private val status: Int, private val bytes: Byt
 }
 
 private fun postCover(
-    port: Int, runId: String, fields: Map<String, String>, body: ByteArray, chunked: Boolean = false, uploadPauseMillis: Long = 0,
+    port: Int,
+    runId: String,
+    fields: Map<String, String>,
+    body: ByteArray,
+    chunked: Boolean = false,
+    uploadPauseMillis: Long = 0,
+    method: String = "POST",
+    rawOrderedHeaders: List<Pair<String, String>>? = null,
 ): CoverResponse =
     java.net.Socket("127.0.0.1", port).use { socket ->
         socket.soTimeout = 7_000
+        val canonicalOrder = listOf(
+            "Authorization", "DPoP", "Content-Type", "Content-Encoding", "Accept-Encoding", "Cache-Control",
+        )
         val request = buildString {
-            append("POST /proof-of-age/v1/$runId/prior-generation-retirements HTTP/1.1\r\nHost: status.bg-open-wallet.test\r\n")
-            if (chunked) append("Transfer-Encoding: chunked\r\n") else append("Content-Length: ${body.size}\r\n")
-            fields.forEach { (name, value) -> append("$name: $value\r\n") }
+            append("$method /proof-of-age/v1/$runId/prior-generation-retirements HTTP/1.1\r\nHost: status.bg-open-wallet.test\r\n")
+            if (rawOrderedHeaders != null) {
+                rawOrderedHeaders.forEach { (name, value) -> append("$name: $value\r\n") }
+            } else {
+                for (name in listOf("Authorization", "DPoP", "Content-Type", "Content-Encoding", "Accept-Encoding")) {
+                    fields[name]?.let { append("$name: $it\r\n") }
+                }
+                if (chunked) append("Transfer-Encoding: chunked\r\n") else append("Content-Length: ${body.size}\r\n")
+                fields["Cache-Control"]?.let { append("Cache-Control: $it\r\n") }
+                fields.forEach { (name, value) ->
+                    if (name !in canonicalOrder) append("$name: $value\r\n")
+                }
+            }
             append("\r\n")
         }
         socket.getOutputStream().apply {
@@ -91,6 +111,8 @@ internal fun poaLifecycleHttpProof(
     val kaUri = "$issuer/ka/v1/$runId/list-1"
     val signer = TestSigner("poa-status-signer")
     val validUntil = now.truncatedTo(ChronoUnit.SECONDS).plus(41, ChronoUnit.DAYS)
+    val plannedTeardown = validUntil.plusSeconds(60)
+    val statusExp = plannedTeardown.plus(Duration.ofDays(31))
     val profile = "synthetic-proof-of-age-mdoc-v1"
     val bearer = "test-status-workload-token"
     val wiaDigest = "ab".repeat(32)
@@ -100,9 +122,9 @@ internal fun poaLifecycleHttpProof(
     database.sql("""CREATE TABLE wp_mobile_wia_status(wia_digest text, unit_handle text, wia_status_uri text,
         wia_status_index integer, wia_status_expires_at text)""").fetch().rowsUpdated().block()
     database.sql("INSERT INTO wp_issuance_process VALUES(:digest,:uri,1,:expiry)")
-        .bind("digest", wiaDigest).bind("uri", wiaUri).bind("expiry", validUntil.toString()).fetch().rowsUpdated().block()
+        .bind("digest", wiaDigest).bind("uri", wiaUri).bind("expiry", statusExp.toString()).fetch().rowsUpdated().block()
     val seal = PrivateOperationSeal.inMemoryForTest()
-    val inputs = StatusRuntimeInputs(profile, runId, now.minusSeconds(1), validUntil.plusSeconds(60), listOf(signer),
+    val inputs = StatusRuntimeInputs(profile, runId, now.minusSeconds(1), plannedTeardown, listOf(signer),
         TestAuthority(), InMemorySnapshotPersistence(), InMemoryPublishedObjectStore(), PairSnapshotHeartbeatPublisher {},
         UpstreamStatusReader { UpstreamState.VALID }, clock, poaLifecycleSigner = signer, issuer = issuer)
     val crossTeardownOnSign = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -157,6 +179,9 @@ internal fun poaLifecycleHttpProof(
                     statusHeader = true,
                 )
                 check(payload["sub"].asString() == expectedUri && payload["run_id"].asString() == runId)
+                check(payload["exp"].asLong() - payload["iat"].asLong() == STATUS_EXPIRY_SECONDS) {
+                    "regular PoA status JWT must have exact exp=iat+2678400, got ${payload["exp"].asLong() - payload["iat"].asLong()}"
+                }
                 val statusList = payload["status_list"]
                 return decodeStatusList(statusList["bits"].asInt(), statusList["lst"].asString())
             }
@@ -218,7 +243,7 @@ internal fun poaLifecycleHttpProof(
             check(send("wia-status", wiaInput, "Bearer wrong").statusCode() == 401)
             check(send("wia-status", wiaInput.deepCopy().put("unexpected", true)).statusCode() == 400)
             val wia = actualClient.resolveWiaStatus(runId, wiaDigest)
-            check(wia == UpstreamStatus(wiaUri, 1, validUntil))
+            check(wia == UpstreamStatus(wiaUri, 1, statusExp))
             val id = newAssociationId()
             val allocation = JSON.createObjectNode().put("run_id", runId).put("association_id", id)
                 .put("count", 30).put("valid_until", validUntil.epochSecond)
@@ -232,11 +257,16 @@ internal fun poaLifecycleHttpProof(
             val refs = post("allocate", allocation)["references"]
             val association = JSON.createObjectNode().put("profile_id", profile).put("association_id", id).put("run_id", runId)
                 .put("created_at", now.epochSecond).put("expires_at", validUntil.epochSecond)
-                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", validUntil.epochSecond)
-                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", validUntil.epochSecond)
+                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", statusExp.epochSecond)
+                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", statusExp.epochSecond)
                 .set("proof_of_age_status_references", refs)
+            // R23 #14: Arbitrary non-horizon WIA/KA status_exp must be rejected.
+            for (badExp in listOf(validUntil.epochSecond, statusExp.minusSeconds(1).epochSecond, statusExp.plusSeconds(1).epochSecond)) {
+                check(send("associations/prepare", JSON.createObjectNode().set("association", association.deepCopy().put("wia_status_exp", badExp))).statusCode() == 400)
+                check(send("associations/prepare", JSON.createObjectNode().set("association", association.deepCopy().put("ka_status_exp", badExp))).statusCode() == 400)
+            }
             val prepare = JSON.createObjectNode().set("association", association)
-            val actualAssociation = StatusAssociation(profile, runId, id, wia, UpstreamStatus(kaUri, 2, validUntil),
+            val actualAssociation = StatusAssociation(profile, runId, id, wia, UpstreamStatus(kaUri, 2, statusExp),
                 actualRefs, now, validUntil)
             val receipt = actualClient.prepareAssociation(actualAssociation, null)
             check(receipt == "NONE")
@@ -261,8 +291,8 @@ internal fun poaLifecycleHttpProof(
                 .put("count", 30).put("valid_until", validUntil.epochSecond))["references"]
             val gen2Assoc = JSON.createObjectNode().put("profile_id", profile).put("association_id", gen2Id).put("run_id", runId)
                 .put("created_at", now.epochSecond).put("expires_at", validUntil.epochSecond)
-                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", validUntil.epochSecond)
-                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", validUntil.epochSecond)
+                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", statusExp.epochSecond)
+                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", statusExp.epochSecond)
                 .set("proof_of_age_status_references", gen2RefsJson)
             val priorNode = JSON.createObjectNode().put("run_id", runId).put("generation_id", 1).set("references", refs)
             val bindingNode = JSON.createObjectNode().put("family_dpop_jkt", familyJkt).put("successor_generation_id", 2)
@@ -399,7 +429,9 @@ internal fun poaLifecycleHttpProof(
             requireEvidence(post("retire", retire), "command_digest")
             check(repository.poaInvalidCount(id) == 30L && repository.outboxCount(id, "POA_WALLET_RETIREMENT_INVALID") == 1L)
 
-            val issuedRefs = issueProofOfAgeWithHttpStatusAtSubsecond(clock.instant(), runId, actualClient, wiaDigest, signer.keyPair)
+            val issuedRefs = issueProofOfAgeWithHttpStatusAtSubsecond(
+                clock.instant(), runId, actualClient, wiaDigest, signer.keyPair, plannedTeardown = plannedTeardown,
+            )
             check(issuedRefs.size == 30 && issuedRefs.all { it.validUntil == clock.instant().plus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS) })
 
             // --- R15 #11: Replay of committed wallet retirement 25h later (before teardown) still returns 200 byte-identical ---
@@ -436,6 +468,29 @@ internal fun poaLifecycleHttpProof(
             check(postRawRetirement(validHeaders - "Cache-Control").statusCode() == 400) { "missing Cache-Control must be rejected" }
             check(postRawRetirement(validHeaders + ("Cache-Control" to "no-cache")).statusCode() == 400) { "wrong Cache-Control must be rejected" }
             check(postRawRetirement(validHeaders, chunked = true).statusCode() == 400) { "missing Content-Length (chunked) must be rejected" }
+            // R23 #6: Out-of-order wire headers and non-POST methods MUST return exact padded 32,768-byte cover errors.
+            val swappedHeaders = listOf(
+                "DPoP" to validHeaders.getValue("DPoP"),
+                "Authorization" to validHeaders.getValue("Authorization"),
+                "Content-Type" to validHeaders.getValue("Content-Type"),
+                "Content-Encoding" to "bgow-pad-v1",
+                "Accept-Encoding" to "bgow-pad-v1",
+                "Content-Length" to walletRetireBody.size.toString(),
+                "Cache-Control" to "no-store",
+            )
+            val reorderedResp = postCover(server.port(), runId, emptyMap(), walletRetireBody, rawOrderedHeaders = swappedHeaders)
+            check(reorderedResp.statusCode() == 400 && reorderedResp.body().size == POA_RETIREMENT_PADDED_BYTES &&
+                reorderedResp.headers().firstValue("content-encoding").orElse("") == "bgow-pad-v1") {
+                "out-of-order cover headers must return padded 400, got ${reorderedResp.statusCode()} size=${reorderedResp.body().size}"
+            }
+            for (wrongMethod in listOf("GET", "PUT", "DELETE")) {
+                val methodResp = postCover(server.port(), runId, validHeaders, ByteArray(0), method = wrongMethod)
+                check(methodResp.statusCode() == 400 && methodResp.body().size == POA_RETIREMENT_PADDED_BYTES &&
+                    methodResp.headers().firstValue("content-encoding").orElse("") == "bgow-pad-v1" &&
+                    methodResp.headers().firstValue("cache-control").orElse("") == "no-store") {
+                    "non-POST $wrongMethod on retirement cover route must return padded 400, got ${methodResp.statusCode()} size=${methodResp.body().size}"
+                }
+            }
 
             // --- R15 #2: Prepared-only receipt (before successor association commits) MUST be refused ---
             val gen3Id = newAssociationId()
@@ -443,8 +498,8 @@ internal fun poaLifecycleHttpProof(
                 .put("count", 30).put("valid_until", validUntil.epochSecond))["references"]
             val gen3Assoc = JSON.createObjectNode().put("profile_id", profile).put("association_id", gen3Id).put("run_id", runId)
                 .put("created_at", clock.instant().epochSecond).put("expires_at", validUntil.epochSecond)
-                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", validUntil.epochSecond)
-                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", validUntil.epochSecond)
+                .put("wia_status_uri", wiaUri).put("wia_status_index", 1).put("wia_status_exp", statusExp.epochSecond)
+                .put("ka_status_uri", kaUri).put("ka_status_index", 2).put("ka_status_exp", statusExp.epochSecond)
                 .set("proof_of_age_status_references", gen3RefsJson)
             val gen3PriorNode = JSON.createObjectNode().put("run_id", runId).put("generation_id", 2).set("references", gen2RefsJson)
             val gen3BindingNode = JSON.createObjectNode().put("family_dpop_jkt", familyJkt).put("successor_generation_id", 3)

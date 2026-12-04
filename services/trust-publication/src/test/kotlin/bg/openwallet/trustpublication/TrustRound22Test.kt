@@ -86,7 +86,6 @@ private fun testRound22DemoStackCanonicalNineDomainsElevenLeaves() {
 
 private fun r22PackStatus(bits: Int, assigned: Set<Int>): Pair<String, FrozenFinalListLayout> {
     val entries = IntArray(16_384)
-    val decoyValid = (4_096 until 7_168).toSet()
     val decoyInvalid: Set<Int>
     val decoySuspended: Set<Int>
     if (bits == 1) {
@@ -99,7 +98,11 @@ private fun r22PackStatus(bits: Int, assigned: Set<Int>): Pair<String, FrozenFin
     decoySuspended.forEach { entries[it] = 2 }
     decoyInvalid.forEach { entries[it] = 1 }
     assigned.forEach { entries[it] = 1 }
-    return r22EncodeEntries(bits, entries) to FrozenFinalListLayout(assigned, decoyValid, decoyInvalid, decoySuspended)
+    return r22EncodeEntries(bits, entries) to FrozenFinalListLayout(
+        assignedIndices = assigned,
+        decoyInvalidIndices = decoyInvalid,
+        decoySuspendedIndices = decoySuspended,
+    )
 }
 
 private fun r22EncodeEntries(bits: Int, entries: IntArray): String {
@@ -119,7 +122,6 @@ private fun r22LayoutJson(layout: FrozenFinalListLayout): ObjectNode = JSON.crea
         values.sorted().forEach(arr::add)
     }
     addArray("assigned_indices", layout.assignedIndices)
-    addArray("decoy_valid_indices", layout.decoyValidIndices)
     addArray("decoy_invalid_indices", layout.decoyInvalidIndices)
     if (layout.decoySuspendedIndices.isNotEmpty()) addArray("decoy_suspended_indices", layout.decoySuspendedIndices)
 }
@@ -297,7 +299,6 @@ private fun testRound22PerIndexAndPriorPidSnapshotVerification() {
     // Claim index 8000 was assigned and index 0 was an unused slot (invalid layout mismatch) -> rejects!
     env.finalStatus.customLayouts[wiaRow.listUri] = FrozenFinalListLayout(
         assignedIndices = setOf(8_000),
-        decoyValidIndices = (4_096 until 7_168).toSet(),
         decoyInvalidIndices = (0 until 4_096).toSet(),
     )
     check(runCatching {

@@ -110,8 +110,9 @@ internal class LiveFullMembershipAuthorization(
             plannedTeardown,
             parseTeardown(policy["planned_teardown"]),
             parseTeardown(definition["planned_teardown"]),
-        ).minOrNull()
+        ).minOrNull() ?: refuse()
         val now = clock.instant()
+        if (!now.isBefore(teardown)) refuse()
         val rows = load().toMutableMap()
         val publicRef = reference ?: reference()
         for (credential in credentials) {
@@ -123,7 +124,7 @@ internal class LiveFullMembershipAuthorization(
                 membershipPolicy = policy, catalogueReference = catalogueReference, membershipRunId = runId, membershipStatusOrigin = statusOrigin)
             if (checked.claims != setOf("member") ||
                 Duration.between(checked.validFrom, checked.validUntil) > Duration.ofHours(24) ||
-                (teardown != null && checked.validUntil.isAfter(teardown))
+                checked.validUntil.isAfter(teardown)
             ) refuse()
             rows[binding] = row + buildMap {
                 put("credential", credential)

@@ -1,0 +1,39 @@
+{{- /*
+Read-only encrypted PersistentVolumeClaims for sealed archives (e.g. trust-publication 30-day
+run archive) so multi-megabyte archives never hit the 1 MiB Kubernetes Secret/etcd ceiling.
+*/ -}}
+{{- range $serviceName, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.archivePvc $svc.archivePvc.enabled }}
+{{- $pvc := $svc.archivePvc }}
+{{- $claimName := tpl (required (printf "services.%s.archivePvc.claimName is required" $serviceName) $pvc.claimName) $ }}
+{{- $storageClass := tpl ($pvc.storageClassName | default $.Values.global.persistence.storageClassName | default "") $ }}
+{{- if eq $storageClass "" }}
+{{- fail (printf "services.%s.archivePvc requires an encrypted storageClassName" $serviceName) }}
+{{- end }}
+{{- $accessMode := $pvc.accessMode | default "ReadOnlyMany" }}
+{{- if ne $accessMode "ReadOnlyMany" }}
+{{- fail (printf "services.%s.archivePvc.accessMode must be ReadOnlyMany (got %q)" $serviceName $accessMode) }}
+{{- end }}
+{{- $files := $pvc.files | default list }}
+{{- if not $files }}
+{{- fail (printf "services.%s.archivePvc.files must list the sealed archive files" $serviceName) }}
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claimName | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
+  annotations:
+    bgow.eudi.bg/archive-files: {{ join "," $files | quote }}
+spec:
+  accessModes:
+    - {{ $accessMode | quote }}
+  storageClassName: {{ $storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required (printf "services.%s.archivePvc.size is required" $serviceName) $pvc.size | quote }}
+{{- end }}
+{{- end }}

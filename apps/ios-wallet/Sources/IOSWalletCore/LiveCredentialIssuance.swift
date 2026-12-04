@@ -441,12 +441,29 @@ public struct PIDSigningHistory: Sendable {
 
     let runID: String
     let rows: [Row]
+    public let plannedTeardown: Date?
+
+    init(runID: String, rows: [Row], plannedTeardown: Date? = nil) {
+        self.runID = runID
+        self.rows = rows
+        self.plannedTeardown = plannedTeardown
+    }
 
     public static func fromRelease(_ data: Data) throws -> PIDSigningHistory {
         let payload = try LiveResponseJSON.object(data)
         let runID = try CanonicalJSON.string(payload, "run_id")
         _ = try LiveCredentialWire.canonicalBase64URL(runID, bytes: 16)
         guard let raw = payload["key_history"] as? [[String: Any]] else { throw LiveWalletError.trustRequired }
+        var parsedTeardown: Date?
+        if let rawTeardown = payload["planned_teardown"] {
+            if let text = rawTeardown as? String, let parsed = LivePIDPairActivation.parseRFC3339(text) {
+                parsedTeardown = parsed
+            } else if let seconds = try? LiveCredentialWire.integer(rawTeardown) {
+                parsedTeardown = Date(timeIntervalSince1970: TimeInterval(seconds))
+            } else {
+                throw LiveWalletError.trustRequired
+            }
+        }
         let rows: [Row] = try raw.compactMap { row in
             guard let role = Role(rawValue: try CanonicalJSON.string(row, "logical_key_id")) else { return nil }
             let start = try CanonicalJSON.string(row, "signing_not_before")
@@ -460,18 +477,26 @@ public struct PIDSigningHistory: Sendable {
                            signingNotBefore: from, signingNotAfter: until)
         }
         guard Set(rows.map(\.keyVersionID)).count == rows.count else { throw LiveWalletError.trustRequired }
-        return PIDSigningHistory(runID: runID, rows: rows)
+        return PIDSigningHistory(runID: runID, rows: rows, plannedTeardown: parsedTeardown)
     }
 
     func requireAuthorized(runID: String, role: Role, certificate: Data? = nil, spki: Data, issuedAt: Date) throws {
+        _ = try requireAuthorizedRow(runID: runID, role: role, certificate: certificate, spki: spki, issuedAt: issuedAt)
+    }
+
+    func requireAuthorizedRow(runID: String, role: Role, certificate: Data? = nil, spki: Data, issuedAt: Date) throws -> Row {
         let certDigest = try certificate.map(WalletEncoding.sha256Hex)
         let spkiDigest = try WalletEncoding.sha256Hex(spki)
         let keyVersionID = role.rawValue + "." + WalletEncoding.base64URL(try WalletCrypto.sha256(spki))
-        guard self.runID == runID, rows.filter({
+        let matched = rows.filter {
             $0.role == role && $0.keyVersionID == keyVersionID && (certDigest == nil || $0.certificateDigest == certDigest) &&
                 $0.spkiDigest == spkiDigest && ["CURRENT", "RETIRED_VALIDATION_ONLY"].contains($0.state) &&
                 $0.signingNotBefore <= issuedAt && issuedAt < $0.signingNotAfter
-        }).count == 1 else { throw LiveWalletError.trustRequired }
+        }
+        guard self.runID == runID, matched.count == 1, let row = matched.first else {
+            throw LiveWalletError.trustRequired
+        }
+        return row
     }
 }
 

@@ -432,7 +432,15 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             } else if let scope = reply["scope"], (scope as? String) != request.configurationID {
                 throw LiveWalletError.unexpectedResponse
             }
-            let lifetime = try positiveInteger(reply["expires_in"], range: request.pidKeys == nil ? 1...86_400 : 900...900)
+            let lifetimeRange: ClosedRange<Int64>
+            if request.pidKeys != nil {
+                lifetimeRange = 900...900
+            } else if request.configurationID == LiveFullMembershipAuthorizer.scope {
+                lifetimeRange = 1...900
+            } else {
+                lifetimeRange = 1...86_400
+            }
+            let lifetime = try positiveInteger(reply["expires_in"], range: lifetimeRange)
             let accessToken = try text(reply["access_token"], limit: 16_384)
             let issuanceID = try http.issuanceTransactionID()
             if let material = request.pidKeys {
@@ -501,6 +509,8 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         issuanceID: String,
         nonEnrolled: Bool = false,
         terminalRequestBinding: Data? = nil,
+        terminalRequestBindingDigest: String? = nil,
+        firstAttemptAt: Date? = nil,
         plannedTeardown: Date? = nil
     ) throws {
         let now = clock()
@@ -514,12 +524,18 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
                 journal.grants.removeValue(forKey: issuanceID)
             }
             if nonEnrolled {
-                let rawBinding = terminalRequestBinding ?? Data("\(run):\(issuanceID)".utf8)
-                let digest = try WalletEncoding.sha256Hex(rawBinding)
+                let digest: String
+                if let terminalRequestBindingDigest, fullyMatches(terminalRequestBindingDigest, "[0-9a-f]{64}") {
+                    digest = terminalRequestBindingDigest
+                } else {
+                    let rawBinding = terminalRequestBinding ?? Data("\(run):\(issuanceID)".utf8)
+                    digest = try WalletEncoding.sha256Hex(rawBinding)
+                }
+                let retentionAnchor = firstAttemptAt ?? now
                 let receipt = TerminalNonEnrolledReceipt(
                     bindingSHA256: digest,
                     outcome: "NON_ENROLLED",
-                    expiresAt: TerminalNonEnrolledReceipt.boundedExpiry(now: now, plannedTeardown: plannedTeardown)
+                    expiresAt: TerminalNonEnrolledReceipt.boundedExpiry(now: retentionAnchor, plannedTeardown: plannedTeardown)
                 )
                 if receipt.isActive(at: nowSec) {
                     journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.bindingSHA256 != digest } + [receipt]

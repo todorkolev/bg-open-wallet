@@ -115,6 +115,11 @@ global:
     # (OpenSSL 3 pkcs11-provider on the edge terminator, docs/architecture/implementation-technology-stack.md).
     # Plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners.
     edgeTlsCustody: hsm-edge
+    hsmEdge:
+      provider: openssl-pkcs11-provider
+      sslRejectHandshake: true
+      certificatePath: /etc/bgow/edge-tls/fullchain.pem
+      pkcs11KeyUri: "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private"
     tlsMinVersion: "1.3"
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
     hstsMaxAge: 63072000
@@ -295,6 +300,7 @@ services:
       minAvailable: 2
 
   operator-portal:
+    enabled: false
     replicaCount: 2
     image:
       repository: operator-portal
@@ -304,18 +310,37 @@ services:
       maxReplicas: 6
     pdb:
       minAvailable: 1
-    # Restricted to its isolated synthetic .test surface behind Keycloak (docs/components/app-operator.md);
-    # public internet exposure is disabled in production values.
+    # SYNTHETIC_FULL_V1-only portal (docs/components/app-operator.md); disabled in production values
+    # and restricted to the 5 canonical module .test authorities in synthetic/staging profiles.
     ingress:
       exposed: false
-      host: operator.bg-open-wallet.test
+      host: audit.operator.bg-open-wallet.test
+      hosts:
+      - approval.operator.bg-open-wallet.test
+      - audit.operator.bg-open-wallet.test
+      - incident-review.operator.bg-open-wallet.test
+      - provider-registrar.operator.bg-open-wallet.test
+      - rp-registrar.operator.bg-open-wallet.test
       tlsSecretName: ''
       backendProtocol: HTTPS
 
-  # OPS-KEYS broker: sole crypto user of the WUA/KA signer key domain (hsm-slots.yaml slot 2).
+  # OPS-KEYS broker: sole crypto user of the main-cluster key domains (hsm-slots.yaml).
   # Pending (services.ops-keys.pendingReason): caller RPC alignment, bootstrap-retired init step,
   # SPIFFE ID layout alignment and automated <24h SVID rotation.
   ops-keys:
+    enabled: false
+    replicaCount: 1
+    image:
+      repository: ops-keys
+      digest: ''
+    hpa:
+      enabled: false
+    persistence:
+      size: 20Gi
+
+  # Independent witness OPS-KEYS broker on the witness HSM cluster (3 witness domains:
+  # release-operator, independent-review, audit; paired P-256 ES256 + Ed25519 C2SP keys).
+  ops-keys-witness:
     enabled: false
     replicaCount: 1
     image:

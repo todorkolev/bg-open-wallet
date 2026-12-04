@@ -310,7 +310,11 @@ private fun exactUri(canonical: String, fault: ExactUriFault): String = when (fa
 }
 
 /** Scripted port double only; it is not evidence that BGOW-001.20 or CTR-010 is implemented. */
-private class ScriptedStatusPort(private val key: KeyPair, private val clock: MutableClock) : StatusLifecycleCounterpart {
+private class ScriptedStatusPort(
+    private val key: KeyPair,
+    private val clock: MutableClock,
+    private val statusExpiry: Instant = clock.instant().plusSeconds(41L * 86_400L).truncatedTo(ChronoUnit.SECONDS),
+) : StatusLifecycleCounterpart {
     var allocations = 0; var associationCommits = 0; var retirementCommits = 0
     var refuseCommit = false; var partialAllocation = false
     var crashAfterAllocation = false; var allocationSawDurableIntent = false
@@ -321,7 +325,8 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
     var wrongAssociationDigest = false; var futureAssociationTime = false; var wrongAssociationReceipt = false
     var wrongRetirementDigest = false; var futureRetirementTime = false
     var wiaStatusUriFault = StatusUriFault.NONE
-    var wrongWiaIndex = false; var wrongWiaExpiry = false; var statusReferenceFault = StatusReferenceFault.NONE
+    var wrongWiaIndex = false; var wrongWiaExpiry = false; var overrideWiaExpiry: Instant? = null
+    var statusReferenceFault = StatusReferenceFault.NONE
     var allocationIntentProbe: (() -> Boolean)? = null
     private val allocated = linkedMapOf<String, List<StatusReference>>()
     val retired = mutableListOf<RetirementCommand>()
@@ -329,8 +334,8 @@ private class ScriptedStatusPort(private val key: KeyPair, private val clock: Mu
     override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus {
         check(wiaDigest.matches(Regex("[0-9a-f]{64}")))
         val uri = statusUri("wia", runId, wiaStatusUriFault)
-        return UpstreamStatus(uri, if (wrongWiaIndex) 16_384 else 7,
-            clock.instant().plusSeconds(if (wrongWiaExpiry) 60 else 41L * 86400))
+        val exp = overrideWiaExpiry ?: if (wrongWiaExpiry) clock.instant().plusSeconds(60) else statusExpiry
+        return UpstreamStatus(uri, if (wrongWiaIndex) 16_384 else 7, exp)
     }
     override fun findAllocationValidity(runId: String, associationId: String): Instant? =
         allocated[associationId]?.firstOrNull()?.validUntil
@@ -434,6 +439,7 @@ private class Fixture(
     private val poaNonceCallback: IssuerNonceCallback? = null,
     private val requirePoaNonceCallback: Boolean = false,
     private val extraAdmittedKaSignerSpkis: Set<String> = emptySet(),
+    private val statusRootNotAfter: Instant = plannedTeardown.plusSeconds(31L * 86_400L),
 ) : AutoCloseable {
     val clock = MutableClock(initial); val runId = fixtureRunId ?: B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = statusEvidenceSigner ?: ecKey()
@@ -441,8 +447,9 @@ private class Fixture(
     private val trustProjectionKey = ecKey()
     val wallet = walletCerts(initial); val statusCerts = statusSignerCerts(initial)
     val mdoc = mdocCerts(initial, runId, trustProjectionKey, teardownDays = teardownDays, teardown = plannedTeardown)
+    val expectedStatusExpiry: Instant = minOf(mdoc.teardown.plusSeconds(31L * 86_400L), statusRootNotAfter).truncatedTo(ChronoUnit.SECONDS)
     val tls = tlsCerts(initial)
-    val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
+    val status = ScriptedStatusPort(statusKey, clock, expectedStatusExpiry); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
     var wiaInvalidIndices: Set<Int> = emptySet()
     var kaInvalidIndices: Set<Int> = emptySet()
     var overrideKaStatusIssuedAt: Instant? = null
@@ -472,7 +479,7 @@ private class Fixture(
     val service: AttestationService get() = application.service
     private val sequence = AtomicInteger()
     var kaStatusUriFault = StatusUriFault.NONE; var kaCertificationUriFault = ExactUriFault.NONE
-    var wrongKaIndex = false; var wrongKaExpiry = false
+    var wrongKaIndex = false; var wrongKaExpiry = false; var overrideKaExpiry: Instant? = null
 
     private fun newApplication() = AttestationApplication.start(AttestationConfiguration(runId, clock, mdoc.teardown,
         grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
@@ -480,7 +487,7 @@ private class Fixture(
         statusCounterpart ?: if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer,
         admittedKaSignerSpkiSha256 = setOf(sha256Hex(wallet.leaf.public.encoded)) + extraAdmittedKaSignerSpkis,
         upstreamStatusResolver = upstreamStatusResolver, poaNonceCallback = poaNonceCallback,
-        requirePoaNonceCallback = requirePoaNonceCallback), tls.material, retirementSweepInterval = retirementSweepInterval,
+        requirePoaNonceCallback = requirePoaNonceCallback, statusRootNotAfter = statusRootNotAfter), tls.material, retirementSweepInterval = retirementSweepInterval,
         onBatchFlushed = onBatchFlushed)
     fun restart() { application.close(); application = newApplication() }
     fun spawnPeer(): AttestationApplication = newApplication()
@@ -624,7 +631,7 @@ private class Fixture(
             .put("key_attestation", ka).put("typ", CanonicalAttestationProfile.proofType),
         JSON.createObjectNode().put("aud", audience).put("iat", clock.instant().epochSecond).put("nonce", nonce), key)
     private fun statusNode() = JSON.createObjectNode().put("exp",
-        clock.instant().plusSeconds(if (wrongKaExpiry) 60 else 41L * 86400).epochSecond)
+        (overrideKaExpiry ?: if (wrongKaExpiry) clock.instant().plusSeconds(60) else expectedStatusExpiry).epochSecond)
         .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", if (wrongKaIndex) 16_384 else 11)
             .put("uri", statusUri("ka", runId, kaStatusUriFault))))
     override fun close() { application.close(); deleteTree(root) }
@@ -637,9 +644,10 @@ fun issueProofOfAgeWithHttpStatusAtSubsecond(
     counterpart: StatusLifecycleCounterpart,
     wiaDigest: String,
     statusSigner: KeyPair,
+    plannedTeardown: Instant = initial.plus(35, ChronoUnit.DAYS),
 ): List<StatusReference> = Fixture(
     "http-status-subsecond", initial, statusCounterpart = counterpart, externalWiaDigest = wiaDigest,
-    fixtureRunId = runId, teardownDays = 35, statusEvidenceSigner = statusSigner,
+    fixtureRunId = runId, teardownDays = 35, statusEvidenceSigner = statusSigner, plannedTeardown = plannedTeardown,
 ).use { fixture ->
     val nonceWire = fixture.service.nonce(BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()))
     val nonceJson = JSON.readTree(BgowPad.decode(nonceWire, CanonicalAttestationProfile.nonceResponseBytes))
@@ -2116,6 +2124,9 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "concurrent-same-grant-retry-no-slot-leak" to ::testConcurrentSameGrantRetryNoSlotLeak,
     "expired-inflight-batch-does-not-block-family" to ::testExpiredInFlightBatchDoesNotBlockFamily,
     "expired-prepared-lost-reply-retires-counterpart" to ::testExpiredPreparedLostReplyRetiresCounterpart,
+    "r23-grant-replay-24h-retention" to ::testR23GrantReplay24hRetention,
+    "r23-precommit-proof-expiry-sweep" to ::testR23PreCommitProofExpirySweep,
+    "r23-exact-wia-ka-status-expiry" to ::testR23ExactWiaAndKaStatusReferenceExpiry,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -2842,7 +2853,7 @@ private fun testLostAssociationPrepareRecovery() {
     val clock = MutableClock(initial)
     val statusKey = ecKey()
     val delegate = ScriptedStatusPort(statusKey, clock)
-    val fixedWiaExpiry = initial.plusSeconds(41L * 86_400)
+    val fixedWiaExpiry = initial.plusSeconds((40L + 31L) * 86_400)
     var prepareCalls = 0
     val seenCreatedAt = mutableListOf<Instant>()
     val preparedDigests = linkedMapOf<String, String>()
@@ -3419,6 +3430,116 @@ private fun testExpiredPreparedLostReplyRetiresCounterpart() {
         val res3 = fixture.issue(req3)
         check(res3.status == 200) { "fresh grant must succeed once gen 2's 30 indices are retired, got ${res3.status}" }
         println("PROOF R16-#6 lost-commit-reply=retired_before_unblock null_digest_sweep=1 family_unblocked_after_retire=true")
+    }
+}
+
+private fun testR23GrantReplay24hRetention() {
+    val initial = Instant.parse("2026-12-03T06:00:00Z")
+    Fixture("r23-replay-24h", initial = initial).use { fixture ->
+        val familyKey = ecKey()
+        val req = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req).status == 200)
+        val committed = fixture.service.state().single()
+        val grantJti = committed.grantJti
+        val nonce = committed.nonce
+        val requestDigest = committed.requestDigest
+        check(grantJti.isNotEmpty() && nonce.isNotEmpty() && requestDigest.isNotEmpty())
+
+        // At 23h59m: replay markers are still within 24h ceiling.
+        fixture.clock.advance(Duration.ofHours(23).plusMinutes(59))
+        check(fixture.service.retireDueGenerations() == 0)
+        val beforeDisk = Files.readString(fixture.statePath)
+        check(grantJti in beforeDisk && nonce in beforeDisk && requestDigest in beforeDisk)
+
+        // At exactly 24h: read-time boundary hides grant lookup even before sweep; sweep purges markers on disk.
+        fixture.clock.advance(Duration.ofMinutes(1))
+        val probeStore = AttestationStateStore(fixture.statePath, fixture.clock, fixture.mdoc.teardown)
+        check(probeStore.findByGrant(grantJti) == null) { "grant replay marker must not be visible at committedAt + 24h" }
+        check(fixture.service.retireDueGenerations() == 0)
+        val afterDisk = Files.readString(fixture.statePath)
+        check(grantJti !in afterDisk && nonce !in afterDisk && requestDigest !in afterDisk) {
+            "consumed grant_jti, nonce, and request_digest must be purged from durable state at committedAt + 24h"
+        }
+
+        // Reloading state from disk and retiring the active generation after 24h replay-marker purge still works cleanly!
+        val reloadedStore = AttestationStateStore(fixture.statePath, fixture.clock, fixture.mdoc.teardown)
+        val reloaded = reloadedStore.snapshot().single()
+        check(reloaded.generationId == 1L && reloaded.grantJti.isEmpty() && reloaded.nonce.isEmpty() && reloaded.requestDigest.isEmpty())
+        fixture.service.confirmCutover(1L, fixture.clock.instant())
+        fixture.clock.advance(Duration.ofSeconds(120))
+        check(fixture.service.retireDueGenerations() == 1)
+        check(fixture.service.state().single().retiredAt != null)
+        println("PROOF R23-#12 replay_marker_ceiling=24h purged_on_disk=true post_purge_cutover_and_retire=ok")
+    }
+}
+
+private fun testR23PreCommitProofExpirySweep() {
+    val initial = Instant.parse("2026-12-03T07:00:00Z")
+    Fixture("r23-precommit-proof-expiry", initial = initial).use { fixture ->
+        val familyKey = ecKey()
+        // 1. PREPARED batch: proofExpiresAt = T0 + 60s, grantExpiresAt = T0 + 300s.
+        fixture.status.refuseCommit = true
+        val req1 = fixture.prepare(dpopKey = familyKey)
+        expectHttpReason("status_unavailable", fixture.issue(req1))
+        val prepared = fixture.service.state().single()
+        check(prepared.phase == BatchPhase.PREPARED && prepared.proofExpiresAt < prepared.grantExpiresAt)
+        fixture.status.refuseCommit = false
+
+        // At +59s: not yet expired.
+        fixture.clock.advance(Duration.ofSeconds(59))
+        check(fixture.service.retireDueGenerations() == 0)
+        check(fixture.service.state().single().phase == BatchPhase.PREPARED)
+
+        // At +60s (proofExpiresAt < grantExpiresAt): swept to TERMINAL, raw bytes wiped, slots retired, family unblocked!
+        fixture.clock.advance(Duration.ofSeconds(1))
+        check(fixture.service.retireDueGenerations() == 1)
+        val gen1After = fixture.service.state().single { it.generationId == 1L }
+        check(gen1After.phase == BatchPhase.TERMINAL && gen1After.retiredAt != null &&
+            gen1After.credentials.isEmpty() && gen1After.response.isEmpty())
+        val req2 = fixture.prepare(dpopKey = familyKey)
+        check(fixture.issue(req2).status == 200)
+
+        // 2. ASSOCIATED batch: also expires at proofExpiresAt < grantExpiresAt.
+        val req3 = fixture.prepare(dpopKey = familyKey)
+        fixture.service.credential(fixture.command(req3))
+        val root = JSON.readTree(Files.readAllBytes(fixture.statePath)) as ObjectNode
+        val batches = root["batches"] as ArrayNode
+        val gen3Node = (0 until batches.size()).map { batches[it] as ObjectNode }.single { it["generation_id"].longValue() == 3L }
+        gen3Node.put("phase", BatchPhase.ASSOCIATED.name)
+        gen3Node.putNull("committed_at")
+        Files.write(fixture.statePath, Jcs.encode(root))
+        fixture.restart()
+        fixture.clock.advance(Duration.ofSeconds(60))
+        check(fixture.service.retireDueGenerations() == 1)
+        val gen3After = fixture.service.state().single { it.generationId == 3L }
+        check(gen3After.phase == BatchPhase.TERMINAL && gen3After.retiredAt != null)
+        println("PROOF R23-#13 precommit_deadline=min(grant,proof) prepared_and_associated_swept_at_proof_expiry=true")
+    }
+}
+
+private fun testR23ExactWiaAndKaStatusReferenceExpiry() {
+    val initial = Instant.parse("2026-12-03T08:00:00Z")
+    val plannedTeardown = initial.plus(20, ChronoUnit.DAYS)
+    val cappedRootNotAfter = plannedTeardown.plus(20, ChronoUnit.DAYS)
+    Fixture("r23-exact-status-exp", initial = initial, teardownDays = 20, plannedTeardown = plannedTeardown, statusRootNotAfter = cappedRootNotAfter).use { fixture ->
+        check(fixture.expectedStatusExpiry == cappedRootNotAfter)
+        // Arbitrary future KA status_exp (exceeding statusRootNotAfter or off by 1s) MUST be rejected!
+        fixture.overrideKaExpiry = plannedTeardown.plus(31, ChronoUnit.DAYS)
+        expectHttpReason("wrong_time", fixture.issue(fixture.prepare()))
+        fixture.overrideKaExpiry = cappedRootNotAfter.plusSeconds(1)
+        expectHttpReason("wrong_time", fixture.issue(fixture.prepare()))
+        fixture.overrideKaExpiry = null
+
+        // Arbitrary future WIA status_exp (exceeding statusRootNotAfter or off by 1s) MUST be rejected!
+        fixture.status.overrideWiaExpiry = plannedTeardown.plus(31, ChronoUnit.DAYS)
+        expectHttpReason("status_unavailable", fixture.issue(fixture.prepare()))
+        fixture.status.overrideWiaExpiry = cappedRootNotAfter.minusSeconds(1)
+        expectHttpReason("status_unavailable", fixture.issue(fixture.prepare()))
+        fixture.status.overrideWiaExpiry = null
+
+        // Exact min(plannedTeardown + 31d, statusRootNotAfter) succeeds!
+        check(fixture.issue(fixture.prepare()).status == 200)
+        println("PROOF R23-#14 exact_status_ref_expiry=min(teardown+31d,root_not_after) arbitrary_future_wia_ka=rejected")
     }
 }
 

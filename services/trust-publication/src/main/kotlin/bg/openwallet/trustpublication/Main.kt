@@ -102,7 +102,14 @@ class TrustPublicationConfiguration {
 class TrustSchedulers(private val projections: TrustProjectionService, private val anchors: TrustedTimeAnchorService) {
     @Scheduled(fixedDelay = 250) fun projectionHeartbeat() { projections.heartbeatIfDue() }
     @Scheduled(fixedDelay = 250) fun trustedTimeHeartbeat() { anchors.heartbeatIfDue() }
-    @Scheduled(fixedDelay = 100) fun teardownFinalization() { runCatching { projections.finalizeAtTeardownIfDue() } }
+    @Scheduled(fixedDelay = 100) fun teardownFinalization() {
+        try {
+            projections.finalizeAtTeardownIfDue()
+        } catch (failure: Exception) {
+            projections.recordMissedTeardownFailure(failure)
+            System.err.println("Teardown finalization failed (run evidence incomplete): ${failure.message ?: failure::class.simpleName}")
+        }
+    }
 }
 
 fun main(args: Array<String>) { runApplication<TrustPublicationApplication>(*args) }

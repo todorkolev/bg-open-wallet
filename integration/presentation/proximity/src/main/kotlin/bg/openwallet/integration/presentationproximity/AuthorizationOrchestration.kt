@@ -135,7 +135,9 @@ class ProximityPresentationAuthorizationOrchestrator(
 
     private fun requireCache(cache: AtomicTrustStatusCache, trustedNow: Instant): TrustStatusCacheSnapshot {
         require(cacheAuthorizable[cache] == true) { "TRUST_STATUS_CACHE_NOT_AUTHORIZABLE" }
-        val snapshot = requireNotNull(cache.current()) { "TRUST_STATUS_CACHE_UNAVAILABLE" }
+        val snapshot = cache.current() ?: throw IllegalArgumentException(
+            if (cache.hasExpiredSnapshot()) "TRUST_STATUS_CACHE_STALE" else "TRUST_STATUS_CACHE_UNAVAILABLE",
+        )
         require(snapshot.profileId == policy.profileId && snapshot.runId == policy.runId) { "TRUST_STATUS_CACHE_NAMESPACE_MISMATCH" }
         val compactValues = buildList {
             add(snapshot.trustCompact())

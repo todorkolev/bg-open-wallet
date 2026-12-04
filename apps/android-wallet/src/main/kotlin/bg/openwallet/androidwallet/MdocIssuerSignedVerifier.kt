@@ -46,6 +46,7 @@ object MdocIssuerSignedVerifier {
         "nationality", "issuing_authority", "issuing_country", "personal_administrative_number")
 
     private const val MAX_ISSUER_SIGNED_BYTES = 256 * 1024
+    private const val MAX_MSO_VALIDITY_SECONDS = 30L * 86_400L
     private val SUPPORTED_CA_CRITICAL_EXTENSIONS = setOf(
         "2.5.29.19", // BasicConstraints
         "2.5.29.15", // KeyUsage
@@ -67,18 +68,28 @@ object MdocIssuerSignedVerifier {
         expectedDeviceKey: PublicKey,
         admittedDocTypes: Set<String>,
         now: Instant = Instant.now(),
+        expectedActivation: Instant? = null,
+        plannedTeardown: Instant? = null,
     ): VerifiedIssuerSigned {
         require(trustedIssuerRoots.isNotEmpty()) { "No trusted issuer root is configured" }
         require(issuerSigned.isNotEmpty() && issuerSigned.size <= MAX_ISSUER_SIGNED_BYTES) { "IssuerSigned size out of bounds" }
         val top = MdocStrictCbor(issuerSigned).readStringMap()
         require(top.keys == setOf("nameSpaces", "issuerAuth")) { "IssuerSigned must contain exactly nameSpaces and issuerAuth" }
-        val (msoBytes, issuerSigningCertificate) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
+        val (msoBytes, issuerSigningCertificate, matchedRoot) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
         val mso = MdocStrictCbor(msoBytes).readStringMap()
         require(MdocStrictCbor(mso.field("version")).onlyText() == "1.0") { "Unsupported MSO version" }
         require(MdocStrictCbor(mso.field("digestAlgorithm")).onlyText() == "SHA-256") { "Unsupported MSO digest algorithm" }
         val docType = MdocStrictCbor(mso.field("docType")).onlyText()
         require(docType in admittedDocTypes) { "Issued credential has an unexpected docType" }
-        val (validFrom, validUntil) = validityWindow(mso, issuerSigningCertificate, now)
+        val (validFrom, validUntil) = validityWindow(
+            mso = mso,
+            docType = docType,
+            signer = issuerSigningCertificate,
+            matchedRoot = matchedRoot,
+            now = now,
+            expectedActivation = expectedActivation,
+            plannedTeardown = plannedTeardown,
+        )
         val digests = valueDigests(mso)
         val deviceKey = boundDeviceKey(mso, expectedDeviceKey)
         val elements = disclosedElements(requireNotNull(top["nameSpaces"]), digests, docType)
@@ -92,10 +103,19 @@ object MdocIssuerSignedVerifier {
         requireNotNull(this[name]) { "MSO $label absent" }
 
     /**
-     * `validityInfo` without `expectedUpdate`, inside the Document Signer validity, with
-     * `signed == validFrom < validUntil` and [now] in `[validFrom, validUntil)`.
+     * `validityInfo` without `expectedUpdate`, inside the Document Signer and IACA validity, with
+     * `signed == validFrom < validUntil`, 30-day maximum lifetime, optional shared activation
+     * timestamp and deterministic `validUntil` cap, and [now] in `[validFrom, validUntil)`.
      */
-    private fun validityWindow(mso: Map<String, ByteArray>, signer: X509Certificate, now: Instant): Pair<Instant, Instant> {
+    private fun validityWindow(
+        mso: Map<String, ByteArray>,
+        docType: String,
+        signer: X509Certificate,
+        matchedRoot: X509Certificate,
+        now: Instant,
+        expectedActivation: Instant?,
+        plannedTeardown: Instant?,
+    ): Pair<Instant, Instant> {
         val validity = MdocStrictCbor(mso.field("validityInfo")).readStringMap()
         require("expectedUpdate" !in validity) { "MSO expectedUpdate is forbidden" }
         val signed = dateTime(validity.field("signed"))
@@ -104,8 +124,32 @@ object MdocIssuerSignedVerifier {
         require(!validFrom.isBefore(signer.notBefore.toInstant()) && !validUntil.isAfter(signer.notAfter.toInstant())) {
             "MSO exceeds document signer validity"
         }
+        require(!validFrom.isBefore(matchedRoot.notBefore.toInstant()) && !validUntil.isAfter(matchedRoot.notAfter.toInstant())) {
+            "MSO exceeds IACA root validity"
+        }
         require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
+        if (docType == AGE_DOC_TYPE || expectedActivation != null) {
+            require(!validUntil.isAfter(validFrom.plusSeconds(MAX_MSO_VALIDITY_SECONDS))) {
+                "MSO validity exceeds 30-day maximum"
+            }
+        }
+        if (expectedActivation != null) {
+            require(validFrom == expectedActivation) {
+                "MSO validFrom does not match shared document signer activation timestamp"
+            }
+        }
+        if (expectedActivation != null || plannedTeardown != null) {
+            val expectedValidUntil = listOfNotNull(
+                validFrom.plusSeconds(MAX_MSO_VALIDITY_SECONDS),
+                signer.notAfter.toInstant(),
+                matchedRoot.notAfter.toInstant(),
+                plannedTeardown,
+            ).min()
+            require(validUntil == expectedValidUntil) {
+                "MSO validUntil does not match deterministic validity cap"
+            }
+        }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) { "Issued credential is not valid now" }
         return validFrom to validUntil
     }
@@ -148,6 +192,7 @@ object MdocIssuerSignedVerifier {
             val expected = requireNotNull(digests[namespace]) { "Namespace $namespace has no MSO digests" }
             val seenDigestIds = HashSet<Int>()
             val names = mutableSetOf<String>()
+            val digestByName = ArrayList<Pair<String, Int>>()
             MdocStrictCbor(encodedItems).readEncodedArray().forEach { tagged ->
                 val item = MdocStrictCbor(MdocStrictCbor(tagged).expectTag24Bytes()).readStringMap()
                 require(item.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) { "IssuerSignedItem has unexpected fields" }
@@ -164,9 +209,20 @@ object MdocIssuerSignedVerifier {
                     require(MdocStrictCbor(value).onlyBoolean()) { "Proof of age requires age_over_18=true" }
                 }
                 val unique = names.add(name)
-                if (isPid) require(unique && validPidClaim(name, value)) { "Invalid PID element" }
+                if (isPid) {
+                    require(unique && validPidClaim(name, value)) { "Invalid PID element" }
+                    digestByName += name to digestId
+                }
             }
-            if (isPid) require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) { "PID lacks a mandatory element" }
+            if (isPid) {
+                require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) { "PID lacks a mandatory element" }
+                val orderedByUtf8 = digestByName.sortedWith { left, right ->
+                    Encoding.compareUnsigned(left.first.toByteArray(Charsets.UTF_8), right.first.toByteArray(Charsets.UTF_8))
+                }
+                require(orderedByUtf8.withIndex().all { (index, entry) -> entry.second == index }) {
+                    "PID digestIDs must be contiguous zero-based in ascending UTF-8 elementIdentifier order"
+                }
+            }
             if (isAge) require(seenDigestIds == setOf(0)) { "Proof of age requires one disclosed item" }
             names
         }
@@ -209,7 +265,11 @@ object MdocIssuerSignedVerifier {
         }
     }
 
-    private fun verifyIssuerAuth(issuerAuth: ByteArray, trustedRoots: List<X509Certificate>, now: Instant): Pair<ByteArray, X509Certificate> {
+    private fun verifyIssuerAuth(
+        issuerAuth: ByteArray,
+        trustedRoots: List<X509Certificate>,
+        now: Instant,
+    ): Triple<ByteArray, X509Certificate, X509Certificate> {
         val reader = MdocStrictCbor(issuerAuth)
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "IssuerAuth COSE_Sign1 must be a 4-element array" }
@@ -226,7 +286,7 @@ object MdocIssuerSignedVerifier {
             requireNotNull(protectedMap[33] ?: unprotectedMap[33]) { "IssuerAuth x5chain absent" },
         )
         require(chain.size == 1) { "IssuerAuth x5chain must contain one document signer" }
-        val signer = validateDocumentSigner(chain, trustedRoots, now)
+        val (signer, matchedRoot) = validateDocumentSigner(chain, trustedRoots, now)
         val sigStructure = CborEncoding.array(
             CborEncoding.text("Signature1"),
             CborEncoding.bytes(protectedHeader),
@@ -235,7 +295,7 @@ object MdocIssuerSignedVerifier {
         )
         require(signature.size == 64 && EcdsaP1363.verify(signer.publicKey, sigStructure, signature)) { "IssuerAuth signature is invalid" }
         val outer = MdocStrictCbor(payload)
-        return outer.expectTag24Bytes().also { outer.requireEnd() } to signer
+        return Triple(outer.expectTag24Bytes().also { outer.requireEnd() }, signer, matchedRoot)
     }
 
     internal fun validateCoseHeaderBuckets(
@@ -261,7 +321,11 @@ object MdocIssuerSignedVerifier {
         }
     }
 
-    private fun validateDocumentSigner(chain: List<X509Certificate>, trustedRoots: List<X509Certificate>, now: Instant): X509Certificate {
+    private fun validateDocumentSigner(
+        chain: List<X509Certificate>,
+        trustedRoots: List<X509Certificate>,
+        now: Instant,
+    ): Pair<X509Certificate, X509Certificate> {
         val at = Date.from(now)
         val leaf = chain.first()
         leaf.checkValidity(at)
@@ -273,7 +337,7 @@ object MdocIssuerSignedVerifier {
             !leaf.hasUnsupportedCriticalExtension() &&
                 leaf.criticalExtensionOIDs.orEmpty().all { it in SUPPORTED_LEAF_CRITICAL_EXTENSIONS },
         ) { "Document Signer has an unsupported critical extension" }
-        val anchored = trustedRoots.any { root ->
+        val matchedRoot = trustedRoots.firstOrNull { root ->
             runCatching {
                 root.checkValidity(at)
                 require(root.basicConstraints >= 0 && root.keyUsage?.getOrNull(5) == true)
@@ -297,8 +361,8 @@ object MdocIssuerSignedVerifier {
                 true
             }.getOrDefault(false)
         }
-        require(anchored) { "Document Signer does not chain to a trusted issuer root" }
-        return leaf
+        requireNotNull(matchedRoot) { "Document Signer does not chain to a trusted issuer root" }
+        return leaf to matchedRoot
     }
 
     private fun dateTime(encoded: ByteArray): Instant {

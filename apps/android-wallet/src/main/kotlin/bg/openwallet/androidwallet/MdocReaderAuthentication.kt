@@ -2,63 +2,97 @@ package bg.openwallet.androidwallet
 
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
+import java.net.URI
 import java.security.PublicKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.Date
 
-/** Signed RP registration projection binding a proximity access certificate to its RP/service/instance/purpose. */
-data class SignedProximityRpRegistration(
-    val rpId: String,
-    val serviceId: String,
-    val serviceInstanceId: String,
-    val intendedUse: String,
-    val policyVersion: String,
-    val allowedAttributes: Set<String>,
-    val leafDerSha256: String,
-    val leafSpkiSha256: String,
-    val validFrom: Instant,
-    val validUntil: Instant,
-    val registrationStatus: String = "REGISTERED",
-    val certificateStatus: AccessCertificateStatus = AccessCertificateStatus.CURRENT,
-    val signature: ByteArray,
-) {
-    fun canonicalPayload(): ByteArray = CanonicalJson.encode(
-        CanonicalJson.obj(
-            "allowed_attributes" to JsonArray(allowedAttributes.sorted().map(::JsonString)),
-            "certificate_status" to JsonString(certificateStatus.name),
-            "domain" to JsonString(DOMAIN),
-            "intended_use" to JsonString(intendedUse),
-            "leaf_der_sha256" to JsonString(leafDerSha256),
-            "leaf_spki_sha256" to JsonString(leafSpkiSha256),
-            "policy_version" to JsonString(policyVersion),
-            "registration_status" to JsonString(registrationStatus),
-            "rp_id" to JsonString(rpId),
-            "service_id" to JsonString(serviceId),
-            "service_instance_id" to JsonString(serviceInstanceId),
-            "valid_from" to JsonNumber(validFrom.epochSecond),
-            "valid_until" to JsonNumber(validUntil.epochSecond),
-        ),
-    )
+/** Durable rollback checkpoint for one run-bound ReaderAuth access-certificate CRL distribution point. */
+data class ReaderAccessCrlCheckpoint(
+    val distributionPoint: String,
+    val crlNumber: BigInteger,
+    val derDigest: String,
+)
 
-    companion object {
-        const val DOMAIN = "BGOW_SIGNED_PROXIMITY_RP_PROJECTION_V1"
+/** Storage for ReaderAuth CRL rollback checkpoints keyed by run-bound distribution point URI. */
+interface ReaderAccessCrlCheckpointStore {
+    fun load(distributionPoint: String): ReaderAccessCrlCheckpoint?
+    fun save(checkpoint: ReaderAccessCrlCheckpoint)
+}
+
+/** Thread-safe in-memory checkpoint store for tests and ephemeral sessions. */
+class InMemoryReaderAccessCrlCheckpointStore : ReaderAccessCrlCheckpointStore {
+    private val checkpoints = HashMap<String, ReaderAccessCrlCheckpoint>()
+
+    @Synchronized
+    override fun load(distributionPoint: String): ReaderAccessCrlCheckpoint? = checkpoints[distributionPoint]
+
+    @Synchronized
+    override fun save(checkpoint: ReaderAccessCrlCheckpoint) {
+        checkpoints[checkpoint.distributionPoint] = checkpoint
     }
 }
 
-/** Pre-disclosure proximity ReaderAuth CRL and signed RP registration policy. */
+/** Durable rollback checkpoint for one run-bound canonical RP registry JWS projection chain. */
+data class RpProjectionCheckpoint(
+    val profileId: String,
+    val runId: String,
+    val sequence: Long,
+    val compactDigest: String,
+    val issuedAt: Instant,
+)
+
+/** Storage for RP registry JWS projection chain checkpoints. */
+interface RpProjectionCheckpointStore {
+    fun load(profileId: String, runId: String): RpProjectionCheckpoint?
+    fun save(checkpoint: RpProjectionCheckpoint)
+}
+
+/** Thread-safe in-memory RP projection checkpoint store. */
+class InMemoryRpProjectionCheckpointStore : RpProjectionCheckpointStore {
+    private val checkpoints = HashMap<Pair<String, String>, RpProjectionCheckpoint>()
+
+    @Synchronized
+    override fun load(profileId: String, runId: String): RpProjectionCheckpoint? = checkpoints[profileId to runId]
+
+    @Synchronized
+    override fun save(checkpoint: RpProjectionCheckpoint) {
+        checkpoints[checkpoint.profileId to checkpoint.runId] = checkpoint
+    }
+}
+
+/** Pre-disclosure proximity ReaderAuth CRL and canonical signed RP registry projection policy. */
 data class ProximityReaderAccessPolicy(
     val accessCertificateCrlDer: ByteArray,
-    val signedRegistration: SignedProximityRpRegistration,
+    val rpRegistryProjectionJws: String,
     val trustedProjectionSigners: List<PublicKey>,
+    val expectedProfileId: String = DEFAULT_PROFILE_ID,
+    val expectedRunId: String? = null,
     val expectedRpId: String? = null,
     val expectedServiceId: String? = null,
     val expectedServiceInstanceId: String? = null,
     val expectedIntendedUse: String? = null,
-)
+    val crlCheckpointStore: ReaderAccessCrlCheckpointStore = InMemoryReaderAccessCrlCheckpointStore(),
+    val projectionCheckpointStore: RpProjectionCheckpointStore? = null,
+) {
+    companion object {
+        const val DEFAULT_PROFILE_ID = "onboarding-synthetic-v1"
+        const val RP_PROJECTION_TYP = "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"
+        const val RP_PROJECTION_KEY_ID = "rp-projection-signer"
+        val ALLOWED_PROFILE_IDS = setOf("onboarding-synthetic-v1", "synthetic-full-v1")
+
+        fun expectedCrlDistributionPoint(runId: String): String =
+            URI("https", "trust.bg-open-wallet.test", "/rp-access/$runId/crl.crl", null).toASCIIString()
+
+        fun projectionKeyVersion(publicKey: PublicKey): String =
+            "$RP_PROJECTION_KEY_ID.${Encoding.base64Url(Encoding.sha256(publicKey.encoded))}"
+    }
+}
 
 /** Fail-closed refusal reasons for an incoming ISO/IEC 18013-5 proximity request. */
 enum class MdocRefusalReason {
@@ -306,10 +340,25 @@ object MdocDeviceRequestVerifier {
             }
             val leafIssuer = validateReaderChain(chain, trustedReaderRoots, now, admittedReaderEkus)
                 ?: error("reader chain untrusted")
-            verifyAccessCertificateCrl(accessPolicy.accessCertificateCrlDer, leaf, leafIssuer, now)
-            verifySignedRegistration(accessPolicy, leaf, requestedAttributes, now)
+            verifyReaderAccessPolicy(accessPolicy, leaf, leafIssuer, requestedAttributes, now)
             readerIdentity(leaf)
         }.getOrNull()
+    }
+
+    /**
+     * Verifies the canonical RP registry compact JWS projection and the run-bound access certificate
+     * CRL (including persistent `(dp, crlNumber, derDigest)` rollback protection) for [leaf] issued
+     * by [leafIssuer] at [now]. Shared by holder ReaderAuth admission and verifier provisioning/signing.
+     */
+    fun verifyReaderAccessPolicy(
+        policy: ProximityReaderAccessPolicy,
+        leaf: X509Certificate,
+        leafIssuer: X509Certificate,
+        requestedAttributes: Set<String>,
+        now: Instant,
+    ) {
+        val expectedDp = verifySignedRegistration(policy, leaf, requestedAttributes, now)
+        verifyAccessCertificateCrl(policy.accessCertificateCrlDer, leaf, leafIssuer, expectedDp, policy.crlCheckpointStore, now)
     }
 
     private fun validateReaderChain(
@@ -358,6 +407,8 @@ object MdocDeviceRequestVerifier {
         crlDer: ByteArray,
         leaf: X509Certificate,
         leafIssuer: X509Certificate,
+        expectedDistributionPoint: String,
+        checkpointStore: ReaderAccessCrlCheckpointStore,
         now: Instant,
     ) {
         require(crlDer.isNotEmpty()) { "Reader access certificate CRL is absent" }
@@ -385,6 +436,28 @@ object MdocDeviceRequestVerifier {
         require(crlNumber.signum() >= 0 && numberBytes.size <= 20 && numberBytes.contentEquals(crlNumber.toByteArray())) {
             "Invalid CRLNumber extension"
         }
+        val idpExt = requireNotNull(crl.getExtensionValue("2.5.29.28")) {
+            "Reader access CRL lacks run-bound IssuingDistributionPoint"
+        }
+        val idpUri = extractIdpDistributionPointUri(idpExt)
+        require(idpUri == expectedDistributionPoint) {
+            "Reader access CRL distribution point does not match expected run-bound URI"
+        }
+        leaf.getExtensionValue("2.5.29.31")?.let { cdpExt ->
+            val leafPoints = extractLeafCdpUris(cdpExt)
+            require(expectedDistributionPoint in leafPoints) {
+                "Reader leaf CRLDistributionPoints does not bind expected run-bound URI"
+            }
+        }
+        val derDigest = Encoding.lowercaseHex(Encoding.sha256(crlDer))
+        val prior = checkpointStore.load(expectedDistributionPoint)
+        if (prior != null) {
+            require(
+                crlNumber > prior.crlNumber ||
+                    (crlNumber == prior.crlNumber && derDigest == prior.derDigest),
+            ) { "Reader access CRL rollback or fork detected" }
+        }
+        checkpointStore.save(ReaderAccessCrlCheckpoint(expectedDistributionPoint, crlNumber, derDigest))
         require(!crl.isRevoked(leaf)) { "Reader access certificate is revoked" }
     }
 
@@ -393,42 +466,248 @@ object MdocDeviceRequestVerifier {
         leaf: X509Certificate,
         requestedAttributes: Set<String>,
         now: Instant,
-    ) {
-        val reg = policy.signedRegistration
+    ): String {
         require(policy.trustedProjectionSigners.isNotEmpty()) { "No trusted RP registration projection signer configured" }
-        val payload = reg.canonicalPayload()
-        require(
-            reg.signature.size == EcdsaP1363.SIGNATURE_BYTES &&
-                policy.trustedProjectionSigners.any { key ->
-                    runCatching {
-                        X509Certificates.requireP256(key)
-                        EcdsaP1363.verify(key, payload, reg.signature)
-                    }.getOrDefault(false)
-                },
-        ) { "RP registration projection signature invalid" }
-        require(reg.registrationStatus == "REGISTERED") { "RP registration is not active" }
-        require(reg.certificateStatus == AccessCertificateStatus.CURRENT) { "RP access certificate is not current in projection" }
-        require(reg.validFrom.isBefore(reg.validUntil) && Duration.between(reg.validFrom, reg.validUntil) <= Duration.ofHours(24)) {
-            "RP registration projection validity window out of bounds"
+        val compact = policy.rpRegistryProjectionJws.trim()
+        require(compact.length in 1..65_536 && compact.all { it.code in 0x21..0x7e }) {
+            "RP registry projection JWS out of bounds"
         }
-        require(!now.isBefore(reg.validFrom) && now.isBefore(reg.validUntil)) { "RP registration projection is stale" }
+        val parts = compact.split('.')
+        require(parts.size == 3) { "RP registry projection is not a compact JWS" }
+        val urlDecoder = Base64.getUrlDecoder()
+        val urlEncoder = Base64.getUrlEncoder().withoutPadding()
+        val decoded = parts.map { part ->
+            require(part.isNotEmpty() && part.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) {
+                "RP registry projection part is not base64url"
+            }
+            urlDecoder.decode(part).also { require(urlEncoder.encodeToString(it) == part) { "Non-canonical base64url in RP projection" } }
+        }
+        val header = CanonicalJson.parseCanonical(decoded[0], "RP registry projection header") as? JsonObject
+            ?: throw IllegalArgumentException("RP registry projection header must be a JSON object")
+        require(header.values.keys == setOf("alg", "kid", "typ")) { "RP registry projection header fields mismatch" }
+        require(header.requiredString("alg") == "ES256") { "RP registry projection alg must be ES256" }
+        require(header.requiredString("typ") == ProximityReaderAccessPolicy.RP_PROJECTION_TYP) {
+            "Unexpected RP registry projection typ"
+        }
+        val kid = header.requiredString("kid")
+        val signer = policy.trustedProjectionSigners.firstOrNull { candidate ->
+            runCatching {
+                X509Certificates.requireP256(candidate)
+                ProximityReaderAccessPolicy.projectionKeyVersion(candidate) == kid
+            }.getOrDefault(false)
+        } ?: throw IllegalArgumentException("Unknown RP registry projection signer: $kid")
+        val signingInput = "${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII)
         require(
-            reg.rpId.isNotBlank() && reg.serviceId.isNotBlank() &&
-                reg.serviceInstanceId.isNotBlank() && reg.intendedUse.isNotBlank() && reg.policyVersion.isNotBlank(),
-        ) { "RP registration projection missing mandatory identity/purpose binding" }
-        policy.expectedRpId?.let { require(reg.rpId == it) { "RP ID mismatch" } }
-        policy.expectedServiceId?.let { require(reg.serviceId == it) { "RP service ID mismatch" } }
-        policy.expectedServiceInstanceId?.let { require(reg.serviceInstanceId == it) { "RP service instance ID mismatch" } }
-        policy.expectedIntendedUse?.let { require(reg.intendedUse == it) { "RP intended use mismatch" } }
+            decoded[2].size == EcdsaP1363.SIGNATURE_BYTES &&
+                EcdsaP1363.verify(signer, signingInput, decoded[2], requireLowS = true),
+        ) { "RP registry projection signature invalid" }
+
+        val envelope = CanonicalJson.parseCanonical(decoded[1], "RP registry projection payload") as? JsonObject
+            ?: throw IllegalArgumentException("RP registry projection payload must be a JSON object")
+        require(
+            envelope.values.keys == setOf(
+                "profile_id", "run_id", "sequence", "issued_at", "expires_at",
+                "previous_digest", "payload_digest", "payload",
+            ),
+        ) { "RP registry projection envelope fields mismatch" }
+        val profileId = envelope.requiredString("profile_id")
+        require(profileId in ProximityReaderAccessPolicy.ALLOWED_PROFILE_IDS && profileId == policy.expectedProfileId) {
+            "RP registry projection profile_id mismatch"
+        }
+        val runId = envelope.requiredString("run_id")
+        val runIdBytes = runCatching { urlDecoder.decode(runId) }.getOrNull()
+        require(runIdBytes != null && runIdBytes.size == 16 && urlEncoder.encodeToString(runIdBytes) == runId) {
+            "RP registry projection run_id is invalid"
+        }
+        policy.expectedRunId?.let { require(runId == it) { "RP registry projection run_id mismatch" } }
+        val sequence = envelope.requiredNumber("sequence")
+        require(sequence in 0L..9_007_199_254_740_991L) { "RP registry projection sequence out of bounds" }
+        val previousDigest = envelope.requiredString("previous_digest")
+        require(HEX_64.matches(previousDigest)) { "RP registry projection previous_digest invalid" }
+        val zeroDigest = "0".repeat(64)
+        require((sequence == 0L) == (previousDigest == zeroDigest)) {
+            "RP registry projection genesis sequence/previous_digest mismatch"
+        }
+        val issuedAt = Instant.parse(envelope.requiredString("issued_at"))
+        val expiresAt = Instant.parse(envelope.requiredString("expires_at"))
+        require(!issuedAt.isAfter(now.plusSeconds(300))) { "RP registry projection issued in the future" }
+        require(expiresAt == issuedAt.plusSeconds(86_400)) { "RP registry projection validity must be 24 hours" }
+        require(now.isBefore(expiresAt)) { "RP registry projection is stale" }
+
+        val compactDigest = Encoding.lowercaseHex(Encoding.sha256(compact.toByteArray(Charsets.US_ASCII)))
+        policy.projectionCheckpointStore?.let { store ->
+            val prior = store.load(profileId, runId)
+            if (prior != null && compactDigest != prior.compactDigest) {
+                require(
+                    sequence == prior.sequence + 1 &&
+                        previousDigest == prior.compactDigest &&
+                        !issuedAt.isBefore(prior.issuedAt),
+                ) { "RP registry projection chain rollback or fork" }
+            }
+            store.save(RpProjectionCheckpoint(profileId, runId, sequence, compactDigest, issuedAt))
+        }
+
+        val payloadObj = envelope.values["payload"] as? JsonObject
+            ?: throw IllegalArgumentException("RP registry projection payload member must be an object")
+        val expectedPayloadDigest = Encoding.lowercaseHex(Encoding.sha256(CanonicalJson.encode(payloadObj)))
+        require(envelope.requiredString("payload_digest") == expectedPayloadDigest) {
+            "RP registry projection payload_digest mismatch"
+        }
+
+        val records = (payloadObj.values["records"] as? JsonArray)?.values?.map {
+            it as? JsonObject ?: throw IllegalArgumentException("RP registry record must be an object")
+        } ?: throw IllegalArgumentException("RP registry projection missing records")
+        require(records.isNotEmpty()) { "RP registry projection contains no records" }
+
         val leafDerHash = Encoding.lowercaseHex(Encoding.sha256(leaf.encoded))
         val leafSpkiHash = Encoding.lowercaseHex(Encoding.sha256(leaf.publicKey.encoded))
-        require(reg.leafDerSha256 == leafDerHash && reg.leafSpkiSha256 == leafSpkiHash) {
-            "Reader access certificate does not match signed RP registration binding"
+        val expectedDp = ProximityReaderAccessPolicy.expectedCrlDistributionPoint(runId)
+
+        val matched = records.singleOrNull { row ->
+            val access = row.values["access_certificate_reference"] as? JsonObject ?: return@singleOrNull false
+            (access.values["leaf_der_sha256"] as? JsonString)?.value == leafDerHash &&
+                (access.values["leaf_spki_sha256"] as? JsonString)?.value == leafSpkiHash
+        } ?: throw IllegalArgumentException("Reader access certificate does not match any RP registry projection record")
+
+        require(matched.requiredString("status") == "REGISTERED") { "RP registration is not active" }
+        val rpId = matched.requiredString("rp_id")
+        val serviceId = matched.requiredString("service_id")
+        val serviceInstanceId = matched.requiredString("service_instance_id")
+        val intendedUse = matched.requiredString("intended_use")
+        val policyVersion = matched.requiredString("policy_version")
+        require(
+            rpId.isNotBlank() && serviceId.isNotBlank() &&
+                serviceInstanceId.isNotBlank() && intendedUse.isNotBlank() && policyVersion.isNotBlank(),
+        ) { "RP registration projection missing mandatory identity/purpose binding" }
+        policy.expectedRpId?.let { require(rpId == it) { "RP ID mismatch" } }
+        policy.expectedServiceId?.let { require(serviceId == it) { "RP service ID mismatch" } }
+        policy.expectedServiceInstanceId?.let { require(serviceInstanceId == it) { "RP service instance ID mismatch" } }
+        policy.expectedIntendedUse?.let { require(intendedUse == it) { "RP intended use mismatch" } }
+
+        val allowedList = (matched.values["allowed_attributes"] as? JsonArray)?.values?.map {
+            (it as? JsonString)?.value ?: throw IllegalArgumentException("allowed_attributes must be strings")
+        } ?: throw IllegalArgumentException("RP registration missing allowed_attributes")
+        val allowedSet = allowedList.toSet()
+        require(allowedSet.isNotEmpty() && allowedSet.size == allowedList.size) {
+            "RP registration allowed_attributes invalid"
         }
-        require(requestedAttributes.isNotEmpty() && requestedAttributes.all { it in reg.allowedAttributes }) {
+        require(requestedAttributes.isNotEmpty() && requestedAttributes.all { it in allowedSet }) {
             "Requested attributes exceed signed RP registration policy"
         }
+
+        val access = matched.values["access_certificate_reference"] as? JsonObject
+            ?: throw IllegalArgumentException("RP registration missing access_certificate_reference")
+        require(access.requiredString("status") == "VALID") {
+            "RP access certificate is not VALID in projection"
+        }
+        require(access.requiredString("crl_distribution_point") == expectedDp) {
+            "RP access certificate crl_distribution_point mismatch"
+        }
+        val certNotBefore = Instant.parse(access.requiredString("not_before"))
+        val certNotAfter = Instant.parse(access.requiredString("not_after"))
+        require(certNotBefore.isBefore(certNotAfter) && !now.isBefore(certNotBefore) && now.isBefore(certNotAfter)) {
+            "RP access certificate projection validity window invalid"
+        }
+        val crlThisUpdate = Instant.parse(access.requiredString("crl_this_update"))
+        val crlNextUpdate = Instant.parse(access.requiredString("crl_next_update"))
+        require(crlThisUpdate.isBefore(crlNextUpdate) && !now.isBefore(crlThisUpdate) && now.isBefore(crlNextUpdate)) {
+            "RP access certificate projection CRL window invalid"
+        }
+        val binding = access.values["binding"] as? JsonObject
+            ?: throw IllegalArgumentException("RP access certificate reference missing binding")
+        require(
+            binding.values.keys == setOf(
+                "rp_id", "service_id", "service_instance_id", "intended_use",
+                "policy_version", "allowed_attributes_sha256",
+            ),
+        ) { "RP access certificate binding fields mismatch" }
+        require(
+            binding.requiredString("rp_id") == rpId &&
+                binding.requiredString("service_id") == serviceId &&
+                binding.requiredString("service_instance_id") == serviceInstanceId &&
+                binding.requiredString("intended_use") == intendedUse &&
+                binding.requiredString("policy_version") == policyVersion,
+        ) { "RP access certificate binding mismatch" }
+        val expectedAttrDigest = Encoding.lowercaseHex(
+            Encoding.sha256(
+                CanonicalJson.encode(
+                    CanonicalJson.obj(
+                        "allowed_attributes" to JsonArray(allowedSet.sorted().map(::JsonString)),
+                        "domain" to JsonString("BGOW_RP_ALLOWED_ATTRIBUTES_V1"),
+                    ),
+                ),
+            ),
+        )
+        require(binding.requiredString("allowed_attributes_sha256") == expectedAttrDigest) {
+            "RP access certificate allowed_attributes_sha256 mismatch"
+        }
+        return expectedDp
     }
+
+    private fun extractIdpDistributionPointUri(extensionValue: ByteArray): String {
+        val seqBody = unwrapDerTag(unwrapDerOctetString(extensionValue), 0x30)
+        val dpName = unwrapDerTag(seqBody, 0xA0)
+        val fullName = unwrapDerTag(dpName, 0xA0)
+        val uriBytes = unwrapDerTag(fullName, 0x86)
+        require(uriBytes.isNotEmpty() && uriBytes.all { it.toInt() in 0x21..0x7e }) { "Invalid IDP URI" }
+        return uriBytes.toString(Charsets.US_ASCII)
+    }
+
+    private fun extractLeafCdpUris(extensionValue: ByteArray): Set<String> {
+        val seqBody = unwrapDerTag(unwrapDerOctetString(extensionValue), 0x30)
+        val uris = LinkedHashSet<String>()
+        var pos = 0
+        while (pos < seqBody.size) {
+            val (tag, content, nextPos) = readDerTlv(seqBody, pos)
+            require(tag == 0x30) { "Expected DistributionPoint SEQUENCE" }
+            pos = nextPos
+            var innerPos = 0
+            while (innerPos < content.size) {
+                val (innerTag, innerContent, innerNext) = readDerTlv(content, innerPos)
+                innerPos = innerNext
+                if (innerTag == 0xA0) {
+                    val (nameTag, nameContent, nameNext) = readDerTlv(innerContent, 0)
+                    require(nameNext == innerContent.size)
+                    if (nameTag == 0xA0) {
+                        var gnPos = 0
+                        while (gnPos < nameContent.size) {
+                            val (gnTag, gnContent, gnNext) = readDerTlv(nameContent, gnPos)
+                            gnPos = gnNext
+                            if (gnTag == 0x86) {
+                                uris += gnContent.toString(Charsets.US_ASCII)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return uris
+    }
+
+    private fun readDerTlv(bytes: ByteArray, start: Int): Triple<Int, ByteArray, Int> {
+        require(start + 2 <= bytes.size) { "Truncated DER TLV" }
+        val tag = bytes[start].toInt() and 0xff
+        var pos = start + 1
+        val first = bytes[pos++].toInt() and 0xff
+        val len = if (first < 128) first else {
+            val count = first and 0x7f
+            require(count in 1..3 && pos + count <= bytes.size && bytes[pos].toInt() != 0)
+            var v = 0
+            repeat(count) { v = (v shl 8) or (bytes[pos++].toInt() and 0xff) }
+            require(v >= 128)
+            v
+        }
+        require(pos + len <= bytes.size) { "Truncated DER value" }
+        return Triple(tag, bytes.copyOfRange(pos, pos + len), pos + len)
+    }
+
+    private fun JsonObject.requiredString(name: String): String =
+        (values[name] as? JsonString)?.value ?: throw IllegalArgumentException("Missing string field $name")
+
+    private fun JsonObject.requiredNumber(name: String): Long =
+        (values[name] as? JsonNumber)?.value ?: throw IllegalArgumentException("Missing integer field $name")
+
+    private val HEX_64 = Regex("^[0-9a-f]{64}$")
 
     private fun unwrapDerOctetString(bytes: ByteArray): ByteArray = unwrapDerTag(bytes, 0x04)
 

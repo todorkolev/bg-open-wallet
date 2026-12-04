@@ -256,8 +256,10 @@ private fun rowMatrix(lab: LifecycleLab, row: Row, mode: String) {
     val handles = listOf(a, b, c, d).associateWith { row.create(broker, it) }
     listOf(a, b, c, d).forEach { check(lab.listed(it)) { "$it was not listed after instantiation" } }
     lab.life(a).let {
-        check(it.size == 6 && it[0] == "BGOW-LIFECYCLE-1" && it[1] == a) { "lifecycle record shape $it" }
+        check(it.size == 7 && it[0] == "BGOW-LIFECYCLE-2" && it[1] == a) { "lifecycle record shape $it" }
         check(it[3] == t1.toString() && it[4] == t1.plus(lifetime).toString() && it[5] == "CURRENT") { "record $it" }
+        val expectedVersion = if (domain == "verifier-response") "-" else row.versionOf(handles.getValue(a))
+        check(it[6] == expectedVersion) { "lifecycle version $it" }
     }
     check(broker.destroy(row.owner(c), c, domain, lab.custodianChecker("DESTROY", c, row.versionOf(handles.getValue(c))))) {
         "the approved destroy of $c was refused"
@@ -297,7 +299,11 @@ private fun rowMatrix(lab: LifecycleLab, row: Row, mode: String) {
     broker = lab.open()
     check(lab.life(e) == recordBefore) { "a restart changed the lifetime record" }
     check(lab.listed(e))
-    refuses(KeyBrokerRefusalReason.UNKNOWN_KEY) { row.use(broker, e, handleE) }
+    if (domain == "verifier-response") {
+        refuses(KeyBrokerRefusalReason.UNKNOWN_KEY) { row.use(broker, e, handleE) }
+    } else {
+        row.use(broker, e, handleE)
+    }
     refuses(KeyBrokerRefusalReason.KEY_REUSE) { row.create(broker, e) }
     refuses(KeyBrokerRefusalReason.KEY_REUSE) { row.create(broker, g) }
     lab.now.set(t2.plus(lifetime).minusSeconds(1))

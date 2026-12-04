@@ -177,15 +177,18 @@ internal fun testRound22PidCrashRecovery(catalogue: KeyCatalogue) = r22WithScrat
 }
 
 internal fun testRound22FinalStatusPerIndexLayout() {
-    // 1-bit list: 4096 invalid decoys [0..4095], 3072 valid decoys [4096..7167], 3 assigned [8000..8002].
+    // 1-bit list: 4096 invalid decoys [0..4095], 0 valid decoys, 3 assigned [8000..8002].
     val assigned1 = setOf(8_000, 8_001, 8_002)
     val decoyInvalid1 = (0 until 4_096).toSet()
-    val decoyValid1 = (4_096 until 7_168).toSet()
-    val layout1 = FrozenFinalListLayout(assigned1, decoyValid1, decoyInvalid1)
+    val layout1 = FrozenFinalListLayout(assignedIndices = assigned1, decoyInvalidIndices = decoyInvalid1)
     val entries1 = IntArray(16_384)
     decoyInvalid1.forEach { entries1[it] = 1 }
     assigned1.forEach { entries1[it] = 1 }
     requireFinalStatusPacking(r22CompressStatus(r22PackEntries(1, entries1)), 1, layout1)
+
+    // Non-empty decoyValidIndices must be rejected (canonical profile has 0 valid decoys).
+    val invalidValidDecoys1 = FrozenFinalListLayout(assigned1, (4_096 until 7_168).toSet(), decoyInvalid1)
+    check(runCatching { requireFinalStatusPacking(r22CompressStatus(r22PackEntries(1, entries1)), 1, invalidValidDecoys1) }.isFailure)
 
     // Same aggregate count, but leave assigned index 8000 VALID (0) and set unused index 9000 INVALID (1) -> rejected!
     val swappedAssigned = entries1.copyOf().also { it[8_000] = 0; it[9_000] = 1 }
@@ -194,12 +197,11 @@ internal fun testRound22FinalStatusPerIndexLayout() {
     val movedDecoy = entries1.copyOf().also { it[0] = 0; it[9_001] = 1 }
     check(runCatching { requireFinalStatusPacking(r22CompressStatus(r22PackEntries(1, movedDecoy)), 1, layout1) }.isFailure)
 
-    // 2-bit list: 2048 suspended decoys [0..2047], 2048 invalid decoys [2048..4095], 3072 valid decoys [4096..7167], 2 assigned [8100, 8101].
+    // 2-bit list: 2048 suspended decoys [0..2047], 2048 invalid decoys [2048..4095], 0 valid decoys, 2 assigned [8100, 8101].
     val assigned2 = setOf(8_100, 8_101)
     val decoySusp2 = (0 until 2_048).toSet()
     val decoyInv2 = (2_048 until 4_096).toSet()
-    val decoyVal2 = (4_096 until 7_168).toSet()
-    val layout2 = FrozenFinalListLayout(assigned2, decoyVal2, decoyInv2, decoySusp2)
+    val layout2 = FrozenFinalListLayout(assignedIndices = assigned2, decoyInvalidIndices = decoyInv2, decoySuspendedIndices = decoySusp2)
     val entries2 = IntArray(16_384)
     decoySusp2.forEach { entries2[it] = 2 }
     decoyInv2.forEach { entries2[it] = 1 }
@@ -272,7 +274,8 @@ internal fun testRound22TrustedTimeRestartAndForks(catalogue: KeyCatalogue) = r2
             expired.acceptTimeAnchor(fixture.svid, anchor2)
         }
     }
-    // Restart on a 5-day run when anchor0 is EXPIRED (24h+1m later, still BEFORE teardown) refuses UNAUTHENTICATED_TIME!
+    // Restart on a 5-day run when anchor0 is EXPIRED (25h later, strictly BEFORE teardown):
+    // reseed succeeds for bounded recovery while ordinary private use remains refused until a fresh successor is delivered!
     val longFixture = temporalFixture(Duration.ofDays(5))
     val longHorizon = longFixture.binding.horizon
     val epoch = Instant.parse("2029-12-31T00:00:00Z")
@@ -292,9 +295,18 @@ internal fun testRound22TrustedTimeRestartAndForks(catalogue: KeyCatalogue) = r2
     longClock[0] = longHorizon.runStart.plus(Duration.ofHours(25))
     val expiredBeforeTeardown = TemporalRunState(longDir, longHorizon.runId, "trusted-time",
         { longClock[0] }, { ChronoUnit.NANOS.between(epoch, longClock[0]) })
+    expiredBeforeTeardown.acceptTimeAnchor(longFixture.anchor0)
     refuses(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME) {
-        expiredBeforeTeardown.acceptTimeAnchor(longFixture.anchor0)
+        expiredBeforeTeardown.requireOrdinaryPrivateUse("trusted-time-signer")
     }
+    val recoveryAt = longClock[0]
+    val recoveryAnchor = timeAnchor(longFixture, 1, recoveryAt, exactExpiry(recoveryAt), longFixture.anchor0)
+    val longTimeKid = "trusted-time-signer." + r22Encoder.encodeToString(
+        MessageDigest.getInstance("SHA-256").digest(longFixture.timeKey.public.encoded))
+    expiredBeforeTeardown.validateOrdinaryTimeInput(
+        recoveryAnchor.substringBeforeLast('.').toByteArray(Charsets.US_ASCII), longTimeKid)
+    expiredBeforeTeardown.acceptTimeAnchor(recoveryAnchor)
+    expiredBeforeTeardown.requireOrdinaryPrivateUse("trusted-time-signer")
 }
 
 internal fun testRound22DelayedAnchorCutoverAndEarlyShutdown(catalogue: KeyCatalogue) = r22WithScratch { scratch ->

@@ -30,6 +30,11 @@ class StatusHttpHandler(
     private fun hasQuery(request: ServerRequest): Boolean =
         runCatching { request.uri().rawQuery != null }.getOrDefault(false)
 
+    private fun hasAmbientCredential(request: ServerRequest): Boolean {
+        val headers = request.headers().asHttpHeaders()
+        return headers.containsHeader("Authorization") || headers.containsHeader("Cookie") || headers.containsHeader("DPoP")
+    }
+
     @Synchronized
     private fun pidHead(target: Long? = null): PairSnapshotHead {
         val now = clock.instant()
@@ -158,18 +163,130 @@ class StatusHttpHandler(
 
     fun preparedPidSnapshot(request: ServerRequest): Mono<ServerResponse> {
         val digest = request.pathVariable("digest")
+        if (hasAmbientCredential(request)) {
+            return ServerResponse.badRequest().cacheControl(CacheControl.noStore()).build()
+        }
         if (request.pathVariable("run_id") != runId || hasQuery(request) || !DIGEST_PATTERN.matches(digest)) {
-            return ServerResponse.notFound().build()
+            return ServerResponse.notFound().cacheControl(CacheControl.noStore()).build()
         }
         return Mono.fromCallable {
             preparedFinalHead(clock.instant())?.takeIf { sha256Hex(it.compact.bytes()) == digest }
         }.subscribeOn(Schedulers.boundedElastic()).flatMap { head ->
             requireStillServeable(head)
+            val bytes = head.compact.bytes()
+            if (bytes.size > MAX_COMPACT_OBJECT_BYTES) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
             ServerResponse.ok()
                 .contentType(MediaType.parseMediaType("application/vnd.bg-open-wallet.signed-chain-object.v1+jws"))
                 .cacheControl(CacheControl.noCache().mustRevalidate())
-                .bodyValue(head.compact.bytes())
-        }.switchIfEmpty(ServerResponse.notFound().build())
+                .bodyValue(bytes)
+        }.switchIfEmpty(ServerResponse.notFound().cacheControl(CacheControl.noStore()).build())
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
+    }
+
+    fun finalPublicationManifest(request: ServerRequest): Mono<ServerResponse> {
+        if (hasQuery(request) || hasAmbientCredential(request)) {
+            return ServerResponse.badRequest().cacheControl(CacheControl.noStore()).build()
+        }
+        if (request.pathVariable("run_id") != runId) {
+            return ServerResponse.notFound().cacheControl(CacheControl.noStore()).build()
+        }
+        val reader = finalReader ?: return ServerResponse.notFound().cacheControl(CacheControl.noStore()).build()
+        return Mono.fromCallable {
+            val now = clock.instant()
+            val teardown = plannedTeardown
+            if (teardown != null) {
+                if (now.isBefore(teardown)) return@fromCallable null
+                if (!now.isBefore(teardown.plus(Duration.ofDays(31)))) {
+                    throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                }
+            }
+            val manifest = reader.loadPreparedManifestData() ?: return@fromCallable null
+            if (teardown != null && (manifest.issuedAt != teardown || manifest.expiresAt != teardown.plus(Duration.ofDays(31)))) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+            if (!now.isBefore(manifest.expiresAt)) {
+                throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+            }
+            val root = JSON.createObjectNode()
+                .put("schema_version", 1)
+                .put("profile_id", manifest.profileId)
+                .put("run_id", manifest.runId)
+                .set(
+                    "final_pid_snapshot",
+                    JSON.createObjectNode()
+                        .put("compact_jws_sha256", manifest.pidSnapshotDigest)
+                        .put("path", "/pid-pair-snapshot/v1/$runId/objects/${manifest.pidSnapshotDigest}.jws"),
+                )
+            manifest.priorPidSnapshot?.let { (sequence, priorDigest) ->
+                root.set(
+                    "prior_pid_snapshot",
+                    JSON.createObjectNode()
+                        .put("sequence", sequence)
+                        .put("digest", priorDigest),
+                )
+            }
+            val statusLists = JSON.createArrayNode()
+            manifest.statusLists.forEach { row ->
+                val layoutNode = JSON.readTree(row.layoutJson)
+                statusLists.add(
+                    JSON.createObjectNode()
+                        .put("status_type", row.statusType)
+                        .put("list_uri", row.listUri)
+                        .put("compact_jwt_sha256", row.compactJwtSha256)
+                        .put("path", "/final-publication/v1/$runId/objects/${row.compactJwtSha256}.jwt")
+                        .set("layout", layoutNode),
+                )
+            }
+            root.set("status_lists", statusLists)
+            val encoded = Jcs.encode(root)
+            if (encoded.size > MAX_FINAL_MANIFEST_BYTES) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+            encoded
+        }.subscribeOn(Schedulers.boundedElastic()).flatMap { bytes ->
+            ServerResponse.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noCache().mustRevalidate())
+                .bodyValue(bytes)
+        }.switchIfEmpty(ServerResponse.notFound().cacheControl(CacheControl.noStore()).build())
+            .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
+    }
+
+    fun finalPublicationObject(request: ServerRequest): Mono<ServerResponse> {
+        if (hasQuery(request) || hasAmbientCredential(request)) {
+            return ServerResponse.badRequest().cacheControl(CacheControl.noStore()).build()
+        }
+        val digest = request.pathVariable("digest")
+        if (request.pathVariable("run_id") != runId || !DIGEST_PATTERN.matches(digest)) {
+            return ServerResponse.notFound().cacheControl(CacheControl.noStore()).build()
+        }
+        val reader = finalReader ?: return ServerResponse.notFound().cacheControl(CacheControl.noStore()).build()
+        return Mono.fromCallable {
+            val now = clock.instant()
+            val teardown = plannedTeardown
+            if (teardown != null) {
+                if (now.isBefore(teardown)) return@fromCallable null
+                if (!now.isBefore(teardown.plus(Duration.ofDays(31)))) {
+                    throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                }
+            }
+            val stored = reader.statusObjectByDigest(digest) ?: return@fromCallable null
+            val bytes = stored.bytes()
+            if (bytes.size > MAX_COMPACT_OBJECT_BYTES || sha256Hex(bytes) != digest) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+            val maxAge = remainingCacheSeconds(bytes, clock.instant(), isFinal = true)
+            bytes to maxAge
+        }.subscribeOn(Schedulers.boundedElastic()).flatMap { (bytes, maxAge) ->
+            val cache = if (maxAge >= 1L) CacheControl.maxAge(maxAge, TimeUnit.SECONDS).cachePublic().mustRevalidate()
+            else CacheControl.noStore()
+            ServerResponse.ok()
+                .contentType(MediaType.parseMediaType("application/statuslist+jwt"))
+                .cacheControl(cache)
+                .bodyValue(bytes)
+        }.switchIfEmpty(ServerResponse.notFound().cacheControl(CacheControl.noStore()).build())
             .onErrorResume(StatusRefusal::class.java) { pidReadError(it, 503) }
     }
 
@@ -354,5 +471,7 @@ class StatusHttpHandler(
 
     private companion object {
         val DIGEST_PATTERN = Regex("[0-9a-f]{64}")
+        const val MAX_COMPACT_OBJECT_BYTES = 262_144
+        const val MAX_FINAL_MANIFEST_BYTES = 16 * 1024 * 1024
     }
 }

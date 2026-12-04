@@ -208,7 +208,7 @@ private class CanonicalProfileText private constructor(val lines: List<String>) 
             ?.substringAfter(':')?.trim() ?: error("canonical key ID is absent for purpose: $purpose")
     }
 
-    fun messageHeaderNames(rows: List<String>, messageClass: String): Set<String> {
+    fun messageHeaderNames(rows: List<String>, messageClass: String): List<String> {
         val start = rows.indexOfFirst { it.trim() == "$messageClass:" }
         check(start >= 0) { "canonical message header class is absent: $messageClass" }
         val indent = rows[start].indexOfFirst { !it.isWhitespace() }
@@ -220,7 +220,11 @@ private class CanonicalProfileText private constructor(val lines: List<String>) 
                 ":authority" -> "host"
                 ":method", ":scheme", ":path" -> null
                 else -> name
-            } }.toSet().also { check(it.isNotEmpty()) { "canonical message header set is empty: $messageClass" } }
+            } }.also {
+                check(it.isNotEmpty() && it.distinct().size == it.size) {
+                    "canonical message header list is empty or has duplicates: $messageClass"
+                }
+            }
     }
 
     companion object {

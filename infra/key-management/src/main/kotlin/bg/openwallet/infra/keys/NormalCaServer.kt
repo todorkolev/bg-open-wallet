@@ -24,9 +24,10 @@ class NormalCaServer(
     private val broker: Pkcs11KeyBroker,
     stateDirectory: Path,
     trustRoot: X509Certificate,
+    clock: () -> Instant = Instant::now,
 ) : AutoCloseable {
     private val keyIdFile = stateDirectory.resolve("spire-key-id")
-    private val verifier = WorkloadIdentityVerifier(trustRoot, Instant::now)
+    private val verifier = WorkloadIdentityVerifier(trustRoot, clock)
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
     private val running = AtomicBoolean(true)
     private val admission = Semaphore(8)

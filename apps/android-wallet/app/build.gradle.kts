@@ -94,6 +94,13 @@ val poaIssuerRoots = issuerMaterial("bgowPoaIssuerRoots", "BGOW_POA_ISSUER_ROOTS
 val poaStatusSpki = issuerMaterial("bgowPoaStatusSignerSpki", "BGOW_POA_STATUS_SIGNER_SPKI")
 val poaDocumentCrl = issuerMaterial("bgowPoaDocumentCrl", "BGOW_POA_DOCUMENT_CRL_BASE64")
 val pidSdJwtIssuerRoots = issuerMaterial("bgowPidSdJwtIssuerRoots", "BGOW_PID_SD_JWT_ISSUER_ROOTS_DER_BASE64")
+val runPlannedTeardown = providers.gradleProperty("bgowRunPlannedTeardown")
+    .orElse(providers.environmentVariable("BGOW_RUN_PLANNED_TEARDOWN")).orElse("").map { value ->
+        require(value.isEmpty() || value.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"))) {
+            "bgowRunPlannedTeardown must be an RFC 3339 UTC timestamp."
+        }
+        value
+    }
 
 val liveMembershipAuthorizationServer = providers.gradleProperty("bgowFullMembershipAuthorizationServer")
     .orElse(providers.environmentVariable("BGOW_FULL_MEMBERSHIP_AUTHORIZATION_SERVER")).orElse("").map { value ->
@@ -132,6 +139,7 @@ android {
         buildConfigField("String", "POA_DOCUMENT_CRL", "\"${poaDocumentCrl.get()}\"")
         buildConfigField("String", "PID_SIGNING_HISTORY", "\"${pidSigningHistory.get()}\"")
         buildConfigField("String", "PID_SD_JWT_ISSUER_ROOTS", "\"${pidSdJwtIssuerRoots.get()}\"")
+        buildConfigField("String", "RUN_PLANNED_TEARDOWN", "\"${runPlannedTeardown.get()}\"")
     }
 
     flavorDimensions += "environment"

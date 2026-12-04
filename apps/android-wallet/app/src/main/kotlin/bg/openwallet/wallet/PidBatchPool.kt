@@ -91,6 +91,8 @@ data class PidBatchPoolSnapshot(
     val pendingKeyDeletions: Set<String> = emptySet(),
     val poaEpochId: String? = null,
     val poaDrainingAliases: Set<String>? = null,
+    val poaRetirementRecoveryBlocked: Boolean = false,
+    val poaCutoverAtEpochMillis: Long? = null,
 )
 
 /** Persistence contract for durable PID pool + burn-list storage across app restarts. */
@@ -157,6 +159,8 @@ internal class EncryptedPidBatchPoolStore(
                 put("pending_key_deletions", snapshot.pendingKeyDeletions.sorted())
                 snapshot.poaEpochId?.let { put("poa_epoch_id", it) }
                 snapshot.poaDrainingAliases?.let { put("poa_draining_aliases", it.sorted()) }
+                if (snapshot.poaRetirementRecoveryBlocked) put("poa_retirement_recovery_blocked", true)
+                snapshot.poaCutoverAtEpochMillis?.let { put("poa_cutover_at_millis", it) }
                 snapshot.lastBatchIssuer?.let { put("last_batch_issuer", it) }
                 snapshot.lastBatchCount?.let { put("last_batch_count", it) }
                 snapshot.lastBatchIssuedAtEpochSeconds?.let { put("last_batch_issued_at", it) }
@@ -198,6 +202,8 @@ internal class EncryptedPidBatchPoolStore(
                 pendingKeyDeletions = (map["pending_key_deletions"] as? List<*>).orEmpty().map { it as String }.toSet(),
                 poaEpochId = map["poa_epoch_id"] as? String,
                 poaDrainingAliases = (map["poa_draining_aliases"] as? List<*>)?.map { it as String }?.toSet(),
+                poaRetirementRecoveryBlocked = map["poa_retirement_recovery_blocked"] == true,
+                poaCutoverAtEpochMillis = (map["poa_cutover_at_millis"] as? Number)?.toLong(),
             )
         }
     }
@@ -269,6 +275,9 @@ class PidBatchPool(
     private var pendingKeyDeletions: Set<String> = emptySet()
     private var poaEpochId: String? = null
     private var poaDrainingAliases: Set<String>? = null
+    @Volatile
+    private var poaRetirementRecoveryBlocked: Boolean = false
+    private var poaCutoverAtEpochMillis: Long? = null
 
     init {
         store?.load()?.let { restored ->
@@ -286,6 +295,8 @@ class PidBatchPool(
                 pendingKeyDeletions = restored.pendingKeyDeletions
                 poaEpochId = restored.poaEpochId
                 poaDrainingAliases = restored.poaDrainingAliases
+                poaRetirementRecoveryBlocked = restored.poaRetirementRecoveryBlocked
+                poaCutoverAtEpochMillis = restored.poaCutoverAtEpochMillis
                 for (item in restored.available) {
                     if (isAdmitted(item) && item.instanceId !in consumedInstanceIds &&
                         item.keyAlias !in consumedKeyAliases &&
@@ -311,24 +322,42 @@ class PidBatchPool(
         pendingKeyDeletions = emptySet()
     }
 
-    @Volatile
-    private var poaRetirementRecoveryBlocked: Boolean = false
+    internal fun isPoaRetirementRecoveryBlocked(): Boolean = synchronized(lock) {
+        poaRetirementRecoveryBlocked
+    }
+
+    internal fun poaCutoverAt(epochId: String): Instant? = synchronized(lock) {
+        if (poaEpochId == epochId) poaCutoverAtEpochMillis?.let(Instant::ofEpochMilli) else null
+    }
 
     internal fun markPoaRetirementRecoveryBlocked(blocked: Boolean) = synchronized(lock) {
+        if (poaRetirementRecoveryBlocked == blocked) return@synchronized
+        persistSnapshotLocked(
+            available.toList(),
+            consumedInstanceIds,
+            consumedKeyAliases,
+            retirementRecoveryBlocked = blocked,
+        )
         poaRetirementRecoveryBlocked = blocked
     }
 
     internal fun finishPoaRetirement(epochId: String) = synchronized(lock) {
         check(poaEpochId == epochId)
-        poaRetirementRecoveryBlocked = false
         val draining = poaDrainingAliases
-        if (draining != null) {
-            val deletions = pendingKeyDeletions + draining
-            persistSnapshotLocked(available.toList(), consumedInstanceIds, consumedKeyAliases,
-                keyDeletions = deletions, drainingAliases = null)
-            poaDrainingAliases = null
-            pendingKeyDeletions = deletions
-        }
+        val deletions = pendingKeyDeletions + draining.orEmpty()
+        persistSnapshotLocked(
+            available.toList(),
+            consumedInstanceIds,
+            consumedKeyAliases,
+            keyDeletions = deletions,
+            drainingAliases = null,
+            retirementRecoveryBlocked = false,
+            cutoverAtMillis = null,
+        )
+        poaRetirementRecoveryBlocked = false
+        poaCutoverAtEpochMillis = null
+        poaDrainingAliases = null
+        pendingKeyDeletions = deletions
         retryPendingKeyDeletions()
     }
 
@@ -425,6 +454,7 @@ class PidBatchPool(
         agePack: Boolean = false,
         epochId: String? = null,
         retirePoaBatch: Boolean = false,
+        cutoverAt: Instant? = null,
     ): Int = synchronized(lock) {
         retryPendingKeyDeletions()
         require(instances.isNotEmpty()) { "PID batch must not be empty" }
@@ -441,7 +471,7 @@ class PidBatchPool(
         if (agePack) {
             require(verifiedPair == null && !supersedePid && instances.all { it.hasDocType(ageType) })
             if (epochId != null && poaEpochId == epochId) return@synchronized instances.size
-            require(poaDrainingAliases == null && (!retirePoaBatch || epochId != null))
+            require(!poaRetirementRecoveryBlocked && poaDrainingAliases == null && (!retirePoaBatch || epochId != null))
         }
         val predecessorPairs = if (supersedePid) activatedPairs else emptyList()
         val supersedeExistingPoa = supersedePid || (agePack && !retirePoaBatch)
@@ -457,6 +487,12 @@ class PidBatchPool(
             supersedePid -> null
             else -> poaEpochId
         }
+        val nextCutoverAtMillis = when {
+            agePack && retirePoaBatch -> (cutoverAt ?: Instant.now()).toEpochMilli()
+            supersedePid || (agePack && !retirePoaBatch) -> null
+            else -> poaCutoverAtEpochMillis
+        }
+        val nextRetirementBlocked = if (supersedePid || (agePack && !retirePoaBatch)) false else poaRetirementRecoveryBlocked
         val retired = available.filter { item -> predecessorPairs.any { it.covers(item) } } + draining + supersededPoa
         val remaining = available.filterNot(retired::contains)
         val retiredIds = retired.map(SingleUsePidInstance::instanceId)
@@ -504,6 +540,8 @@ class PidBatchPool(
                 pairs = nextPairs,
                 keyDeletions = pendingKeyDeletions + retiredAliases,
                 ageEpoch = nextPoaEpoch, drainingAliases = nextDraining,
+                retirementRecoveryBlocked = nextRetirementBlocked,
+                cutoverAtMillis = nextCutoverAtMillis,
             )
         } catch (error: Throwable) {
             candidateCopies.forEach(SingleUsePidInstance::wipe)
@@ -520,7 +558,8 @@ class PidBatchPool(
         consumedKeyAliases.addAll(draining.map(SingleUsePidInstance::keyAlias))
         poaEpochId = nextPoaEpoch
         poaDrainingAliases = nextDraining
-        if (supersedePid || (agePack && !retirePoaBatch)) poaRetirementRecoveryBlocked = false
+        poaCutoverAtEpochMillis = nextCutoverAtMillis
+        poaRetirementRecoveryBlocked = nextRetirementBlocked
         for (copy in candidateCopies) {
             available.addLast(copy)
             queuedInstanceIds += copy.instanceId
@@ -587,7 +626,9 @@ class PidBatchPool(
             batchGeneration = lastBatchGeneration.takeUnless { clearPid || it == 0L },
             batchId = lastBatchId.takeUnless { clearPid }, batchReceiptDigest = lastBatchReceiptDigest.takeUnless { clearPid },
             pairs = if (clearPid) emptyList() else activatedPairs, keyDeletions = deletions,
-            ageEpoch = poaEpochId.takeUnless { clearPoa }, drainingAliases = poaDrainingAliases.takeUnless { clearPoa })
+            ageEpoch = poaEpochId.takeUnless { clearPoa }, drainingAliases = poaDrainingAliases.takeUnless { clearPoa },
+            retirementRecoveryBlocked = if (clearPoa) false else poaRetirementRecoveryBlocked,
+            cutoverAtMillis = poaCutoverAtEpochMillis.takeUnless { clearPoa })
         for (item in removed) {
             available.remove(item)
             queuedInstanceIds.remove(item.instanceId)
@@ -600,6 +641,8 @@ class PidBatchPool(
         if (clearPoa) {
             poaDrainingAliases = null
             poaEpochId = null
+            poaRetirementRecoveryBlocked = false
+            poaCutoverAtEpochMillis = null
         }
         if (clearPid) {
             activatedPairs = emptyList()
@@ -711,6 +754,8 @@ class PidBatchPool(
         activatedPairs = activatedPairs,
         pendingKeyDeletions = pendingKeyDeletions,
         poaEpochId = poaEpochId, poaDrainingAliases = poaDrainingAliases,
+        poaRetirementRecoveryBlocked = poaRetirementRecoveryBlocked,
+        poaCutoverAtEpochMillis = poaCutoverAtEpochMillis,
     )
 
     private fun persistSnapshotLocked(
@@ -728,6 +773,8 @@ class PidBatchPool(
         keyDeletions: Set<String> = pendingKeyDeletions,
         ageEpoch: String? = poaEpochId,
         drainingAliases: Set<String>? = poaDrainingAliases,
+        retirementRecoveryBlocked: Boolean = poaRetirementRecoveryBlocked,
+        cutoverAtMillis: Long? = poaCutoverAtEpochMillis,
     ) {
         val currentStore = store ?: return
         val snap = PidBatchPoolSnapshot(
@@ -744,6 +791,8 @@ class PidBatchPool(
             activatedPairs = pairs,
             pendingKeyDeletions = keyDeletions,
             poaEpochId = ageEpoch, poaDrainingAliases = drainingAliases,
+            poaRetirementRecoveryBlocked = retirementRecoveryBlocked,
+            poaCutoverAtEpochMillis = cutoverAtMillis,
         )
         try {
             currentStore.save(snap)

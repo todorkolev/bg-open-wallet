@@ -152,6 +152,8 @@ internal class SourceLexer(
     private class CodeFrame(val closer: Char?) : Frame {
         val opener = if (closer == ')') '(' else '{'
         var depth = 0
+        var allowsRegex = true
+        var lastWasOperand = false
     }
 
     private class QuotedFrame(val triple: Boolean, val dollars: Int, val escapes: Boolean) : Frame
@@ -227,15 +229,53 @@ internal class SourceLexer(
         }
         if (language == SourceLanguage.SWIFT && c == '#') {
             val after = runEnd(i, '#')
-            if (after < n && s[after] == '"') return openSwiftRaw(i, hashes = after - i)
-            if (after < n && s[after] == '/') return swiftRegex(i, hashes = after - i)
+            if (after < n && s[after] == '"') {
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return openSwiftRaw(i, hashes = after - i)
+            }
+            if (after < n && s[after] == '/') {
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return swiftRegex(i, hashes = after - i)
+            }
         }
         when {
-            c == '"' -> return openQuoted(i, i, dollars = 1)
-            c == '\'' && language != SourceLanguage.SWIFT -> return singleQuoted(i)
-            c == '`' && backtickIdentifiers -> return backtick(i)
+            c == '"' -> {
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return openQuoted(i, i, dollars = 1)
+            }
+            c == '\'' && language != SourceLanguage.SWIFT -> {
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return singleQuoted(i)
+            }
+            c == '`' && backtickIdentifiers -> {
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return backtick(i)
+            }
             s.startsWith("//", i) -> return lineComment(i)
-            s.startsWith("/*", i) -> return blockComment(i)
+            s.startsWith("/*", i) -> {
+                val end = blockComment(i)
+                if (s.indexOf('\n', i) in i until end) {
+                    frame.allowsRegex = true
+                    frame.lastWasOperand = false
+                }
+                return end
+            }
+        }
+        if (language == SourceLanguage.SWIFT && c == '/' && frame.allowsRegex) {
+            val regexEnd = swiftBareRegexEnd(i)
+            if (regexEnd != null) {
+                emit(PieceKind.LITERAL_OPEN, i, i + 1)
+                emit(PieceKind.TEXT, i + 1, regexEnd - 1)
+                emit(PieceKind.LITERAL_CLOSE, regexEnd - 1, regexEnd)
+                frame.allowsRegex = false
+                frame.lastWasOperand = true
+                return regexEnd
+            }
         }
         if (frame.closer != null) {
             if (c == frame.closer && frame.depth == 0) {
@@ -245,8 +285,104 @@ internal class SourceLexer(
             }
             if (c == frame.opener) frame.depth++ else if (c == frame.closer) frame.depth--
         }
+        if (language == SourceLanguage.SWIFT) {
+            if (c.isLetter() || c == '_') {
+                var j = i + 1
+                while (j < n && (s[j].isLetterOrDigit() || s[j] == '_')) j++
+                val isPrefixKw = s.substring(i, j) in SWIFT_REGEX_PREFIX_KEYWORDS
+                frame.allowsRegex = isPrefixKw
+                frame.lastWasOperand = !isPrefixKw
+                emit(PieceKind.CODE, i, j)
+                return j
+            }
+            when (c) {
+                '\n' -> {
+                    frame.allowsRegex = true
+                    frame.lastWasOperand = false
+                }
+                ' ', '\t', '\r' -> {
+                    frame.lastWasOperand = false
+                }
+                in '0'..'9' -> {
+                    frame.allowsRegex = false
+                    frame.lastWasOperand = true
+                }
+                ')', ']', '}' -> {
+                    frame.allowsRegex = false
+                    frame.lastWasOperand = true
+                }
+                '.' -> {
+                    frame.allowsRegex = false
+                    frame.lastWasOperand = false
+                }
+                '?', '!' -> {
+                    if (frame.lastWasOperand) {
+                        frame.allowsRegex = false
+                        frame.lastWasOperand = true
+                    } else {
+                        frame.allowsRegex = true
+                        frame.lastWasOperand = false
+                    }
+                }
+                else -> {
+                    frame.allowsRegex = true
+                    frame.lastWasOperand = false
+                }
+            }
+        }
         emit(PieceKind.CODE, i, i + 1)
         return i + 1
+    }
+
+    /**
+     * Swift SE-0354 bare-slash regex literal `/.../`: single-line, no leading or trailing unescaped
+     * horizontal whitespace, handles escapes (`\/`, `\(`, `\\`) and unescaped `/` inside `[...]`
+     * character classes. Returns the offset immediately after the closing `/`, or null if this `/`
+     * is not a valid bare regex literal.
+     */
+    private fun swiftBareRegexEnd(start: Int): Int? {
+        var i = start + 1
+        if (i >= n) return null
+        val first = s[i]
+        if (first == ' ' || first == '\t' || first == '\n' || first == '\r' || first == '/' || first == '*') return null
+        var charClassDepth = 0
+        var lastWasEscaped = false
+        while (i < n) {
+            val ch = s[i]
+            if (ch == '\n' || ch == '\r') return null
+            if (ch == '\\') {
+                if (i + 1 >= n || s[i + 1] == '\n' || s[i + 1] == '\r') return null
+                lastWasEscaped = true
+                i += 2
+                continue
+            }
+            if (ch == '[') {
+                charClassDepth++
+                lastWasEscaped = false
+                i++
+                continue
+            }
+            if (ch == ']' && charClassDepth > 0) {
+                charClassDepth--
+                lastWasEscaped = false
+                i++
+                continue
+            }
+            if (ch == '/' && charClassDepth == 0) {
+                if (!lastWasEscaped && (s[i - 1] == ' ' || s[i - 1] == '\t')) return null
+                return i + 1
+            }
+            lastWasEscaped = false
+            i++
+        }
+        return null
+    }
+
+    companion object {
+        private val SWIFT_REGEX_PREFIX_KEYWORDS = setOf(
+            "return", "throw", "case", "in", "try", "await", "where", "if",
+            "guard", "while", "else", "repeat", "do", "switch", "is", "as", "yield",
+        )
     }
 
     private fun openQuoted(prefixStart: Int, quote: Int, dollars: Int): Int {

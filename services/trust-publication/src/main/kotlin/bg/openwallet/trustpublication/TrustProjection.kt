@@ -36,6 +36,7 @@ class TrustProjectionService(
     private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock, engine)
     private var decision: ObjectNode = initialDecision.deepCopy()
     @Volatile private var failedRotationEvidence = false
+    @Volatile private var missedTeardown: MissedTeardownFinding? = engine.missedTeardownFinding()
 
     init {
         require(currentSigner.logicalKeyId == profile.projection.logicalKeyId && successorSigner.logicalKeyId == profile.projection.logicalKeyId)
@@ -68,13 +69,35 @@ class TrustProjectionService(
             }
             decision = parseDecision(heads.last())
         }
+        if (!engine.isFinalized() && clock.instant().epochSecond > context.teardown.epochSecond) {
+            recordMissedTeardown("TEARDOWN_SECOND_MISSED")
+        }
         anchors?.bindFinalProjection(this)
     }
 
-    fun current(): ProjectionHead = engine.current(keepThroughTeardownSecond = true)
+    fun current(): ProjectionHead {
+        if (!engine.isFinalized() && clock.instant().epochSecond > context.teardown.epochSecond) {
+            recordMissedTeardown("TEARDOWN_SECOND_MISSED")
+        }
+        return engine.current(keepThroughTeardownSecond = true)
+    }
     fun chainPage(first: Long, target: Long): ObjectNode = engine.chainPage(first, target)
     fun failedRotationRecorded(): Boolean = failedRotationEvidence ||
         operationSeal.sealedAt()?.let { it < cutover } == true
+    fun missedTeardownRecorded(): Boolean = missedTeardown != null
+    fun missedTeardownFinding(): MissedTeardownFinding? = missedTeardown
+
+    @Synchronized internal fun recordMissedTeardownFailure(failure: Throwable) {
+        val label = (failure as? TrustRefusal)?.code?.name ?: failure::class.simpleName ?: "FAILURE"
+        recordMissedTeardown("FINALIZATION_FAILED:$label")
+    }
+
+    @Synchronized private fun recordMissedTeardown(reason: String) {
+        if (engine.isFinalized() || missedTeardown != null) return
+        val finding = MissedTeardownFinding(context.teardown, clock.nowSecond(), reason)
+        runCatching { engine.recordMissedTeardownFinding(finding) }
+        missedTeardown = runCatching { engine.missedTeardownFinding() }.getOrNull() ?: finding
+    }
 
     internal fun committedFinalTimeDigest(): String? {
         val head = engine.all().lastOrNull() ?: return null
@@ -138,15 +161,26 @@ class TrustProjectionService(
     }
 
     @Synchronized fun finalizeAtTeardownIfDue(): Boolean {
-        if (!atTeardownSecond() || engine.isFinalized()) return false
-        recoverPending()
-        if (engine.isFinalized()) return true
-        val status = finalStatus ?: return false
-        val timeService = anchors ?: return false
-        val prepared = status.discoverPreparedFinal() ?: return false
-        val finalTime = timeService.prepareFinalAtTeardown()
-        finalizeAtTeardown(prepared.statusDigests, prepared.pidSnapshotDigest, sha256Hex(finalTime.compact.bytes()))
-        return true
+        if (engine.isFinalized()) return false
+        val nowSecond = clock.instant().epochSecond
+        if (nowSecond > context.teardown.epochSecond) {
+            recordMissedTeardown("TEARDOWN_SECOND_MISSED")
+            return false
+        }
+        if (nowSecond < context.teardown.epochSecond) return false
+        try {
+            recoverPending()
+            if (engine.isFinalized()) return true
+            val status = finalStatus ?: return false
+            val timeService = anchors ?: return false
+            val prepared = status.discoverPreparedFinal() ?: return false
+            val finalTime = timeService.prepareFinalAtTeardown()
+            finalizeAtTeardown(prepared.statusDigests, prepared.pidSnapshotDigest, sha256Hex(finalTime.compact.bytes()))
+            return true
+        } catch (failure: Exception) {
+            recordMissedTeardownFailure(failure)
+            throw failure
+        }
     }
 
     @Synchronized fun finalizeAtTeardown(statusDigests: List<FinalStatusListDigest>, pidSnapshotDigest: String, trustedTimeDigest: String): ProjectionHead {
@@ -206,23 +240,8 @@ class TrustProjectionService(
         )
     }
 
-    private fun requireFinalBinding(binding: ObjectNode): List<FinalStatusListDigest> {
-        if (binding.propertyNames().toSet() != setOf("teardown_at", "final_pid_status_snapshot_digest",
-                "final_status_list_digests", "final_trusted_time_anchor_digest") ||
-            binding.instant("teardown_at") != context.teardown ||
-            !binding.text("final_pid_status_snapshot_digest").matches(digestPattern) ||
-            !binding.text("final_trusted_time_anchor_digest").matches(digestPattern)) invalid()
-        val rows = binding["final_status_list_digests"] as? ArrayNode ?: invalid()
-        try {
-            return rows.toList().map { value ->
-                val row = value as? ObjectNode ?: invalid()
-                if (row.propertyNames().toSet() != setOf("status_type", "list_uri", "compact_jwt_sha256")) invalid()
-                FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
-            }.also { FinalStatusListDigest.requireComplete(it, context.runId) }
-        } catch (failure: IllegalArgumentException) {
-            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
-        }
-    }
+    private fun requireFinalBinding(binding: ObjectNode): List<FinalStatusListDigest> =
+        requireFinalTeardownBinding(binding, context)
 
     private fun heartbeat(at: Instant): ProjectionHead {
         requireMutable(at)
@@ -281,11 +300,13 @@ class TrustProjectionService(
             it.text("logical_key_id") == profile.projection.logicalKeyId } ?: invalid()
         val successorJwk = successor["public_jwk"] as? ObjectNode ?: invalid()
         val successorSpki = BootstrapVerifier(profile).verifyJwk(successorJwk)
+        val finalValidity = context.teardown.plus(Duration.ofHours(profile.finalTeardownValidityHours))
         if (old.text("spki_sha256") != sha256Hex(currentSigner.publicKeySpki()) ||
             successor.text("spki_sha256") != sha256Hex(successorSigner.publicKeySpki()) ||
             !successorSpki.contentEquals(successorSigner.publicKeySpki()) ||
             old.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
-            !successor.instant("signing_not_after").isAfter(cutover) || successor.instant("signing_not_after") != context.teardown
+            !successor.instant("signing_not_after").isAfter(cutover) || successor.instant("signing_not_after") != context.teardown ||
+            successor.instant("valid_until") < finalValidity
         ) invalid()
         if (preCutover) {
             if (current.singleOrNull()?.text("key_version_id") != currentSigner.keyVersionId ||

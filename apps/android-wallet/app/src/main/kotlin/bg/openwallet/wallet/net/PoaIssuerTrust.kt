@@ -2,6 +2,7 @@ package bg.openwallet.wallet.net
 
 import bg.openwallet.androidwallet.MdocIssuerSignedVerifier
 import bg.openwallet.androidwallet.WalletWireJson
+import bg.openwallet.wallet.json
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
 import java.math.BigInteger
 import java.net.URI
@@ -70,25 +71,37 @@ internal fun interface PoaIssuerTrust {
         ): PoaIssuerTrust? {
             val anchors = LiveCredentialWiring.issuerRoots(roots)
             val historyRows = PidSigningHistory.fromRelease(history) ?: return null
+            val effectiveTeardown = plannedTeardown ?: historyRows.plannedTeardown
             val releaseCrl = parseCrl(runCatching { Base64.getDecoder().decode(crl) }.getOrNull() ?: return null) ?: return null
+            val releaseCrlNumber = extractCrlNumber(releaseCrl) ?: return null
             if (anchors.isEmpty()) return null
             val statusKey = LiveCredentialWiring.receiptKey(statusSpki)
             val normalizedTrust = trustOrigin.toASCIIString().trimEnd('/')
             val lock = Any()
             var currentCrl: X509CRL = releaseCrl
-            var currentCrlNumber: BigInteger? = extractCrlNumber(releaseCrl)
+            var currentCrlNumber: BigInteger = releaseCrlNumber
             var currentCrlSha256: String = LivePidPairActivation.sha256Hex(releaseCrl.encoded)
-            runCatching { crlStore?.load() }.getOrNull()?.let { storedDer ->
-                val stored = parseCrl(storedDer)
-                val storedNum = stored?.let(::extractCrlNumber)
-                if (stored != null && storedNum != null && (currentCrlNumber == null || storedNum > currentCrlNumber)) {
-                    currentCrl = stored
-                    currentCrlNumber = storedNum
-                    currentCrlSha256 = LivePidPairActivation.sha256Hex(stored.encoded)
+            if (crlStore != null) {
+                val storedDer = try {
+                    crlStore.load()
+                } catch (_: Exception) {
+                    return null
+                }
+                if (storedDer != null) {
+                    val stored = parseCrl(storedDer) ?: return null
+                    val storedNum = extractCrlNumber(stored) ?: return null
+                    if (storedNum > currentCrlNumber) {
+                        currentCrl = stored
+                        currentCrlNumber = storedNum
+                        currentCrlSha256 = LivePidPairActivation.sha256Hex(stored.encoded)
+                    } else if (storedNum == currentCrlNumber) {
+                        val storedDigest = LivePidPairActivation.sha256Hex(stored.encoded)
+                        if (storedDigest != currentCrlSha256) return null
+                    }
                 }
             }
             return object : PoaIssuerTrust {
-                override val plannedTeardown: Instant? = plannedTeardown
+                override val plannedTeardown: Instant? = effectiveTeardown
 
                 override fun crlEndpoint(run: String): URI =
                     URI("$normalizedTrust/mdoc/${MdocIssuerSignedVerifier.AGE_DOC_TYPE}/crl/$run.crl")
@@ -105,16 +118,18 @@ internal fun interface PoaIssuerTrust {
                         val number = validateCrlEnvelope(candidate, anchors, point, run, now, requireNumber = true)
                             ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
                         val digest = LivePidPairActivation.sha256Hex(candidate.encoded)
-                        val priorNumber = currentCrlNumber
-                        if (priorNumber != null) {
-                            if (number < priorNumber || (number == priorNumber && digest != currentCrlSha256)) {
-                                throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
-                            }
+                        if (number < currentCrlNumber || (number == currentCrlNumber && digest != currentCrlSha256)) {
+                            throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+                        }
+                        // Persist CRL checkpoint fail-closed BEFORE updating in-memory state.
+                        try {
+                            crlStore?.save(candidate.encoded)
+                        } catch (_: Exception) {
+                            throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
                         }
                         currentCrl = candidate
                         currentCrlNumber = number
                         currentCrlSha256 = digest
-                        crlStore?.save(candidate.encoded)
                     }
                 }
 
@@ -131,10 +146,22 @@ internal fun interface PoaIssuerTrust {
                         setOf(MdocIssuerSignedVerifier.AGE_DOC_TYPE), now,
                     )
                     val leaf = admitted.issuerSigningCertificate
-                    historyRows.requireAuthorized(run, PidSigningHistory.POA_MDOC, leaf, admitted.validFrom)
+                    val row = historyRows.requireAuthorizedRow(run, PidSigningHistory.POA_MDOC, leaf, admitted.validFrom)
                     val expectedPoint = "$normalizedTrust/mdoc/${MdocIssuerSignedVerifier.AGE_DOC_TYPE}/crl/$run.crl"
                     val activeCrl = synchronized(lock) { currentCrl }
-                    requireCrl(activeCrl, anchors, leaf, expectedPoint, run, now)
+                    val matchedRoot = requireCrl(activeCrl, anchors, leaf, expectedPoint, run, now)
+                    require(admitted.validFrom == row.signingNotBefore) {
+                        "PoA MSO validFrom does not match shared document signer activation timestamp"
+                    }
+                    val expectedValidUntil = listOfNotNull(
+                        admitted.validFrom.plusSeconds(30L * 86_400L),
+                        leaf.notAfter.toInstant(),
+                        matchedRoot.notAfter.toInstant(),
+                        effectiveTeardown,
+                    ).min()
+                    require(admitted.validUntil == expectedValidUntil) {
+                        "PoA MSO validUntil does not match deterministic validity cap"
+                    }
                     return admitted
                 }
 
@@ -144,10 +171,21 @@ internal fun interface PoaIssuerTrust {
                 ) {
                     val key = statusKey ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
                     val b64 = Base64.getUrlDecoder()
+                    val b64Enc = Base64.getUrlEncoder().withoutPadding()
                     val parts = receipt.split('.')
                     require(LiveWalletCredentialAuthorization.isCompactJws(receipt))
-                    val header = WalletWireJson.decodeResponseObject(b64.decode(parts[0]))
-                    val payload = WalletWireJson.decodeResponseObject(b64.decode(parts[1]))
+                    val headerBytes = b64.decode(parts[0]).also { require(b64Enc.encodeToString(it) == parts[0]) }
+                    val payloadBytes = b64.decode(parts[1]).also { require(b64Enc.encodeToString(it) == parts[1]) }
+                    val sigBytes = b64.decode(parts[2]).also { require(b64Enc.encodeToString(it) == parts[2]) }
+                    // Enforce RFC 8785 canonical JSON on protected header and payload.
+                    val header = WalletWireJson.decodeResponseObject(headerBytes)
+                    require(header.values.none { it == null } && json(header.mapValues { it.value!! }).contentEquals(headerBytes)) {
+                        "Retirement receipt header is not RFC 8785 canonical JSON"
+                    }
+                    val payload = WalletWireJson.decodeResponseObject(payloadBytes)
+                    require(payload.values.none { it == null } && json(payload.mapValues { it.value!! }).contentEquals(payloadBytes)) {
+                        "Retirement receipt payload is not RFC 8785 canonical JSON"
+                    }
                     val expectedKid = PidSigningHistory.POA_STATUS + "." +
                         LiveWalletCredentialAuthorization.b64url(LiveWalletCredentialAuthorization.sha256(key.encoded))
                     require(header == mapOf(
@@ -164,8 +202,8 @@ internal fun interface PoaIssuerTrust {
                     val signedAt = Instant.ofEpochSecond(payload["iat"] as? Long ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE))
                     historyRows.requirePoaStatusSigner(run, key, signedAt)
                     val expires = Instant.ofEpochSecond(payload["exp"] as? Long ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE))
-                    if (plannedTeardown != null) {
-                        require(expires == plannedTeardown) { "Retirement receipt exp must equal planned teardown" }
+                    if (effectiveTeardown != null) {
+                        require(expires == effectiveTeardown) { "Retirement receipt exp must equal planned teardown" }
                     }
                     require(
                         signedAt <= now && now < expires && payload["iss"] == statusOrigin.toASCIIString() &&
@@ -177,10 +215,13 @@ internal fun interface PoaIssuerTrust {
                             payload["successor_generation_id"] == generation + 1 &&
                             payload["ordered_30_predecessor_status_references"] == references && references.size == 30,
                     )
+                    require(sigBytes.size == 64 && BigInteger(1, sigBytes.copyOfRange(32, 64)) <= P256_HALF_ORDER) {
+                        "Retirement receipt signature must be low-S"
+                    }
                     require(Signature.getInstance("SHA256withECDSA").run {
                         initVerify(key)
                         update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-                        verify(LiveCredentialProofs.p1363ToDer(b64.decode(parts[2])))
+                        verify(LiveCredentialProofs.p1363ToDer(sigBytes))
                     })
                 }
             }
@@ -243,10 +284,12 @@ internal fun interface PoaIssuerTrust {
             return number
         }
 
+        private val P256_HALF_ORDER = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16).shiftRight(1)
+
         private fun requireCrl(
             list: X509CRL, roots: List<X509Certificate>, leaf: X509Certificate, point: String, run: String, now: Instant,
-        ) {
-            validateCrlEnvelope(list, roots, point, run, now, requireNumber = false)
+        ): X509Certificate {
+            validateCrlEnvelope(list, roots, point, run, now, requireNumber = true)
             val issuer = roots.singleOrNull { root ->
                 root.subjectX500Principal == leaf.issuerX500Principal && root.subjectX500Principal == list.issuerX500Principal &&
                     root.keyUsage?.getOrNull(6) == true && runCatching {
@@ -260,7 +303,7 @@ internal fun interface PoaIssuerTrust {
             if (!certificatePoint.contentEquals(leaf.getExtensionValue("2.5.29.31")) || list.isRevoked(leaf)) {
                 throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
             }
-            check(issuer.publicKey != null)
+            return issuer
         }
 
         private fun unwrapDer(bytes: ByteArray, expectedTag: Int): ByteArray {

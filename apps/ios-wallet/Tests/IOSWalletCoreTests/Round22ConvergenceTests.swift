@@ -327,12 +327,12 @@ struct Round22ConvergenceTests {
         let jti = WalletEncoding.base64URL(Data(repeating: 7, count: 16))
 
         func signReceipt(_ claims: [String: Any]) throws -> String {
-            let headerData = try JSONSerialization.data(withJSONObject: [
+            let headerData = try CanonicalJSON.encode([
                 "alg": "ES256",
                 "kid": statusKid,
                 "typ": "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-authorization+jwt",
             ])
-            let payloadData = try JSONSerialization.data(withJSONObject: claims)
+            let payloadData = try CanonicalJSON.encode(claims)
             let input = WalletEncoding.base64URL(headerData) + "." + WalletEncoding.base64URL(payloadData)
             let sig = try WalletECDSA.signRaw(Data(input.utf8), with: statusKey)
             return input + "." + WalletEncoding.base64URL(sig)

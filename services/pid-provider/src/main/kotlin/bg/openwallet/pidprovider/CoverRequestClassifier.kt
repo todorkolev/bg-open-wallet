@@ -5,13 +5,14 @@ import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.server.reactive.ServerHttpRequest
+import org.springframework.http.server.reactive.ServerHttpRequestDecorator
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.io.ByteArrayOutputStream
 import java.net.URLDecoder
 
 /** The exact header envelope a padded proof-of-age cover request must present. */
-internal enum class CoverEnvelope(val contentType: String, val exactBytes: Int, val headerNames: Set<String>) {
+internal enum class CoverEnvelope(val contentType: String, val exactBytes: Int, val headerNames: List<String>) {
     POA_REFRESH(
         MediaType.APPLICATION_FORM_URLENCODED_VALUE,
         CanonicalPidProfile.poaRefreshRequestBytes,
@@ -65,9 +66,13 @@ internal object CoverRequestClassifier {
 
     fun requireEnvelope(request: ServerHttpRequest, envelope: CoverEnvelope) {
         val headers = request.headers
-        val presented = buildSet { headers.forEach { name, _ -> add(name.lowercase()) } }
-        if ("dpop" in envelope.headerNames && "dpop" !in presented && presented + "dpop" == envelope.headerNames) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER, "invalid_dpop_proof")
+        val presented = orderedHeaderNames(request)
+        val dpopIndex = envelope.headerNames.indexOf("dpop")
+        if (dpopIndex >= 0 && "dpop" !in presented && presented.size == envelope.headerNames.size - 1) {
+            val withDpop = presented.toMutableList().apply { add(dpopIndex, "dpop") }
+            if (withDpop == envelope.headerNames) {
+                throw ProtocolFailure(FailureReason.WRONG_HEADER, "invalid_dpop_proof")
+            }
         }
         fun exact(name: String): String? = headers[name]?.singleOrNull()
         if (request.method.name() != "POST" || request.uri.rawQuery != null || presented != envelope.headerNames ||
@@ -79,6 +84,22 @@ internal object CoverRequestClassifier {
             headers[HttpHeaders.COOKIE] != null ||
             headers[HttpHeaders.TRANSFER_ENCODING] != null) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+    }
+
+    private fun orderedHeaderNames(request: ServerHttpRequest): List<String> {
+        val native = runCatching { ServerHttpRequestDecorator.getNativeRequest<Any>(request) }.getOrNull() as? reactor.netty.http.server.HttpServerRequest
+        if (native != null) {
+            val visible = request.headers.headerNames().mapTo(HashSet()) { it.lowercase() }
+            return native.requestHeaders().mapNotNull { entry ->
+                val name = entry.key.lowercase()
+                name.takeIf { it in visible }
+            }
+        }
+        return buildList {
+            request.headers.forEach { name, values ->
+                repeat(values.size) { add(name.lowercase()) }
+            }
         }
     }
 

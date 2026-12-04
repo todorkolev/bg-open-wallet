@@ -5,15 +5,22 @@ import bg.openwallet.integration.devicesigning.DeviceSigningHttpHandler
 import bg.openwallet.integration.devicesigning.DeviceSigningRootBinding
 import bg.openwallet.integration.devicesigning.SyntheticSigningAuthority
 import java.nio.file.Path
+import java.security.KeyPair
+import java.security.cert.X509Certificate
 import java.time.Instant
+
+internal fun demoDeviceSigningRootCertificate(key: KeyPair, start: Instant, archive: Instant): X509Certificate =
+    certificate("synthetic-signing-ca-v1", "synthetic-signing-ca-v1", key, key, 21L, true, start, archive)
 
 internal fun deviceSigning() {
     val key = keyPair("device-root")
     val end = Instant.parse(env("BGOW_PLANNED_TEARDOWN"))
-    val start = end.minusSeconds(86_400)
+    val start = System.getenv("BGOW_RUN_START")?.takeIf(String::isNotBlank)?.let(Instant::parse)
+        ?: end.minusSeconds(86_400)
+    val archive = end.plusSeconds(31 * 86_400L)
     val state = Path.of("/run/device-signing/ca.state")
     val root = SyntheticSigningAuthority.persistedRoot(state, run)
-        ?: certificate("synthetic-signing-ca-v1", "synthetic-signing-ca-v1", key, key, 21, true, start, end.plusSeconds(31 * 86_400L)).encoded
+        ?: demoDeviceSigningRootCertificate(key, start, archive).encoded
     val rootDigest = digest(root)
     val broker = object : DeviceSigningBrokerHandle {
         override fun publicKeySpki() = key.public.encoded

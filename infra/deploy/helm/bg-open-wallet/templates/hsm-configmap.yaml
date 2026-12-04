@@ -53,6 +53,9 @@ data:
         CKM_ECDSA_SHA256
         CKM_ECDSA_SHA384
         CKM_ECDSA_SHA512
+        {{- if eq $cluster "witness" }}
+        CKM_EDDSA
+        {{- end }}
         CKM_SHA256
         CKM_SHA384
         CKM_SHA512

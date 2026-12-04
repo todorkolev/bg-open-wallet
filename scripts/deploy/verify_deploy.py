@@ -1261,13 +1261,68 @@ def _hcl_range(arguments: list[Any]) -> Any:
     return HclUnknown(("list", "number_int" if valid else "number_invalid"))
 
 
+def _hcl_value_key(value: Any) -> Any:
+    """Iterative canonical hashable key for a concrete HCL value, preserving type distinction
+    (e.g. bool vs Fraction). Returns None if any nested value is HclUnknown."""
+    stack: list[tuple[Any, bool]] = [(value, False)]
+    results: list[Any] = []
+    while stack:
+        current, done = stack.pop()
+        if isinstance(current, HclUnknown):
+            return None
+        if current is None:
+            results.append(("null", None))
+        elif isinstance(current, bool):
+            results.append(("bool", current))
+        elif isinstance(current, Fraction):
+            results.append(("num", current))
+        elif isinstance(current, str):
+            results.append(("str", current))
+        elif isinstance(current, HclSeq):
+            if not done:
+                stack.append((current, True))
+                stack.extend((item, False) for item in reversed(current.items))
+            else:
+                count = len(current.items)
+                children = tuple(results[len(results) - count:])
+                del results[len(results) - count:]
+                results.append(("seq", children))
+        elif isinstance(current, HclObj):
+            if not done:
+                stack.append((current, True))
+                for _, item in reversed(sorted(current.items)):
+                    stack.append((item, False))
+            else:
+                ordered = sorted(current.items)
+                count = len(ordered)
+                children = tuple(results[len(results) - count:])
+                del results[len(results) - count:]
+                results.append(("obj", tuple(zip((k for k, _ in ordered), children))))
+        else:
+            return None
+    return results[0]
+
+
 def _hcl_call(name: str, expand: bool, arguments: list[Any]) -> Any:
     if expand:
         return HclFailure("invalid range(...) call: expanded arguments cannot be verified") if name == "range" else HclUnknown()
     if name == "range":
         return _hcl_range(arguments)
     if name in {"tolist", "toset", "distinct"} and len(arguments) == 1:
-        return _hcl_convert_sequence(arguments[0], "set" if name == "toset" else "list", name)
+        converted = _hcl_convert_sequence(arguments[0], "set" if name == "toset" else "list", name)
+        if name == "distinct" and isinstance(converted, HclSeq):
+            seen: set[Any] = set()
+            deduped: list[Any] = []
+            for item in converted.items:
+                key = _hcl_value_key(item)
+                if key is None:
+                    elem_type = _hcl_common_type(hcl_type_of(el) for el in converted.items)
+                    return HclUnknown(("list", elem_type))
+                if key not in seen:
+                    seen.add(key)
+                    deduped.append(item)
+            return HclSeq("list", tuple(deduped))
+        return converted
     if name == "keys" and len(arguments) == 1:
         if isinstance(arguments[0], HclObj):
             return HclSeq("list", tuple(sorted(key for key, _ in arguments[0].items)))
@@ -1315,9 +1370,18 @@ def _hcl_operation(node: HclNode, arguments: list[Any]) -> Any:
             return _hcl_call(*node.value, arguments)
         if kind == "cond":
             condition = _hcl_bool(arguments[0])
+            branch_types = [hcl_type_of(argument) for argument in arguments[1:]]
+            branch_kinds = [hcl_kind(t) for t in branch_types]
+            if failure := _hcl_unification_failure(branch_kinds, "conditional"):
+                return failure
+            as_strings = (
+                "string" in branch_kinds
+                and all(k in HCL_PRIMITIVE_KINDS or k == "null" for k in branch_kinds)
+            )
             if condition is None:
-                return HclUnknown(_hcl_common_type(hcl_type_of(argument) for argument in arguments[1:]))
-            return arguments[1] if condition else arguments[2]
+                return HclUnknown("string" if as_strings else _hcl_common_type(branch_types))
+            chosen = arguments[1] if condition else arguments[2]
+            return _hcl_string(chosen) if as_strings else chosen
         if kind == "unary":
             if node.value == "!":
                 operand = _hcl_bool(arguments[0])
@@ -1916,15 +1980,26 @@ def _iam_policy_statements(body: str) -> list[dict[str, str]]:
     return [stmt for stmt in statements if stmt is not None] if all(statements) else []
 
 
-def _iam_scalar(expression: str) -> str:
-    """A policy value normalised for comparison: static strings and booleans by value,
-    anything computed (templates, references) by its whitespace-free spelling."""
+@dataclass(frozen=True)
+class IamExpr:
+    """A non-static HCL expression/reference (distinct from a quoted static string literal)."""
+    expr: str
+
+
+def _iam_scalar(expression: str) -> str | IamExpr:
+    """A policy value normalised for comparison: static quoted strings and HCL booleans by
+    string value; computed expressions (templates, resource references) wrapped in IamExpr so
+    a quoted literal like '"aws_kms_key.pv_ebs.arn"' never matches reference aws_kms_key.pv_ebs.arn."""
     compact = compact_hcl(expression)
     static = hcl_static_string(compact)
-    return static if static is not None else compact
+    if static is not None:
+        return static
+    if compact in {"true", "false"}:
+        return compact
+    return IamExpr(compact)
 
 
-def _iam_condition(stmt: dict[str, str]) -> dict[str, dict[str, str]] | None:
+def _iam_condition(stmt: dict[str, str]) -> dict[str, dict[str, str | IamExpr]] | None:
     """Condition operators and their keys, None when absent or not a literal object."""
     if "Condition" not in stmt:
         return None
@@ -1962,9 +2037,9 @@ class KmsAllowRule:
     """One reviewed Allow statement shape. Statement actions must be a subset of ``actions``
     and, across the policy, the matching statements must grant all of them."""
     actions: frozenset[str]
-    resource: str
-    condition: dict[str, dict[str, str]] | None = None  # None: the statement has no Condition
-    principal: str | None = None  # None: identity policy, the statement has no Principal
+    resource: str | IamExpr
+    condition: dict[str, dict[str, str | IamExpr]] | None = None  # None: the statement has no Condition
+    principal: str | IamExpr | None = None  # None: identity policy, the statement has no Principal
 
 
 @dataclass(frozen=True)
@@ -1981,7 +2056,7 @@ class KmsPolicyProfile:
 
 NODE_EBS_KMS_PROFILE = KmsPolicyProfile(
     rules=tuple(
-        KmsAllowRule(actions, '*', {"ArnEquals": {"aws:PrincipalArn": f'"{AUTOSCALING_SERVICE_ROLE}"'}, **extra}, "*")
+        KmsAllowRule(actions, '*', {"ArnEquals": {"aws:PrincipalArn": IamExpr(f'"{AUTOSCALING_SERVICE_ROLE}"')}, **extra}, "*")
         for actions, extra in ((EBS_KEY_USE_ACTIONS, {}), (frozenset({"kms:CreateGrant"}), GRANT_FOR_AWS_RESOURCE))
     ),
     protected=EBS_KEY_USE_OPERATIONS | {"kms:CreateGrant"},
@@ -1995,8 +2070,8 @@ PV_EBS_KMS_PROFILE = KmsPolicyProfile(
 )
 EBS_CSI_IAM_KMS_PROFILE = KmsPolicyProfile(
     rules=(
-        KmsAllowRule(EBS_KEY_USE_ACTIONS, "aws_kms_key.pv_ebs.arn"),
-        KmsAllowRule(EBS_CSI_GRANT_ACTIONS, "aws_kms_key.pv_ebs.arn", GRANT_FOR_AWS_RESOURCE),
+        KmsAllowRule(EBS_KEY_USE_ACTIONS, IamExpr("aws_kms_key.pv_ebs.arn")),
+        KmsAllowRule(EBS_CSI_GRANT_ACTIONS, IamExpr("aws_kms_key.pv_ebs.arn"), GRANT_FOR_AWS_RESOURCE),
     ),
     protected=EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS,
     delegations=0,
@@ -2005,7 +2080,7 @@ EBS_CSI_IAM_KMS_PROFILE = KmsPolicyProfile(
 IAM_GRANT_SCOPE_PROFILE = KmsPolicyProfile()
 
 
-def _kms_grant_is_scoped(actions: set[str], condition: dict[str, dict[str, str]] | None) -> bool:
+def _kms_grant_is_scoped(actions: set[str], condition: dict[str, dict[str, str | IamExpr]] | None) -> bool:
     if not any(fnmatchcase("kms:creategrant", action.lower()) for action in actions):
         return True
     return (condition or {}).get("Bool", {}).get("kms:GrantIsForAWSResource") == "true"
@@ -2173,11 +2248,28 @@ def iam_role_failures(files: dict[Path, str], root: Path) -> list[str]:
                 if "managed_policy_arns" in attributes:
                     failures.append(f"terraform: {location} must omit exclusive managed_policy_arns "
                                     "(including []) and declare reviewed managed policy attachments separately")
+                pinned_targets = (
+                    ({name} if in_module and name in PINNED_IAM_ROLES else set())
+                    | target_roles(attributes.get("name", ""), kubernetes.local_values if in_module else {})
+                )
                 for block, _, inline in hcl_blocks(*blank_hcl(body)):
-                    if block == "inline_policy" and not kms_policy_valid(inline, IAM_GRANT_SCOPE_PROFILE):
-                        failures.append(f"terraform: {location} inline policy must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
-            elif (resource_type in {"aws_iam_role_policy", "aws_iam_policy"} and body != reviewed_csi_kms
-                  and not kms_policy_valid(body, IAM_GRANT_SCOPE_PROFILE)):
+                    if block == "inline_policy":
+                        if pinned_targets:
+                            failures.append(
+                                f"terraform: {location} inline_policy is prohibited on pinned IAM roles {sorted(pinned_targets)}"
+                            )
+                        elif not kms_policy_valid(inline, IAM_GRANT_SCOPE_PROFILE):
+                            failures.append(f"terraform: {location} inline policy must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+            elif resource_type == "aws_iam_role_policy":
+                pinned_targets = target_roles(attributes.get("role", ""), kubernetes.local_values if in_module else {})
+                if pinned_targets:
+                    if not (in_module and name == "ebs_csi_kms" and body == reviewed_csi_kms and pinned_targets == {"ebs_csi"}):
+                        failures.append(
+                            f"terraform: {location} unreviewed role policy on pinned IAM role(s) {sorted(pinned_targets)} is prohibited"
+                        )
+                elif not kms_policy_valid(body, IAM_GRANT_SCOPE_PROFILE):
+                    failures.append(f"terraform: {location} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+            elif resource_type == "aws_iam_policy" and not kms_policy_valid(body, IAM_GRANT_SCOPE_PROFILE):
                 failures.append(f"terraform: {location} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
 
     if (dict(hcl_attributes(reviewed_csi_kms)).get("role") != "aws_iam_role.ebs_csi.id"
@@ -2253,15 +2345,15 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
             and flow_log_group.get("kms_key_id") == "aws_kms_key.flow_logs.arn"
             and flow_log_group.get("retention_in_days") == "7",
             "terraform: VPC flow logs must use an encrypted CloudWatch log group with seven-day retention")
-    log_group = dict(hcl_attributes(named_block(network, "resource", "aws_cloudwatch_log_group", "firewall")))
-    firewall_logging = compact_hcl(named_block(network, "resource", "aws_networkfirewall_logging_configuration", "egress"))
-    require(log_group.get("kms_key_id") == "aws_kms_key.flow_logs.arn"
-            and log_group.get("retention_in_days") == "7"
-            and 'logGroup=aws_cloudwatch_log_group.firewall.name' in firewall_logging
-            and 'log_destination_type="CloudWatchLogs"' in firewall_logging
-            and ('log_type="ALERT"' in firewall_logging or 'toset(["ALERT"])' in firewall_logging)
-            and '"FLOW"' not in firewall_logging,
-            "terraform: Network Firewall logging must emit only minimized ALERT telemetry (no raw FLOW metadata) to an encrypted CloudWatch log group with 7-day retention")
+    firewall_logging_blocks = [
+        (path.name, labels, body)
+        for path, source in sorted(files.items()) if path.suffix == ".tf"
+        for kind, labels, body in hcl_blocks(*blank_hcl(source))
+        if kind == "resource" and labels[:1] == ["aws_networkfirewall_logging_configuration"]
+    ]
+    firewall_policy_compact = compact_hcl(named_block(network, "resource", "aws_networkfirewall_firewall_policy", "egress"))
+    require(not firewall_logging_blocks and '"aws:alert_established"' not in firewall_policy_compact,
+            "terraform: AWS Network Firewall must not directly export raw ALERT/FLOW connection identifiers (src_ip, src_port, dest_ip, dest_port, flow_id) to CloudWatch/S3 without an OPS-OBS coarsening pipeline")
     postgres = blocks("modules/postgres-ha/main.tf")
     pg_param_group = named_block(postgres, "resource", "aws_db_parameter_group", "postgres18_tls13")
     pg_params: dict[str, str] = {}
@@ -2275,8 +2367,9 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     pgaudit_events = {item.strip().lower() for item in pg_params.get("pgaudit.log", "").split(",") if item.strip()}
     require(pgaudit_events == {"ddl", "role"}
             and pg_params.get("pgaudit.log_parameter", "").lower() in {"0", "off"}
+            and pg_params.get("pgaudit.log_statement", "").lower() == "off"
             and pg_params.get("log_statement", "").lower() == "none",
-            "terraform: PostgreSQL pgAudit must log only administrative ddl,role events with pgaudit.log_parameter=0 and log_statement=none (no business-write SQL)")
+            "terraform: PostgreSQL pgAudit must log only administrative ddl,role events with pgaudit.log_parameter=0, pgaudit.log_statement=off, and log_statement=none (no SQL text or inline literals)")
     s3 = dict(hcl_attributes(named_block(network, "resource", "aws_vpc_endpoint", "s3")))
     interface = dict(hcl_attributes(named_block(network, "resource", "aws_vpc_endpoint", "interface")))
     require(compact_hcl(s3.get("policy", "")) == (
@@ -2959,17 +3052,21 @@ import {
         ("witness egress to main HSM", hsm, "source_security_group_id = aws_cloudhsm_v2_cluster.witness.security_group_id",
          "source_security_group_id = aws_cloudhsm_v2_cluster.this.security_group_id"),
         ("default group egress", network, "egress  = []", 'egress  = null'),
-        ("firewall logs without alerts", network, 'log_type             = "ALERT"', 'log_type             = "FLOW"'),
-        ("firewall logs 365-day retention", network, 'name              = "/aws/network-firewall/${var.name_prefix}/egress"\n  retention_in_days = 7',
-         'name              = "/aws/network-firewall/${var.name_prefix}/egress"\n  retention_in_days = 365'),
+        ("firewall raw alert logging re-enabled", network, 'stateful_default_actions           = ["aws:drop_established"]',
+         'stateful_default_actions           = ["aws:drop_established", "aws:alert_established"]'),
         ("postgres pgaudit business-write SQL", TERRAFORM / "modules/postgres-ha/main.tf",
          'value        = "ddl,role"', 'value        = "ddl,role,write"'),
         ("postgres pgaudit log_parameter enabled", TERRAFORM / "modules/postgres-ha/main.tf",
          'name         = "pgaudit.log_parameter"\n    value        = "0"',
          'name         = "pgaudit.log_parameter"\n    value        = "1"'),
+        ("postgres pgaudit log_statement enabled", TERRAFORM / "modules/postgres-ha/main.tf",
+         'name         = "pgaudit.log_statement"\n    value        = "off"',
+         'name         = "pgaudit.log_statement"\n    value        = "on"'),
         ("postgres log_statement enabled", TERRAFORM / "modules/postgres-ha/main.tf",
          'name         = "log_statement"\n    value        = "none"',
          'name         = "log_statement"\n    value        = "mod"'),
+        ("CSI KMS quoted string resource literal", kubernetes, 'Resource = aws_kms_key.pv_ebs.arn',
+         'Resource = "aws_kms_key.pv_ebs.arn"'),
         ("CSI KMS extra destructive action", kubernetes, '"kms:DescribeKey"]', '"kms:DescribeKey", "kms:ScheduleKeyDeletion"]'),
         ("CSI KMS count = 0 disabled", kubernetes,
          'resource "aws_iam_role_policy" "ebs_csi_kms" {',
@@ -3261,6 +3358,10 @@ def check_fixture_network(findings: Findings, overrides: dict) -> None:
 # -------------------------------------------------------------------- HSM manifest
 
 
+REQUIRED_WITNESS_DOMAINS = frozenset({"release-operator", "independent-review", "audit"})
+HSM_BROKER_SERVICES = frozenset({"ops-keys", "ops-keys-witness"})
+
+
 def check_hsm_manifest(findings: Findings, production: dict) -> None:
     manifest = load_yaml(HSM_SLOTS)
     services = production["services"]
@@ -3280,17 +3381,31 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
         "hsm-slots: broker production library allowlist differs from the HSM manifest",
     )
     indices = [slot["slot_index"] for slot in slots]
-    findings.check(sorted(indices) == list(range(len(slots))) and len(slots) <= 9, f"hsm-slots: slot indices {indices} are not 0..n-1 (n <= 9)")
+    findings.check(sorted(indices) == list(range(len(slots))) and len(slots) <= 11, f"hsm-slots: slot indices {indices} are not 0..n-1 (n <= 11)")
     labels = [slot["partition_label"] for slot in slots]
     findings.check(len(set(labels)) == len(labels), "hsm-slots: duplicate partition_label")
+    findings.check(
+        manifest.get("slot_model", {}).get("cloudhsm", {}).get("isolation") == "per-domain-crypto-user",
+        "hsm-slots: slot_model.cloudhsm.isolation must be 'per-domain-crypto-user'",
+    )
     clusters_by_key = {
         key: cluster for cluster, keys in manifest["slot_model"]["cloudhsm"]["clusters"].items() for key in keys
     }
     by_index = {slot["slot_index"]: slot for slot in slots}
+    seen_cus: dict[str, int] = {}
+    witness_domains_seen: set[str] = set()
+    witness_spiffe_seen: set[str] = set()
     for slot in slots:
         where = f"hsm-slots slot {slot['slot_index']}"
         users = slot.get("cloudhsm_crypto_users") or []
-        findings.check(len(users) == 1, f"{where}: exactly one per-service Crypto User expected, got {users}")
+        findings.check(len(users) == 1, f"{where}: exactly one per-domain Crypto User expected, got {users}")
+        if users:
+            cu = users[0]
+            findings.check(
+                cu not in seen_cus,
+                f"{where}: CloudHSM Crypto User {cu!r} is shared with slot {seen_cus.get(cu)}; distinct key domains must have separate per-domain CUs",
+            )
+            seen_cus[cu] = slot["slot_index"]
         if slot["logical_key_id"] == "trust-lote-signer-key":
             findings.check(
                 slot.get("custody") == "offline" and users == ["bgow-cu-trust-publisher"]
@@ -3299,24 +3414,69 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
                 f"{where}: trust publication signing must use the offline publisher without workload identities",
             )
             continue
-        owner = users[0].removeprefix("bgow-cu-") if users and users[0].startswith("bgow-cu-") else None
-        expected_broker = "ops-keys-witness" if slot.get("hsm_cluster") == "witness" else "ops-keys"
-        findings.check(
-            owner == expected_broker,
-            f"{where}: direct HSM access is reserved for the {expected_broker} broker (got Crypto User {users})",
-        )
         findings.check(slot.get("hsm_cluster") in ("main", "witness"), f"{where}: hsm_cluster must be main or witness")
+        if slot.get("hsm_cluster") == "witness":
+            domain = slot.get("witness_domain")
+            findings.check(
+                domain in REQUIRED_WITNESS_DOMAINS,
+                f"{where}: witness slot must declare witness_domain in {sorted(REQUIRED_WITNESS_DOMAINS)} (got {domain!r})",
+            )
+            if domain:
+                witness_domains_seen.add(domain)
+                expected_cu = f"bgow-cu-ops-keys-witness-{domain}"
+                findings.check(
+                    users == [expected_cu],
+                    f"{where}: witness domain {domain} must use dedicated Crypto User {expected_cu!r} (got {users})",
+                )
+                expected_spiffe = f"spiffe://{trust_domain}/ns/{NAMESPACE}/sa/{fullname}-ops-keys-witness-{domain}"
+                findings.check(
+                    slot.get("authorized_spiffe_ids") == [expected_spiffe],
+                    f"{where}: witness authorized_spiffe_ids {slot.get('authorized_spiffe_ids')} != [{expected_spiffe}]",
+                )
+                witness_spiffe_seen.add(expected_spiffe)
+            keys = slot.get("keys") or []
+            p256_keys = [
+                k for k in keys
+                if isinstance(k, dict) and k.get("algorithm") == "ECDSA" and k.get("curve") == "secp256r1"
+                and k.get("jws_alg") == "ES256" and k.get("pkcs11_mechanism") == "CKM_ECDSA"
+            ]
+            ed25519_keys = [
+                k for k in keys
+                if isinstance(k, dict) and k.get("algorithm") == "EdDSA" and k.get("curve") == "Ed25519"
+                and k.get("pkcs11_mechanism") == "CKM_EDDSA"
+                and k.get("cosignature_format") == "c2sp-tlog-cosignature-v1.0.1-type-0x04"
+            ]
+            findings.check(
+                len(keys) == 2 and len(p256_keys) == 1 and len(ed25519_keys) == 1,
+                f"{where}: witness domain {domain!r} must declare exactly two distinct keys: P-256 ES256 JWS + Ed25519 CKM_EDDSA C2SP v1.0.1 type-0x04",
+            )
+            for k in keys:
+                if isinstance(k, dict):
+                    findings.check(
+                        clusters_by_key.get(k.get("logical_key_id")) == "witness",
+                        f"{where}: slot_model.cloudhsm.clusters.witness missing {k.get('logical_key_id')!r}",
+                    )
+            continue
+        cu = users[0] if users else ""
+        findings.check(
+            cu.startswith("bgow-cu-ops-keys-") and cu != "bgow-cu-ops-keys",
+            f"{where}: main-cluster key domain must use a dedicated per-domain Crypto User bgow-cu-ops-keys-<domain> (got {users})",
+        )
         findings.check(
             clusters_by_key.get(slot["logical_key_id"]) == slot.get("hsm_cluster"),
             f"{where}: slot_model.cloudhsm.clusters places {slot['logical_key_id']} on another cluster",
         )
-        expected_spiffe = f"spiffe://{trust_domain}/ns/{NAMESPACE}/sa/{fullname}-{expected_broker}"
+        expected_spiffe = f"spiffe://{trust_domain}/ns/{NAMESPACE}/sa/{fullname}-ops-keys"
         findings.check(
             slot.get("authorized_spiffe_ids") == [expected_spiffe],
             f"{where}: authorized_spiffe_ids {slot.get('authorized_spiffe_ids')} != [{expected_spiffe}]",
         )
+    findings.check(
+        witness_domains_seen == REQUIRED_WITNESS_DOMAINS and len(witness_spiffe_seen) == len(REQUIRED_WITNESS_DOMAINS),
+        f"hsm-slots: must define all 3 independent witness domains {sorted(REQUIRED_WITNESS_DOMAINS)} with distinct identities (got {sorted(witness_domains_seen)})",
+    )
     for name, svc in services.items():
-        if name != "ops-keys":
+        if name not in HSM_BROKER_SERVICES:
             findings.check(
                 not svc.get("hsmAccess") and not svc.get("hsmSlots"),
                 f"chart service {name}: application pods must not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)",
@@ -3326,6 +3486,11 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
             continue
         entries = svc.get("hsmSlots") or []
         findings.check(bool(entries), f"chart service {name}: hsmAccess without hsmSlots")
+        expected_cluster = "witness" if name == "ops-keys-witness" else "main"
+        findings.check(
+            (svc.get("hsmCluster") or "main") == expected_cluster,
+            f"chart service {name}: hsmCluster must be {expected_cluster!r}",
+        )
         for entry in entries:
             slot = by_index.get(entry.get("slotIndex"))
             findings.check(slot is not None, f"chart service {name}: hsmSlots {entry} is not in hsm-slots.yaml")
@@ -3336,32 +3501,40 @@ def check_hsm_manifest(findings: Findings, production: dict) -> None:
                 f"chart service {name}: hsmSlots name {entry.get('name')} != partition {slot['partition_label']}",
             )
             findings.check(
-                slot.get("cloudhsm_crypto_users") == [f"bgow-cu-{name}"],
-                f"chart service {name}: slot {slot['slot_index']} Crypto User is {slot.get('cloudhsm_crypto_users')}",
+                slot.get("hsm_cluster") == expected_cluster,
+                f"chart service {name}: slot {slot['slot_index']} belongs to cluster {slot.get('hsm_cluster')!r}, not {expected_cluster!r}",
+            )
+            cu_prefix = f"bgow-cu-{name}-"
+            slot_cus = slot.get("cloudhsm_crypto_users") or []
+            findings.check(
+                len(slot_cus) == 1 and slot_cus[0].startswith(cu_prefix),
+                f"chart service {name}: slot {slot['slot_index']} Crypto User {slot_cus} must match {cu_prefix}<domain>",
             )
 
-    ops_keys = services.get("ops-keys") or {}
-    env = ops_keys.get("env") or {}
-    findings.check(
-        env.get("BGOW_PKCS11_LIBRARY") == "{{ .Values.global.hsm.libraryPath }}",
-        "ops-keys: BGOW_PKCS11_LIBRARY must be the certified global.hsm.libraryPath",
-    )
-    findings.check(
-        env.get("BGOW_SPIFFE_TRUST_DOMAIN") == "{{ .Values.global.spire.trustDomain }}",
-        "ops-keys: BGOW_SPIFFE_TRUST_DOMAIN must be global.spire.trustDomain",
-    )
-    slot_template = env.get("BGOW_PKCS11_SLOT", "")
-    partitioned_slot = re.search(r"\{\{ else \}\}(\d+)\{\{ end \}\}", slot_template)
-    cloudhsm_slot = re.search(r'eq \.Values\.global\.hsm\.provider "cloudhsm" \}\}(\d+)\{\{', slot_template)
-    ops_slots = [entry.get("slotIndex") for entry in ops_keys.get("hsmSlots") or []]
-    findings.check(
-        cloudhsm_slot is not None and int(cloudhsm_slot.group(1)) == manifest["slot_model"]["cloudhsm"]["slot_list_index"],
-        f"ops-keys: BGOW_PKCS11_SLOT for cloudhsm must be slot_list_index ({slot_template!r})",
-    )
-    findings.check(
-        partitioned_slot is not None and [int(partitioned_slot.group(1))] == ops_slots,
-        f"ops-keys: partitioned BGOW_PKCS11_SLOT must equal its hsmSlots slotIndex {ops_slots} ({slot_template!r})",
-    )
+    for broker_name in ("ops-keys", "ops-keys-witness"):
+        broker = services.get(broker_name) or {}
+        findings.check(bool(broker), f"hsm-slots: chart must define deployable {broker_name} broker service")
+        env = broker.get("env") or {}
+        findings.check(
+            env.get("BGOW_PKCS11_LIBRARY") == "{{ .Values.global.hsm.libraryPath }}",
+            f"{broker_name}: BGOW_PKCS11_LIBRARY must be the certified global.hsm.libraryPath",
+        )
+        findings.check(
+            env.get("BGOW_SPIFFE_TRUST_DOMAIN") == "{{ .Values.global.spire.trustDomain }}",
+            f"{broker_name}: BGOW_SPIFFE_TRUST_DOMAIN must be global.spire.trustDomain",
+        )
+        slot_template = env.get("BGOW_PKCS11_SLOT", "")
+        partitioned_slot = re.search(r"\{\{ else \}\}(\d+)\{\{ end \}\}", slot_template)
+        cloudhsm_slot = re.search(r'eq \.Values\.global\.hsm\.provider "cloudhsm" \}\}(\d+)\{\{', slot_template)
+        ops_slots = [entry.get("slotIndex") for entry in broker.get("hsmSlots") or []]
+        findings.check(
+            cloudhsm_slot is not None and int(cloudhsm_slot.group(1)) == manifest["slot_model"]["cloudhsm"]["slot_list_index"],
+            f"{broker_name}: BGOW_PKCS11_SLOT for cloudhsm must be slot_list_index ({slot_template!r})",
+        )
+        findings.check(
+            partitioned_slot is not None and int(partitioned_slot.group(1)) in ops_slots,
+            f"{broker_name}: partitioned BGOW_PKCS11_SLOT must be in its hsmSlots slotIndex {ops_slots} ({slot_template!r})",
+        )
 
 
 # ------------------------------------------------------------------- Spring TLS
@@ -3433,6 +3606,12 @@ def load_yaml_documents(path: Path) -> list[Any]:
 
 
 NETWORK_POLICY_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
+RFC6335_PORT_NAME = re.compile(r"^(?=[a-z0-9-]{1,15}$)(?=.*[a-z])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+
+
+def _valid_named_port(value: Any) -> bool:
+    """Kubernetes RFC 6335 IANA_SVC_NAME port name: lowercase [a-z0-9-], <=15 chars, >=1 letter, no '--'."""
+    return isinstance(value, str) and bool(RFC6335_PORT_NAME.fullmatch(value)) and "--" not in value
 
 
 def _native_port(value: Any) -> bool:
@@ -3498,8 +3677,8 @@ def rule_ports(rule: dict, named_ports: Mapping[str, int] | None = None) -> Rule
             # A portless entry admits every port of the protocol; the verifier demands explicit ports.
             entries.append(PortEntry(protocol, 1, 65535, False))
             errors.append(f"has invalid port {port!r}")
-        elif isinstance(port, str) and port.lower() in named:
-            resolved = named[port.lower()]
+        elif _valid_named_port(port) and port in named:
+            resolved = named[port]
             entries.append(PortEntry(protocol, resolved, resolved, end is None))
             if end is not None:
                 errors.append(f"has invalid endPort {end!r} for named port {port!r}")
@@ -3525,7 +3704,7 @@ def _ports(rule: dict) -> set[tuple[str, int]]:
 
 def permits_tcp_port(rule: dict, port: int, *, named_ports: frozenset[str] = frozenset()) -> bool:
     """Whether Kubernetes would admit TCP ``port`` through ``rule`` (``named_ports`` name that port)."""
-    return rule_ports(rule, {name.lower(): port for name in named_ports}).permits("TCP", port)
+    return rule_ports(rule, {name: port for name in named_ports if _valid_named_port(name)}).permits("TCP", port)
 
 
 def policy_types(spec: dict) -> set[str]:
@@ -4467,7 +4646,7 @@ def readiness_failures(base: dict, production_only: dict, overrides: dict, readm
             failures.append(f"readiness: CI fixture lacks a digest for production-enabled {name}")
         if not enabled and fixture_digest:
             failures.append(f"readiness: CI fixture pins a digest for {name}, which production does not enable")
-    for name in ("ops-keys", "wallet-provider"):
+    for name in ("ops-keys", "ops-keys-witness", "wallet-provider", "operator-portal"):
         if ((base.get("services") or {}).get(name) or {}).get("productionReady"):
             failures.append(f"readiness: {name} must stay productionReady: false until its documented prerequisites hold")
     if not re.search(r'"BGOW_HSM_FORBID_SOFTHSM"', module_selection):
@@ -4532,6 +4711,7 @@ def launcher_env_failures(values: dict) -> list[str]:
             continue
         location = {
             "ops-keys": "infra/key-management",
+            "ops-keys-witness": "infra/key-management",
             "operator-portal": "apps/operator-portal",
             "selfcare-portal": "apps/selfcare-portal",
         }.get(service, f"services/{service}")
@@ -4596,14 +4776,22 @@ def runtime_env_failures(base: dict, readme: str) -> list[str]:
     wp_targets = [item.get("service") for item in (attest.get("egressTargets") or []) if isinstance(item, dict)]
     wp_allowed = (services.get("wallet-provider") or {}).get("allowedIngressServices") or []
     if (
-        'serviceName" "wallet-provider"' not in str(wp_url)
+        not str(wp_url).startswith("https://")
+        or 'serviceName" "wallet-provider"' not in str(wp_url)
         or "bg-open-wallet.serviceAuthority" not in str(wp_url)
+        or not (attest.get("tls") or {}).get("enabled")
         or "wallet-provider" not in wp_targets
         or "attestation-provider" not in wp_allowed
         or "BGOW_WP_INTERNAL_BASE_URL" not in readme
     ):
         failures.append(
-            "readiness: attestation-provider must wire BGOW_WP_INTERNAL_BASE_URL to wallet-provider with matching NetworkPolicy egress/ingress and README documentation"
+            "readiness: attestation-provider must wire https:// BGOW_WP_INTERNAL_BASE_URL to wallet-provider with mTLS workload trust, matching NetworkPolicy egress/ingress, and README documentation"
+        )
+    rp_reg = services.get("rp-registry") or {}
+    rp_profile = (rp_reg.get("env") or {}).get("BGOW_RPREG_PROFILE_ID")
+    if rp_profile != "synthetic-full-v1" or "BGOW_RPREG_PROFILE_ID" not in readme:
+        failures.append(
+            "readiness: rp-registry must explicitly set BGOW_RPREG_PROFILE_ID=synthetic-full-v1 and document it in README"
         )
     return failures
 
@@ -4999,7 +5187,12 @@ LISTENER_ENV = {
     "operator-portal": "OPERATOR_PORT",
     "incident-orchestration": "BGOW_INCIDENT_PORT",
 }
-FIXED_LISTENER_PORTS = {"selfcare-portal": 8080, "ops-keys": 8443, "wallet-unit-services": 8080}
+FIXED_LISTENER_PORTS = {
+    "selfcare-portal": 8080,
+    "ops-keys": 8443,
+    "ops-keys-witness": 8443,
+    "wallet-unit-services": 8080,
+}
 
 
 def is_valid_listener_env(listener: str, value: Any, port: int) -> bool:
@@ -5028,12 +5221,40 @@ KEYCLOAK_PEER = {
 
 ALLOWED_TLS13_CIPHER_SUITES = frozenset({"TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256"})
 ALLOWED_RP_REGISTRY_PUBLIC_PATHS = frozenset({"/rp-registry/", "/v1/lookups/contact"})
+ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS = frozenset({
+    "/v1/bootstrap",
+    "/v1/unit/",
+    "/v1/device-evidence/",
+    "/v1/w2w/verifier-provisioning",
+    "/proof-of-age/v1/",
+    "/v1/lifecycle/",
+})
 TRUST_ARCHIVE_PATH_ENVS = (
     "BGOW_TRUST_BOOTSTRAP_PATH",
     "BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_PATH",
     "BGOW_TRUST_PROJECTION_CHAIN_PATH",
     "BGOW_TRUST_TIME_CHAIN_PATH",
 )
+TRUST_ARCHIVE_REQUIRED_FILES = frozenset({
+    "bootstrap.jws",
+    "bootstrap-signer.spki",
+    "projection-chain.json",
+    "time-chain.json",
+    "time-chain.json.prepared-final",
+})
+SYNTHETIC_FULL_PROFILE = ROOT / "baseline/test-profiles/synthetic-full-v1.yaml"
+
+
+def _canonical_operator_authorities() -> frozenset[str]:
+    profile = load_yaml(SYNTHETIC_FULL_PROFILE)
+    authorities = (profile.get("demo_delta") or {}).get("exact_https_dns_authorities") or []
+    return frozenset(
+        host for host in authorities
+        if isinstance(host, str) and host.endswith(".operator.bg-open-wallet.test")
+    )
+
+
+CANONICAL_OPERATOR_AUTHORITIES = _canonical_operator_authorities()
 
 
 def _valid_secret_subpath(sub_path: Any) -> bool:
@@ -5054,24 +5275,57 @@ def _configured_ingress_paths(exposure: dict) -> list[str]:
     return [default_path if default_path is not None else "/"]
 
 
+def _configured_ingress_hosts(exposure: dict) -> list[str]:
+    hosts = exposure.get("hosts")
+    if hosts is not None:
+        return list(hosts) if isinstance(hosts, list) else []
+    host = exposure.get("host")
+    return [host] if isinstance(host, str) and host else []
+
+
 def _has_operator_keycloak_egress(rules: list[dict]) -> bool:
     return any(KEYCLOAK_PEER in _peers(rule, "to") and ("TCP", KEYCLOAK_PORT) in _ports(rule) for rule in rules)
 
 
+def _hsm_edge_config_valid(hsm_edge: dict) -> bool:
+    cert_path = hsm_edge.get("certificatePath") or ""
+    key_uri = hsm_edge.get("pkcs11KeyUri") or ""
+    return (
+        hsm_edge.get("sslRejectHandshake") is True
+        and isinstance(cert_path, str) and cert_path.startswith("/")
+        and isinstance(key_uri, str) and key_uri.startswith("pkcs11:") and "type=private" in key_uri
+    )
+
+
 def _trust_reader_options_valid(config: dict, netpol: dict) -> bool:
-    mounts = config.get("secretMounts") or []
     env = config.get("env") or {}
-    mounted_paths = {
-        mount.get("mountPath")
-        for mount in mounts
-        if isinstance(mount, dict) and _valid_secret_subpath(mount.get("subPath"))
-    }
+    if config.get("secretMounts"):
+        return False
+    pvc = config.get("archivePvc") or {}
+    if not (
+        pvc.get("enabled") is True
+        and pvc.get("accessMode") == "ReadOnlyMany"
+        and pvc.get("readOnly") is True
+        and isinstance(pvc.get("claimName"), str) and bool(pvc["claimName"].strip())
+        and isinstance(pvc.get("size"), str) and bool(pvc["size"].strip())
+        and isinstance(pvc.get("storageClassName"), str) and bool(pvc["storageClassName"].strip())
+        and isinstance(pvc.get("mountPath"), str) and pvc["mountPath"].startswith("/")
+    ):
+        return False
+    files = pvc.get("files") or []
+    if not isinstance(files, list) or not all(_valid_secret_subpath(item) for item in files):
+        return False
+    if not TRUST_ARCHIVE_REQUIRED_FILES <= set(files):
+        return False
+    mount_root = pvc["mountPath"].rstrip("/")
+    mounted_paths = {f"{mount_root}/{item}" for item in files}
+    time_path = env.get("BGOW_TRUST_TIME_CHAIN_PATH")
+    prepared_final = f"{time_path}.prepared-final" if isinstance(time_path, str) else ""
     return (
         env.get("BGOW_TRUST_READ_ONLY") == "true"
         and netpol.get("enabled") is True
-        and bool(mounts)
-        and all(isinstance(mount, dict) and _valid_secret_subpath(mount.get("subPath")) for mount in mounts)
         and all(env.get(var) in mounted_paths for var in TRUST_ARCHIVE_PATH_ENVS)
+        and prepared_final in mounted_paths
         and not any(config.get(key) for key in (
             "hsmAccess", "hsmSlots", "databaseAccess", "egressExternalHttps", "egressTargets", "extraEgress",
         ))
@@ -5112,23 +5366,49 @@ def render_guard_failures(values: dict) -> list[str]:
     services = values.get("services") or {}
     trust = services.get("trust-publication") or {}
     if trust.get("enabled") and not _trust_reader_options_valid(trust, netpol):
-        failures.append("trust-publication requires BGOW_TRUST_READ_ONLY=true, subPath-pinned secretMounts, no HSM access, and DNS-only NetworkPolicy egress")
+        failures.append(
+            "trust-publication requires BGOW_TRUST_READ_ONLY=true, read-only encrypted ReadOnlyMany archivePvc "
+            "(never Kubernetes Secret) with all 5 sealed archive files including time-chain.json.prepared-final, "
+            "no HSM access, and DNS-only NetworkPolicy egress"
+        )
     operator = services.get("operator-portal") or {}
     if operator.get("enabled"):
+        if production:
+            failures.append("operator-portal: is SYNTHETIC_FULL_V1-only and must remain disabled in production")
         op_ingress = operator.get("ingress") or {}
-        origin = (operator.get("env") or {}).get("OPERATOR_ORIGIN")
+        op_env = operator.get("env") or {}
+        origin = op_env.get("OPERATOR_ORIGIN")
         host = op_ingress.get("host") or ""
+        hosts = _configured_ingress_hosts(op_ingress)
         if not host or not isinstance(origin, str) or helm_env_value(origin, prefix, HELM_RELEASE, services) != f"https://{host}":
             failures.append("operator-portal: OPERATOR_ORIGIN must match the HTTPS ingress host")
-        if not isinstance(host, str) or not host.endswith(".test"):
-            failures.append(f"operator-portal: ingress.host ({host!r}) must stay restricted to an isolated synthetic .test origin")
-        if production and op_ingress.get("exposed"):
-            failures.append("operator-portal: must not be publicly exposed via Ingress in production values (restrict to isolated synthetic .test profile)")
+        if host not in CANONICAL_OPERATOR_AUTHORITIES:
+            failures.append(
+                f"operator-portal: ingress.host ({host!r}) must be one of the 5 canonical SYNTHETIC_FULL_V1 .test authorities "
+                f"{sorted(CANONICAL_OPERATOR_AUTHORITIES)}"
+            )
+        if set(hosts) != CANONICAL_OPERATOR_AUTHORITIES or len(hosts) != len(CANONICAL_OPERATOR_AUTHORITIES):
+            failures.append(
+                f"operator-portal: ingress.hosts ({hosts!r}) must wire the exact 5 canonical SYNTHETIC_FULL_V1 authorities "
+                f"{sorted(CANONICAL_OPERATOR_AUTHORITIES)}"
+            )
         op_args = operator.get("args") or []
         if not (isinstance(op_args, list) and "--serve-static=true" in op_args and "--tls=true" in op_args):
             failures.append("operator-portal: requires args --serve-static=true and --tls=true")
         if not (operator.get("tls") or {}).get("enabled"):
             failures.append("operator-portal: requires tls.enabled=true for HTTPS/mTLS backend hops")
+        if (
+            op_env.get("OPERATOR_TLS_CERT_FILE") != "/etc/bgow/tls/tls.crt"
+            or op_env.get("OPERATOR_TLS_KEY_FILE") != "/etc/bgow/tls/tls.key"
+            or op_env.get("OPERATOR_TLS_CLIENT_CA_FILE") != "/etc/bgow/tls/ca.crt"
+            or op_env.get("OPERATOR_TLS_CLIENT_AUTH") != "require"
+        ):
+            failures.append(
+                "operator-portal: requires OPERATOR_TLS_CERT_FILE, OPERATOR_TLS_KEY_FILE, OPERATOR_TLS_CLIENT_CA_FILE "
+                "under /etc/bgow/tls and OPERATOR_TLS_CLIENT_AUTH=require"
+            )
+        if (operator.get("probes") or {}).get("type") != "tcpSocket":
+            failures.append("operator-portal: mTLS client authentication requires probes.type=tcpSocket")
         if op_ingress.get("exposed"):
             if (op_ingress.get("backendProtocol") or "HTTP") != "HTTPS":
                 failures.append("operator-portal: requires ingress.backendProtocol=HTTPS (plaintext HTTP backend hop is prohibited)")
@@ -5137,7 +5417,27 @@ def render_guard_failures(values: dict) -> list[str]:
                 failures.append("operator-portal: multi-replica ingress requires cookie-based ingress.sessionAffinity.enabled=true")
         if not _has_operator_keycloak_egress(operator.get("extraEgress") or []):
             failures.append("operator-portal: NetworkPolicy needs Keycloak HTTPS egress on TCP 8443")
+    wallet_provider = services.get("wallet-provider") or {}
+    if wallet_provider.get("enabled") and (wallet_provider.get("ingress") or {}).get("exposed"):
+        wp_paths = _configured_ingress_paths(wallet_provider.get("ingress") or {})
+        if not wp_paths or any(path not in ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS for path in wp_paths):
+            failures.append(
+                f"wallet-provider: public ingress paths {wp_paths!r} must expose only public client routes "
+                f"{sorted(ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS)} and exclude / and /internal/"
+            )
+    attest_provider = services.get("attestation-provider") or {}
+    if attest_provider.get("enabled"):
+        wp_internal = (attest_provider.get("env") or {}).get("BGOW_WP_INTERNAL_BASE_URL") or ""
+        if not isinstance(wp_internal, str) or not wp_internal.startswith("https://"):
+            failures.append(
+                f"attestation-provider: BGOW_WP_INTERNAL_BASE_URL ({wp_internal!r}) must use https:// (plaintext http:// is prohibited)"
+            )
     rp_registry = services.get("rp-registry") or {}
+    if rp_registry.get("enabled"):
+        rp_req = set(rp_registry.get("requiredEnv") or [])
+        if ({"BGOW_RPREG_MAKER_SUBJECT", "BGOW_RPREG_CHECKER_SUBJECT"} & rp_req
+                and (rp_registry.get("env") or {}).get("BGOW_RPREG_PROFILE_ID") != "synthetic-full-v1"):
+            failures.append("rp-registry: MAKER/CHECKER registrar subjects require BGOW_RPREG_PROFILE_ID=synthetic-full-v1")
     if rp_registry.get("enabled") and (rp_registry.get("ingress") or {}).get("exposed"):
         rp_paths = _configured_ingress_paths(rp_registry.get("ingress") or {})
         if not rp_paths or any(path not in ALLOWED_RP_REGISTRY_PUBLIC_PATHS for path in rp_paths):
@@ -5162,6 +5462,10 @@ def render_guard_failures(values: dict) -> list[str]:
         if production and edge_custody != "hsm-edge":
             failures.append(
                 "global.ingress.edgeTlsCustody must be 'hsm-edge' in production (plain exportable Kubernetes TLS Secret private keys are prohibited)"
+            )
+        if edge_custody == "hsm-edge" and not _hsm_edge_config_valid(ingress.get("hsmEdge") or {}):
+            failures.append(
+                "global.ingress.hsmEdge must enable sslRejectHandshake and configure certificatePath + pkcs11: private key URI under edgeTlsCustody=hsm-edge"
             )
     proxy_cidrs = ingress.get("trustedProxyCidrs") or []
     for cidr in proxy_cidrs:
@@ -5500,7 +5804,7 @@ def render_guard_failures(values: dict) -> list[str]:
         failures.append("libraryPath is not under client.installRoot")
     partitions: dict[str, str] = {}
     for name, svc in services.items():
-        if name != "ops-keys" and (svc.get("hsmAccess") or svc.get("hsmSlots")):
+        if name not in HSM_BROKER_SERVICES and (svc.get("hsmAccess") or svc.get("hsmSlots")):
             failures.append(
                 f"{name}: application pods must not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)"
             )
@@ -5515,13 +5819,15 @@ def render_guard_failures(values: dict) -> list[str]:
         cluster = svc.get("hsmCluster") or "main"
         if cluster not in ("main", "witness"):
             failures.append(f"{name}: hsmCluster {cluster!r}")
-        if name != "witness-service" and cluster == "witness":
+        if name == "ops-keys-witness" and provider == "cloudhsm" and cluster != "witness":
+            failures.append("ops-keys-witness: must use the witness cluster")
+        if name != "ops-keys-witness" and cluster == "witness":
             failures.append(f"{name}: uses the witness cluster")
         if provider == "partitioned":
             for slot in svc.get("hsmSlots") or []:
                 index = str(slot.get("slotIndex", ""))
-                if not re.fullmatch(r"[0-8]", index):
-                    failures.append(f"{name}: partition slotIndex {index!r} not in 0..8")
+                if not re.fullmatch(r"(?:[0-9]|10)", index):
+                    failures.append(f"{name}: partition slotIndex {index!r} not in 0..10")
                 elif partitions.setdefault(index, slot.get("name")) != slot.get("name"):
                     failures.append(f"partition {index} assigned twice")
     if production and provider == "cloudhsm":
@@ -5686,9 +5992,9 @@ def _ingress_peer_strictly_scoped(
 
 def _container_named_ports(container: dict) -> dict[str, int]:
     return {
-        entry["name"].lower(): entry["containerPort"]
+        entry["name"]: entry["containerPort"]
         for entry in container.get("ports") or []
-        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]
+        if isinstance(entry, dict) and _valid_named_port(entry.get("name"))
         and _native_port(entry.get("containerPort"))
     }
 
@@ -5777,7 +6083,10 @@ def _pod_has_hsm_references(pod: dict) -> bool:
     return bool(credentials.search(str(references)))
 
 
-def _trust_reader_rendered_failures(pod: dict, container: dict, policies: list[dict], netpol: dict) -> list[str]:
+def _trust_reader_rendered_failures(
+    pod: dict, container: dict, policies: list[dict], netpol: dict,
+    documents: list[dict] | None = None, values: dict | None = None,
+) -> list[str]:
     failures = []
     mode = [entry.get("value") for entry in container.get("env") or [] if entry.get("name") == "BGOW_TRUST_READ_ONLY"]
     if mode != ["true"]:
@@ -5785,28 +6094,69 @@ def _trust_reader_rendered_failures(pod: dict, container: dict, policies: list[d
     # Inspect rendered resources as well as chart flags, including custom Secret mounts and sidecars.
     if _pod_has_hsm_references(pod):
         failures.append("trust-publication: rendered pod must have no HSM client, credentials or PIN mounts")
-    # Verify trust archive Secret mounts use per-file subPath (regular files, never ..data symlinks).
+    # 30-day sealed trust archive MUST be backed by a read-only encrypted PersistentVolumeClaim,
+    # NEVER a Kubernetes Secret (1 MiB etcd ceiling).
     secret_volumes = {
         vol["name"] for vol in (pod.get("volumes") or [])
         if isinstance(vol, dict) and vol.get("name") and "secret" in vol and vol["name"] != "tls"
     }
-    mounted_subpaths: set[str] = set()
+    if secret_volumes:
+        failures.append(
+            f"trust-publication: sealed 30-day trust archive must use a read-only encrypted PersistentVolumeClaim, not Kubernetes Secret volume(s) {sorted(secret_volumes)}"
+        )
+    pvc_volumes = {
+        vol["name"]: vol["persistentVolumeClaim"]
+        for vol in (pod.get("volumes") or [])
+        if isinstance(vol, dict) and vol.get("name") and isinstance(vol.get("persistentVolumeClaim"), dict)
+    }
+    mounted_pvc_files: dict[str, str] = {}
     for mount in container.get("volumeMounts") or []:
         if not isinstance(mount, dict):
             continue
-        if mount.get("name") in secret_volumes:
-            if not _valid_secret_subpath(mount.get("subPath")):
+        vol_name = mount.get("name")
+        if vol_name in pvc_volumes:
+            pvc_spec = pvc_volumes[vol_name]
+            if pvc_spec.get("readOnly") is not True or mount.get("readOnly") is not True:
                 failures.append(
-                    f"trust-publication: Secret mount {mount.get('name')!r} at {mount.get('mountPath')!r} must use per-file subPath to avoid ..data symlinks"
+                    f"trust-publication: archive PVC mount {vol_name!r} at {mount.get('mountPath')!r} must be readOnly=true on both volume and volumeMount"
                 )
-            elif isinstance(mount.get("mountPath"), str):
-                mounted_subpaths.add(mount["mountPath"])
+            sub_path = mount.get("subPath")
+            mount_path = mount.get("mountPath")
+            if _valid_secret_subpath(sub_path) and isinstance(mount_path, str):
+                mounted_pvc_files[mount_path] = sub_path
+            else:
+                failures.append(
+                    f"trust-publication: archive PVC mount {vol_name!r} at {mount_path!r} must pin a single-file subPath"
+                )
     env_map = {entry.get("name"): entry.get("value") for entry in (container.get("env") or []) if isinstance(entry, dict)}
     for var in TRUST_ARCHIVE_PATH_ENVS:
-        if env_map.get(var) not in mounted_subpaths:
+        if env_map.get(var) not in mounted_pvc_files:
             failures.append(
-                f"trust-publication: archive path {var} ({env_map.get(var)!r}) must be backed by a subPath-pinned Secret mount"
+                f"trust-publication: archive path {var} ({env_map.get(var)!r}) must be backed by a read-only PersistentVolumeClaim mount"
             )
+    time_path = env_map.get("BGOW_TRUST_TIME_CHAIN_PATH")
+    prepared_final_path = f"{time_path}.prepared-final" if isinstance(time_path, str) else ""
+    if prepared_final_path not in mounted_pvc_files or not TRUST_ARCHIVE_REQUIRED_FILES <= set(mounted_pvc_files.values()):
+        failures.append(
+            f"trust-publication: sealed archive PVC must mount all 5 required files including time-chain.json.prepared-final "
+            f"(mounted {sorted(mounted_pvc_files.values())!r})"
+        )
+    if documents is not None:
+        expected_sc = ((values or {}).get("global") or {}).get("persistence", {}).get("storageClassName")
+        pvc_claims = {spec.get("claimName") for spec in pvc_volumes.values() if isinstance(spec.get("claimName"), str)}
+        rendered_pvcs = [
+            doc for doc in documents
+            if doc.get("kind") == "PersistentVolumeClaim"
+            and (doc.get("metadata") or {}).get("name") in pvc_claims
+        ]
+        if len(rendered_pvcs) != 1:
+            failures.append(f"trust-publication: expected exactly one rendered PersistentVolumeClaim for {sorted(pvc_claims)!r}")
+        else:
+            pvc_spec = rendered_pvcs[0].get("spec") or {}
+            if pvc_spec.get("accessModes") != ["ReadOnlyMany"]:
+                failures.append(f"trust-publication: archive PVC accessModes must be ['ReadOnlyMany'] (got {pvc_spec.get('accessModes')!r})")
+            if expected_sc and pvc_spec.get("storageClassName") != expected_sc:
+                failures.append(f"trust-publication: archive PVC must use encrypted StorageClass {expected_sc!r} (got {pvc_spec.get('storageClassName')!r})")
     dns_peer = _namespaced_pod_peer(netpol.get("dnsNamespace", ""), netpol.get("dnsPodSelector") or {})
     egress_policies = [
         policy for policy in policies if "Egress" in policy_types(policy.get("spec") or {})
@@ -5821,6 +6171,57 @@ def _trust_reader_rendered_failures(pod: dict, container: dict, policies: list[d
             dns_ports.update(ports)
     if invalid_rule or dns_ports != {("TCP", 53), ("UDP", 53)}:
         failures.append("trust-publication: rendered NetworkPolicy must permit only cluster DNS egress")
+    return failures
+
+
+def _httproute_rule_paths(route: dict) -> list[str]:
+    """Effective Gateway API HTTPRoute paths. Per Gateway API spec, an omitted or empty
+    `matches` list on a rule (or an omitted `path` on a match) acts as a `/` PathPrefix catch-all."""
+    paths: list[str] = []
+    for rule in (route.get("spec") or {}).get("rules") or []:
+        if not isinstance(rule, dict):
+            paths.append("/")
+            continue
+        matches = rule.get("matches")
+        if not isinstance(matches, list) or not matches:
+            paths.append("/")
+            continue
+        for match in matches:
+            if not isinstance(match, dict):
+                paths.append("/")
+                continue
+            path_match = match.get("path")
+            value = path_match.get("value") if isinstance(path_match, dict) else None
+            paths.append(value if isinstance(value, str) and value else "/")
+    return paths
+
+
+def _check_nginx_controller_data(data: dict, *, hsm_edge: bool, label: str) -> list[str]:
+    failures: list[str] = []
+    if data.get("log-format-upstream") != "status=$status":
+        failures.append(f"{label}: must log only the allowlisted HTTP response status (status=$status)")
+    if data.get("allow-snippet-annotations") != "false":
+        failures.append(f"{label}: must disable untrusted allow-snippet-annotations")
+    if data.get("ssl-protocols") != "TLSv1.3":
+        failures.append(f"{label}: must enforce TLSv1.3")
+    if data.get("ssl-reject-handshake") != "true":
+        failures.append(f"{label}: must set ssl-reject-handshake=true to disable nginx default self-signed fallback")
+    snippet = str(data.get("http-snippet") or "")
+    cipher_match = re.search(r"ssl_conf_command\s+Ciphersuites\s+([^;\s]+);", snippet)
+    rendered_suites = [s for s in cipher_match.group(1).split(":") if s] if cipher_match else []
+    if not rendered_suites or any(s not in ALLOWED_TLS13_CIPHER_SUITES for s in rendered_suites):
+        failures.append(
+            f"{label}: must restrict TLS 1.3 cipher suites to {sorted(ALLOWED_TLS13_CIPHER_SUITES)} (got {snippet!r})"
+        )
+    if hsm_edge:
+        server_snippet = str(data.get("server-snippet") or "")
+        if (
+            not re.search(r"ssl_certificate\s+/[^;\s]+;", server_snippet)
+            or not re.search(r'ssl_certificate_key\s+"pkcs11:[^"]*type=private[^"]*";', server_snippet)
+        ):
+            failures.append(
+                f"{label}: hsm-edge mode must bind explicit HSM ssl_certificate and OpenSSL 3 pkcs11: ssl_certificate_key in server-snippet"
+            )
     return failures
 
 
@@ -5839,34 +6240,47 @@ def _rendered_ingress_failures(documents: list[dict], values: dict, prefix: str,
         configs = [doc.get("data") or {} for doc in documents if doc["kind"] == "ConfigMap"
                    and doc["metadata"].get("namespace") == controller_namespace
                    and doc["metadata"].get("name") == (ingress.get("controllerConfigMapName") or "ingress-nginx-controller")]
-        if len(configs) != 1 or configs[0].get("log-format-upstream") != "status=$status":
+        if len(configs) != 1:
             failures.append("ingress-nginx: controller ConfigMap must log only the allowlisted HTTP response status")
-        if len(configs) == 1:
-            if configs[0].get("ssl-protocols") != "TLSv1.3":
-                failures.append("ingress-nginx: controller ConfigMap must enforce TLSv1.3")
-            snippet = str(configs[0].get("http-snippet") or "")
-            cipher_match = re.search(r"ssl_conf_command\s+Ciphersuites\s+([^;\s]+);", snippet)
-            rendered_suites = [s for s in cipher_match.group(1).split(":") if s] if cipher_match else []
-            if not rendered_suites or any(s not in ALLOWED_TLS13_CIPHER_SUITES for s in rendered_suites):
-                failures.append(
-                    f"ingress-nginx: controller ConfigMap must restrict TLS 1.3 cipher suites to {sorted(ALLOWED_TLS13_CIPHER_SUITES)} (got {snippet!r})"
-                )
+        else:
+            failures.extend(_check_nginx_controller_data(
+                configs[0],
+                hsm_edge=(production or edge_custody == "hsm-edge"),
+                label="ingress-nginx: controller ConfigMap",
+            ))
     if (ingress.get("gatewayApi") or {}).get("enabled"):
         for route in documents:
             if route["kind"] != "HTTPRoute":
                 continue
             comp = (route["metadata"].get("labels") or {}).get("app.kubernetes.io/component")
-            if comp == "operator-portal" and production:
-                failures.append("operator-portal: must not render a public HTTPRoute in production")
+            if comp == "operator-portal":
+                if production:
+                    failures.append("operator-portal: must not render a public HTTPRoute in production")
+                op_cfg = (values.get("services") or {}).get("operator-portal") or {}
+                multi_replica = (op_cfg.get("replicaCount") or 1) > 1 or bool((op_cfg.get("hpa") or {}).get("enabled"))
+                if multi_replica:
+                    rules = (route.get("spec") or {}).get("rules") or []
+                    if not rules or any(
+                        not isinstance((rule or {}).get("sessionPersistence"), dict)
+                        or (rule.get("sessionPersistence") or {}).get("type") != "Cookie"
+                        or not (rule.get("sessionPersistence") or {}).get("sessionName")
+                        or not (rule.get("sessionPersistence") or {}).get("absoluteTimeout")
+                        for rule in rules
+                    ):
+                        failures.append(
+                            "operator-portal: Gateway API HTTPRoute must configure Cookie sessionPersistence on every rule for multi-replica affinity"
+                        )
             if comp == "rp-registry":
-                route_paths = [
-                    (match.get("path") or {}).get("value")
-                    for rule in (route.get("spec") or {}).get("rules") or []
-                    for match in rule.get("matches") or []
-                ]
+                route_paths = _httproute_rule_paths(route)
                 if not route_paths or any(p not in ALLOWED_RP_REGISTRY_PUBLIC_PATHS for p in route_paths):
                     failures.append(
                         f"rp-registry: rendered HTTPRoute paths {route_paths!r} must expose only {sorted(ALLOWED_RP_REGISTRY_PUBLIC_PATHS)} and exclude /v1/admin/"
+                    )
+            if comp == "wallet-provider":
+                route_paths = _httproute_rule_paths(route)
+                if not route_paths or any(p not in ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS for p in route_paths):
+                    failures.append(
+                        f"wallet-provider: rendered HTTPRoute paths {route_paths!r} must expose only {sorted(ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS)} and exclude / and /internal/"
                     )
         return failures
     if production:
@@ -5887,12 +6301,28 @@ def _rendered_ingress_failures(documents: list[dict], values: dict, prefix: str,
             continue
         ing = ingresses[0]
         annotations = ing["metadata"].get("annotations") or {}
+        expected_hosts = _configured_ingress_hosts(exposure)
         if production or edge_custody == "hsm-edge":
             if annotations.get("bgow.eudi.bg/edge-tls-custody") != "hsm-edge":
                 failures.append(f"{name}: production Ingress must declare bgow.eudi.bg/edge-tls-custody=hsm-edge")
+            if annotations.get("bgow.eudi.bg/edge-tls-reject-default-cert") != "true":
+                failures.append(f"{name}: HSM-backed edge Ingress must disable default self-signed fallback cert")
+            cert_ann = annotations.get("bgow.eudi.bg/edge-tls-cert-path") or ""
+            key_ann = annotations.get("bgow.eudi.bg/edge-tls-pkcs11-key-uri") or ""
+            if (
+                annotations.get("bgow.eudi.bg/edge-tls-provider") != "openssl-pkcs11-provider"
+                or not cert_ann.startswith("/")
+                or not key_ann.startswith("pkcs11:")
+                or "type=private" not in key_ann
+            ):
+                failures.append(f"{name}: HSM-backed edge Ingress must bind OpenSSL 3 pkcs11-provider cert path and private key URI")
             if "cert-manager.io/cluster-issuer" in annotations:
                 failures.append(f"{name}: HSM-backed edge Ingress must not request an exportable cert-manager Kubernetes TLS Secret")
-            if any((entry or {}).get("secretName") for entry in (ing.get("spec") or {}).get("tls") or []):
+            tls_entries = (ing.get("spec") or {}).get("tls") or []
+            tls_hosts = [h for entry in tls_entries if isinstance(entry, dict) for h in (entry.get("hosts") or [])]
+            if not tls_entries or set(tls_hosts) != set(expected_hosts):
+                failures.append(f"{name}: HSM-backed edge Ingress must bind explicit spec.tls[].hosts={expected_hosts!r} without omitting spec.tls")
+            if any((entry or {}).get("secretName") for entry in tls_entries):
                 failures.append(f"{name}: HSM-backed edge Ingress must not mount an exportable Kubernetes spec.tls[].secretName")
         if name == "rp-registry":
             rendered_paths = [
@@ -5903,6 +6333,16 @@ def _rendered_ingress_failures(documents: list[dict], values: dict, prefix: str,
             if not rendered_paths or any(p not in ALLOWED_RP_REGISTRY_PUBLIC_PATHS for p in rendered_paths):
                 failures.append(
                     f"rp-registry: rendered Ingress paths {rendered_paths!r} must expose only {sorted(ALLOWED_RP_REGISTRY_PUBLIC_PATHS)} and exclude /v1/admin/"
+                )
+        if name == "wallet-provider":
+            rendered_paths = [
+                p.get("path")
+                for rule in (ing.get("spec") or {}).get("rules") or []
+                for p in ((rule.get("http") or {}).get("paths") or [])
+            ]
+            if not rendered_paths or any(p not in ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS for p in rendered_paths):
+                failures.append(
+                    f"wallet-provider: rendered Ingress paths {rendered_paths!r} must expose only {sorted(ALLOWED_WALLET_PROVIDER_PUBLIC_PATHS)} and exclude / and /internal/"
                 )
         if name == "operator-portal":
             multi_replica = (config.get("replicaCount") or 1) > 1 or bool((config.get("hpa") or {}).get("enabled"))
@@ -6369,13 +6809,24 @@ def rendered_deployment_failures(
             failures.extend(_declared_ingress_failures(
                 config, values, name, release, source_pods[name][0], selected_policies, container, source_pods,
             ))
-        if name != "ops-keys" and _pod_has_hsm_references(workloads[name]):
+        if name not in HSM_BROKER_SERVICES and _pod_has_hsm_references(workloads[name]):
             failures.append(f"{name}: rendered application pod must have no direct HSM client, credentials or PIN mounts")
         if name == "trust-publication":
-            failures.extend(_trust_reader_rendered_failures(workloads[name], container, selected_policies, netpol))
+            failures.extend(_trust_reader_rendered_failures(
+                workloads[name], container, selected_policies, netpol, documents=documents, values=values,
+            ))
+        if name == "rp-registry":
+            rp_req = set(config.get("requiredEnv") or [])
+            if {"BGOW_RPREG_MAKER_SUBJECT", "BGOW_RPREG_CHECKER_SUBJECT"} & rp_req:
+                prof_vals = [entry.get("value") for entry in container.get("env") or [] if entry.get("name") == "BGOW_RPREG_PROFILE_ID"]
+                if prof_vals != ["synthetic-full-v1"]:
+                    failures.append(f"rp-registry: rendered pod must set BGOW_RPREG_PROFILE_ID=synthetic-full-v1 (got {prof_vals!r})")
         if name == "operator-portal":
+            if production:
+                failures.append("operator-portal: must not render a workload in production")
             exposure = config.get("ingress") or {}
             host = exposure.get("host")
+            expected_hosts = _configured_ingress_hosts(exposure)
             if (g.get("ingress") or {}).get("enabled") and exposure.get("exposed"):
                 routes = [doc for doc in documents if doc["kind"] in {"Ingress", "HTTPRoute"}
                           and (doc["metadata"].get("labels") or {}).get("app.kubernetes.io/component") == name]
@@ -6383,11 +6834,22 @@ def rendered_deployment_failures(
                     [rule.get("host") for rule in route["spec"].get("rules") or []] if route["kind"] == "Ingress"
                     else route["spec"].get("hostnames") or []
                 )]
-                if hosts != [host]:
-                    failures.append("operator-portal: rendered route must advertise the configured HTTPS host")
+                if set(hosts) != CANONICAL_OPERATOR_AUTHORITIES or hosts != expected_hosts:
+                    failures.append("operator-portal: rendered route must advertise the exact 5 canonical SYNTHETIC_FULL_V1 HTTPS hosts")
             origins = [entry.get("value") for entry in container.get("env") or [] if entry.get("name") == "OPERATOR_ORIGIN"]
-            if not host or origins != [f"https://{host}"] or not str(host).endswith(".test"):
-                failures.append("operator-portal: rendered OPERATOR_ORIGIN must match the isolated synthetic .test HTTPS ingress host")
+            if not host or origins != [f"https://{host}"] or host not in CANONICAL_OPERATOR_AUTHORITIES:
+                failures.append("operator-portal: rendered OPERATOR_ORIGIN must match a canonical SYNTHETIC_FULL_V1 .test HTTPS ingress host")
+            env_map = {entry.get("name"): entry.get("value") for entry in container.get("env") or [] if isinstance(entry, dict)}
+            if (
+                env_map.get("OPERATOR_TLS_CERT_FILE") != "/etc/bgow/tls/tls.crt"
+                or env_map.get("OPERATOR_TLS_KEY_FILE") != "/etc/bgow/tls/tls.key"
+                or env_map.get("OPERATOR_TLS_CLIENT_CA_FILE") != "/etc/bgow/tls/ca.crt"
+                or env_map.get("OPERATOR_TLS_CLIENT_AUTH") != "require"
+            ):
+                failures.append("operator-portal: rendered container must wire PEM server cert/key + client CA mTLS env vars")
+            for probe_key in ("livenessProbe", "readinessProbe", "startupProbe"):
+                if "tcpSocket" not in (container.get(probe_key) or {}):
+                    failures.append(f"operator-portal: rendered {probe_key} must use tcpSocket when mTLS client authentication is required")
             rendered_args = container.get("args") or []
             if not (isinstance(rendered_args, list) and "--serve-static=true" in rendered_args and "--tls=true" in rendered_args):
                 failures.append("operator-portal: rendered container args must include --serve-static=true and --tls=true")
@@ -6562,6 +7024,7 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
     ingress_src = source.get("ingress.yaml", "")
     ingress_cm_src = source.get("ingress-nginx-configmap.yaml", "")
     httproute_src = source.get("httproute.yaml", "")
+    pvc_src = source.get("pvc.yaml", "")
     hsm_guard = helm_block(helpers, 'define "bg-open-wallet.validateHsmPolicy"')
     selector = helm_block(helpers, 'define "bg-open-wallet.selectorLabels"')
     service_labels = helm_block(helpers, 'define "bg-open-wallet.serviceLabels"')
@@ -6749,29 +7212,52 @@ def helm_template_source_failures(templates: dict[str, str]) -> list[str]:
             and "      - {{ $group | quote }}" in group_gate
         ),
         "application pod direct HSM denial": (
-            'if and (ne $name "ops-keys") (or $svc.hsmAccess $svc.hsmSlots)' in hsm_guard
-            and 'if and (ne $serviceName "ops-keys") (or $svc.hsmAccess $svc.hsmSlots)' in pod
+            'if and (not (has $name (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots)' in hsm_guard
+            and 'if and (not (has $serviceName (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots)' in pod
+            and 'eq $name "ops-keys-witness"' in hsm_guard
+            and 'CKM_EDDSA' in hsm_cm
         ),
-        "trust-publication regular-file subPath Secret mounts": (
-            'subPath: {{ $mount.subPath | quote }}' in pod
-            and '$seenSecretVolumes := dict' in pod
-            and 'must specify a single-file subPath' in service_loop
+        "trust-publication read-only encrypted archive PVC with all 5 files": (
+            'kind: PersistentVolumeClaim' in pvc_src
+            and 'ReadOnlyMany' in pvc_src
+            and 'persistentVolumeClaim:' in pod
+            and 'readOnly: true' in pod
+            and 'time-chain.json.prepared-final' in service_loop
+            and 'never a Kubernetes Secret' in service_loop
         ),
         "AES-GCM-only TLS 1.3 suites and HSM-backed production edge custody": (
             '"TLS_AES_256_GCM_SHA384" "TLS_AES_128_GCM_SHA256"' in global_guard
             and '"TLS_AES_256_GCM_SHA384" "TLS_AES_128_GCM_SHA256"' in ingress_cm_src
+            and 'ssl-reject-handshake: "true"' in ingress_cm_src
+            and 'ssl_certificate_key' in ingress_cm_src
             and 'ne $edgeCustody "hsm-edge"' in global_guard
             and 'ne $edgeCustody "hsm-edge"' in ingress_src
             and 'bgow.eudi.bg/edge-tls-custody: "hsm-edge"' in ingress_src
-            and 'if ne $edgeCustody "hsm-edge"' in ingress_src
+            and 'bgow.eudi.bg/edge-tls-reject-default-cert: "true"' in ingress_src
+            and 'bgow.eudi.bg/edge-tls-pkcs11-key-uri:' in ingress_src
+            and '  tls:\n    - hosts:' in ingress_src
         ),
-        "operator-portal .test isolation, HTTPS backend, sticky affinity and static UI args": (
+        "operator-portal .test isolation, HTTPS/mTLS backend, sticky affinity and static UI args": (
             '{{- with $svc.args }}' in pod
-            and 'hasSuffix ".test" $opHost' in service_loop
+            and 'approval.operator.bg-open-wallet.test' in service_loop
+            and 'OPERATOR_TLS_CLIENT_CA_FILE' in service_loop
+            and 'OPERATOR_TLS_CLIENT_AUTH' in service_loop
+            and 'must remain disabled in production' in service_loop
             and 'has "--serve-static=true" $opArgs' in service_loop
             and 'has "--tls=true" $opArgs' in service_loop
             and 'nginx.ingress.kubernetes.io/affinity: "cookie"' in ingress_src
             and 'nginx.ingress.kubernetes.io/session-cookie-httponly: "true"' in ingress_src
+            and 'sessionPersistence:' in httproute_src
+            and 'type: Cookie' in httproute_src
+        ),
+        "wallet-provider public client ingress paths excluding / and /internal/": (
+            '"/v1/bootstrap" "/v1/unit/"' in service_loop
+            and 'exclude / and /internal/' in service_loop
+        ),
+        "attestation-provider https PoA callback and rp-registry profile binding": (
+            'hasPrefix "https://" $wpInternal' in service_loop
+            and 'BGOW_RPREG_PROFILE_ID' in service_loop
+            and '"synthetic-full-v1"' in service_loop
         ),
         "rp-registry public read-only ingress paths excluding /v1/admin": (
             '"/rp-registry/" "/v1/lookups/contact"' in service_loop
@@ -6896,16 +7382,26 @@ def check_helm_template_sources(findings: Findings) -> None:
          "witness SecurityGroupPolicy gate and nonempty selector"),
         ("witness-security-group-policy.yaml", '      {{- include "bg-open-wallet.selectorLabels"',
          '      {{- include "bg-open-wallet.labels"', "witness SecurityGroupPolicy gate and nonempty selector"),
-        ("_helpers.tpl", 'if and (ne $name "ops-keys") (or $svc.hsmAccess $svc.hsmSlots)', 'if false',
+        ("_helpers.tpl", 'if and (not (has $name (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots)', 'if false',
          "application pod direct HSM denial"),
-        ("_podtemplate.tpl", 'subPath: {{ $mount.subPath | quote }}', '# no subPath',
-         "trust-publication regular-file subPath Secret mounts"),
+        ("pvc.yaml", 'kind: PersistentVolumeClaim', 'kind: Secret',
+         "trust-publication read-only encrypted archive PVC with all 5 files"),
+        ("_helpers.tpl", 'time-chain.json.prepared-final', 'time-chain.json',
+         "trust-publication read-only encrypted archive PVC with all 5 files"),
         ("ingress.yaml", 'bgow.eudi.bg/edge-tls-custody: "hsm-edge"', 'bgow.eudi.bg/edge-tls-custody: "k8s-secret"',
+         "AES-GCM-only TLS 1.3 suites and HSM-backed production edge custody"),
+        ("ingress-nginx-configmap.yaml", 'ssl-reject-handshake: "true"', 'ssl-reject-handshake: "false"',
          "AES-GCM-only TLS 1.3 suites and HSM-backed production edge custody"),
         ("ingress-nginx-configmap.yaml", '"TLS_AES_256_GCM_SHA384" "TLS_AES_128_GCM_SHA256"', '"TLS_CHACHA20_POLY1305_SHA256"',
          "AES-GCM-only TLS 1.3 suites and HSM-backed production edge custody"),
         ("ingress.yaml", 'nginx.ingress.kubernetes.io/affinity: "cookie"', 'nginx.ingress.kubernetes.io/affinity: "none"',
-         "operator-portal .test isolation, HTTPS backend, sticky affinity and static UI args"),
+         "operator-portal .test isolation, HTTPS/mTLS backend, sticky affinity and static UI args"),
+        ("httproute.yaml", 'sessionPersistence:', '# no sessionPersistence',
+         "operator-portal .test isolation, HTTPS/mTLS backend, sticky affinity and static UI args"),
+        ("_helpers.tpl", '"/v1/bootstrap" "/v1/unit/"', '"/"',
+         "wallet-provider public client ingress paths excluding / and /internal/"),
+        ("_helpers.tpl", 'hasPrefix "https://" $wpInternal', 'true',
+         "attestation-provider https PoA callback and rp-registry profile binding"),
         ("_helpers.tpl", '"/rp-registry/" "/v1/lookups/contact"', '"/"',
          "rp-registry public read-only ingress paths excluding /v1/admin"),
         ("_podtemplate.tpl", '        - name: {{ $svc.trustedProxyCidrsEnv | quote }}', "        - name: NOT_READ", "proxy environment emission"),
@@ -6945,10 +7441,17 @@ def check_render_guards(
         "infra/deploy/README.md must state the canonical Rocky Linux + Podman + Quadlet/systemd + Ansible production runtime and mark Kubernetes/Helm as an optional non-baseline reference overlay",
     )
     first_apply = bootstrap_runbook.partition("1. **First apply")[2].partition("2. **Second apply")[0]
+    patch_match = re.search(r"--patch\s+'(\{.*?\})'", first_apply)
+    patch_data = json.loads(patch_match.group(1)).get("data") if patch_match else None
+    patch_failures = (
+        _check_nginx_controller_data(patch_data, hsm_edge=True, label="infra/deploy/README.md bootstrap patch")
+        if isinstance(patch_data, dict)
+        else ["infra/deploy/README.md missing shared ingress-nginx JSON --patch"]
+    )
     findings.check(
         '--show-only templates/storageclass.yaml | kubectl apply --server-side -f -' in first_apply
-        and '"log-format-upstream":"status=$status"' in first_apply,
-        "platform bootstrap must apply the chart StorageClass and configure shared ingress logging before strict mode",
+        and not patch_failures,
+        f"platform bootstrap must apply the chart StorageClass and harden the shared ingress-nginx ConfigMap (TLS 1.3, AES-GCM, ssl-reject-handshake, HSM PKCS#11): {patch_failures}",
     )
     production = deep_merge(deep_merge(base, production_only), overrides)
     unready = render_guard_failures(deep_merge(base, production_only))
@@ -7031,7 +7534,7 @@ def check_render_guards(
         individual = deep_merge(base, {"services": {svc_name: {"enabled": True}}})
         individual_failures = render_guard_failures(individual)
         findings.check(not individual_failures, f"render: enabling {svc_name} in staging failed: {individual_failures}")
-    independent_upstream = deep_merge(production, {"services": {"operator-portal": {
+    independent_upstream = deep_merge(production, {"services": {"rp-registry": {
         "env": {
             "UPSTREAM": "https://bgow-ops-keys-0.bgow-ops-keys-headless.independent.svc.cluster.local:8443",
             "CUSTOM_DOMAIN_UPSTREAM": "https://bgow-ops-keys-0.bgow-ops-keys-headless.independent.svc.cluster.internal:8443",
@@ -7041,8 +7544,8 @@ def check_render_guards(
     passing = render_guard_failures(independent_upstream)
     findings.check(not passing, f"render: upstream in a different namespace failed: {passing}")
     numeric_extra_env = copy.deepcopy(production)
-    numeric_extra_env["services"]["operator-portal"]["env"].pop("OPERATOR_PORT", None)
-    numeric_extra_env["services"]["operator-portal"]["extraEnv"] = [{"name": "OPERATOR_PORT", "value": 8080}]
+    numeric_extra_env["services"]["rp-registry"]["env"].pop("SERVER_PORT", None)
+    numeric_extra_env["services"]["rp-registry"]["extraEnv"] = [{"name": "SERVER_PORT", "value": 8080}]
     headless = helm_headless_service_name(long_fullname, "ops-keys")
     unlisted_metrics_port = pick_unlisted_port(
         ((production.get("global") or {}).get("networkPolicy") or {}).get("metricsAllowedPorts") or [],
@@ -7052,30 +7555,30 @@ def check_render_guards(
         ("selfcare targets disabled wallet-provider",
          mutated(["services", "wallet-provider", "enabled"], False, selfcare_ready), "pointing to disabled Service wallet-provider"),
         ("literal extraEnv targets disabled wallet-provider", deep_merge(
-            production, {"services": {"operator-portal": {"extraEnv": [
+            production, {"services": {"rp-registry": {"extraEnv": [
                 {"name": "UPSTREAM", "value": "https://bgow-wallet-provider:8080"},
             ]}}}), "pointing to disabled Service wallet-provider"),
-        ("HTTP URL userinfo", deep_merge(production, {"services": {"operator-portal": {
+        ("HTTP URL userinfo", deep_merge(production, {"services": {"rp-registry": {
             "extraEnv": [{"name": "UPSTREAM", "value": "http://ok-host@bgow-wallet-provider:8080"}],
         }}}), "forbidden userinfo"),
-        ("disabled headless Service", deep_merge(production, {"services": {"operator-portal": {
+        ("disabled headless Service", deep_merge(production, {"services": {"rp-registry": {
             "env": {"UPSTREAM": "http://bgow-ops-keys-headless:8443"},
         }}}), "pointing to disabled Service ops-keys"),
-        ("disabled StatefulSet pod FQDN", deep_merge(production, {"services": {"operator-portal": {
+        ("disabled StatefulSet pod FQDN", deep_merge(production, {"services": {"rp-registry": {
             "env": {"UPSTREAM": f"https://bgow-ops-keys-0.bgow-ops-keys-headless.{NAMESPACE}.svc.cluster.local:8443"},
         }}}), "pointing to disabled Service ops-keys"),
-        ("disabled StatefulSet custom cluster domain FQDN", deep_merge(production, {"services": {"operator-portal": {
+        ("disabled StatefulSet custom cluster domain FQDN", deep_merge(production, {"services": {"rp-registry": {
             "env": {"UPSTREAM": f"https://bgow-ops-keys-0.bgow-ops-keys-headless.{NAMESPACE}.svc.cluster.internal:8443"},
         }}}), "pointing to disabled Service ops-keys"),
-        ("disabled Service custom cluster domain FQDN", deep_merge(production, {"services": {"operator-portal": {
+        ("disabled Service custom cluster domain FQDN", deep_merge(production, {"services": {"rp-registry": {
             "env": {"UPSTREAM": f"https://bgow-wallet-provider.{NAMESPACE}.svc.cluster.internal:8080"},
         }}}), "pointing to disabled Service wallet-provider"),
-        ("disabled StatefulSet short pod address", deep_merge(production, {"services": {"operator-portal": {
+        ("disabled StatefulSet short pod address", deep_merge(production, {"services": {"rp-registry": {
             "env": {"UPSTREAM": "https://bgow-ops-keys-7.bgow-ops-keys-headless:8443"},
         }}}), "pointing to disabled Service ops-keys"),
         ("disabled truncated headless Service FQDN", deep_merge(production, {
             "fullnameOverride": long_fullname,
-            "services": {"operator-portal": {"env": {
+            "services": {"rp-registry": {"env": {
                 "UPSTREAM": f"https://{headless}.{NAMESPACE}.svc.cluster.local.:8443/a@b",
             }}},
         }), "pointing to disabled Service ops-keys"),
@@ -7099,7 +7602,7 @@ def check_render_guards(
         ("string metricsPort", mutated(["services", "witness-service", "metricsPort"], "9090"), "metricsPort must be an integer"),
         ("numeric extraEnv listener value", numeric_extra_env, "value must be a string"),
         ("numeric extraEnv non-listener value", deep_merge(
-            production, {"services": {"operator-portal": {
+            production, {"services": {"rp-registry": {
                 "extraEnv": [{"name": "BGOW_EXTRA_NUM", "value": 8080}],
             }}}
         ), "value must be a string"),
@@ -7169,24 +7672,36 @@ def check_render_guards(
         ("witness-service direct HSM access rejected",
          mutated(["services", "witness-service", "hsmAccess"], True),
          "application pods must not mount direct HSM"),
-        ("trust-publication directory Secret mount without subPath rejected",
-         mutated(["services", "trust-publication", "secretMounts"], [{"name": "archive", "secretName": "bgow-trust", "mountPath": "/etc/bgow/trust-archive"}]),
-         "subPath"),
+        ("trust-publication Secret mount for 30-day archive rejected",
+         mutated(["services", "trust-publication", "secretMounts"], [{"name": "archive", "secretName": "bgow-trust", "mountPath": "/etc/bgow/trust-archive/bootstrap.jws", "subPath": "bootstrap.jws"}]),
+         "archivePvc"),
+        ("trust-publication missing .prepared-final archive file rejected",
+         mutated(["services", "trust-publication", "archivePvc", "files"], ["bootstrap.jws", "bootstrap-signer.spki", "projection-chain.json", "time-chain.json"]),
+         "time-chain.json.prepared-final"),
         ("TLS 1.3 ChaCha20-Poly1305 cipher suite rejected",
          mutated(["global", "ingress", "tlsCipherSuites"], "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"),
          "AES-GCM"),
         ("production exportable k8s-secret edge TLS custody rejected",
          mutated(["global", "ingress", "edgeTlsCustody"], "k8s-secret"),
          "hsm-edge"),
+        ("production hsm-edge without sslRejectHandshake rejected",
+         mutated(["global", "ingress", "hsmEdge", "sslRejectHandshake"], False),
+         "sslRejectHandshake"),
         ("production exposed service with exportable tlsSecretName rejected",
          mutated(["services", "trust-publication", "ingress", "tlsSecretName"], "prod-trust-publication-tls"),
          "tlsSecretName"),
-        ("operator-portal public production exposure rejected",
-         mutated(["services", "operator-portal", "ingress", "exposed"], True),
-         "must not be publicly exposed"),
+        ("operator-portal enabled in production rejected",
+         mutated(["services", "operator-portal", "enabled"], True),
+         "must remain disabled in production"),
+        ("operator-portal unregistered operator.bg-open-wallet.test host rejected",
+         mutated(["services", "operator-portal", "ingress", "host"], "operator.bg-open-wallet.test", base),
+         "canonical SYNTHETIC_FULL_V1"),
+        ("operator-portal missing 5th canonical authority rejected",
+         mutated(["services", "operator-portal", "ingress", "hosts"], ["audit.operator.bg-open-wallet.test"], base),
+         "canonical SYNTHETIC_FULL_V1"),
         ("operator-portal non-.test host rejected",
-         mutated(["services", "operator-portal", "ingress", "host"], "ops.wallet.egov.bg"),
-         ".test"),
+         mutated(["services", "operator-portal", "ingress", "host"], "ops.wallet.egov.bg", base),
+         "canonical SYNTHETIC_FULL_V1"),
         ("operator-portal plaintext HTTP backend rejected",
          mutated(["services", "operator-portal", "ingress", "backendProtocol"], "HTTP", base),
          "backendProtocol"),
@@ -7194,8 +7709,26 @@ def check_render_guards(
          mutated(["services", "operator-portal", "ingress", "sessionAffinity", "enabled"], False, base),
          "sessionAffinity"),
         ("operator-portal missing --serve-static=true arg rejected",
-         mutated(["services", "operator-portal", "args"], ["--tls=true"]),
+         mutated(["services", "operator-portal", "args"], ["--tls=true"], base),
          "--serve-static=true"),
+        ("operator-portal missing mTLS client auth env rejected",
+         mutated(["services", "operator-portal", "env", "OPERATOR_TLS_CLIENT_AUTH"], "none", base),
+         "OPERATOR_TLS_CLIENT_AUTH=require"),
+        ("operator-portal httpGet probe incompatible with mTLS rejected",
+         mutated(["services", "operator-portal", "probes", "type"], "httpGet", base),
+         "tcpSocket"),
+        ("wallet-provider root ingress path exposing /internal/ rejected",
+         mutated(["services", "wallet-provider", "ingress", "paths"], ["/"], base),
+         "exclude / and /internal/"),
+        ("wallet-provider explicit /internal/v1/issuer-nonces path rejected",
+         mutated(["services", "wallet-provider", "ingress", "paths"], ["/v1/bootstrap", "/internal/v1/issuer-nonces"], base),
+         "exclude / and /internal/"),
+        ("attestation-provider plaintext http PoA callback URL rejected",
+         deep_merge(base, {"services": {"attestation-provider": {"enabled": True, "env": {"BGOW_WP_INTERNAL_BASE_URL": "http://bgow-wallet-provider:8080"}}}}),
+         "must use https://"),
+        ("rp-registry missing BGOW_RPREG_PROFILE_ID=synthetic-full-v1 rejected",
+         mutated(["services", "rp-registry", "env", "BGOW_RPREG_PROFILE_ID"], "onboarding-synthetic-v1"),
+         "BGOW_RPREG_PROFILE_ID=synthetic-full-v1"),
         ("rp-registry root ingress path exposing /v1/admin rejected",
          mutated(["services", "rp-registry", "ingress", "paths"], ["/"]),
          "/v1/admin/"),
@@ -7272,7 +7805,7 @@ def check_render_guards(
         ("periodic placeholder digest", mutated(["services", "witness-service", "image", "digest"], "sha256:" + "ab" * 32)),
         ("filler placeholder digest", mutated(["services", "rp-registry", "image", "digest"], "sha256:deadbeef" + "1f2e3d4c" * 7)),
         ("run placeholder digest", mutated(["services", "trust-publication", "image", "digest"], "sha256:" + "7a91" + "0" * 12 + "c3d2" * 12)),
-        ("tagged repository", mutated(["services", "operator-portal", "image", "repository"], "operator-portal:latest")),
+        ("tagged repository", mutated(["services", "rp-registry", "image", "repository"], "rp-registry:latest")),
         ("empty HSM client digest", mutated(["global", "hsm", "client", "image", "digest"], "", hsm_ready)),
         ("SoftHSM library", mutated(["global", "hsm", "libraryPath"], "/usr/lib/softhsm/libsofthsm2.so")),
         ("SoftHSM enabled", mutated(["global", "hsm", "softHsmEnabled"], True)),

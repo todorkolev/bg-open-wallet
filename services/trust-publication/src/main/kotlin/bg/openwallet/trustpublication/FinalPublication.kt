@@ -80,7 +80,7 @@ object RuntimeFinalStatusPublicationSource {
 
 private data class ParsedManifestEntry(
     val digestRow: FinalStatusListDigest,
-    val location: String,
+    val location: String?,
     val layout: FrozenFinalListLayout,
 )
 
@@ -124,7 +124,8 @@ class FileFinalStatusPublicationSource(
     override fun fetchList(uri: String, digest: String): ByteArray? {
         val entry = loadManifest()?.entriesByUri?.get(uri) ?: return null
         if (entry.digestRow.compactJwtSha256 != digest) return null
-        return readBoundedDigestFile(entry.location, digest)
+        val path = entry.location ?: return null
+        return readBoundedDigestFile(path, digest)
     }
 
     override fun fetchPidSnapshot(digest: String): ByteArray? {
@@ -181,6 +182,7 @@ class HttpFinalStatusPublicationSource(
 
     override val requirePerIndexLayout: Boolean = true
     override val requirePriorPidSnapshot: Boolean = true
+    @Volatile private var cachedManifest: ParsedFinalManifest? = null
 
     override fun discoverPreparedFinal(): PreparedFinalStatusPublication? {
         val manifest = fetchManifest() ?: return null
@@ -194,10 +196,22 @@ class HttpFinalStatusPublicationSource(
         fetchManifest()?.entriesByUri?.mapValues { it.value.digestRow.statusType } ?: emptyMap()
 
     override fun fetchList(uri: String, digest: String): ByteArray? {
+        if (!digest.matches(Regex("[0-9a-f]{64}"))) return null
         val entry = fetchManifest()?.entriesByUri?.get(uri) ?: return null
         if (entry.digestRow.compactJwtSha256 != digest) return null
-        val path = entry.location.takeIf { it.startsWith("/") && '?' !in it && '#' !in it } ?: return null
-        return getBytes(path, profile.chainObjectMaximumBytes)?.takeIf { sha256Hex(it) == digest }
+        val candidatePaths = if (entry.location != null) {
+            listOf(entry.location)
+        } else {
+            val uriPath = runCatching { URI(uri).rawPath }.getOrNull()?.takeIf { it.startsWith("/") }
+            listOfNotNull("/final-publication/v1/$runId/objects/$digest.jwt", uriPath).distinct()
+        }
+        for (path in candidatePaths) {
+            if (!path.startsWith("/") || '?' in path || '#' in path) continue
+            val bytes = getBytes(path, profile.chainObjectMaximumBytes)
+                ?.takeIf { sha256Hex(it) == digest }
+            if (bytes != null) return bytes
+        }
+        return null
     }
 
     override fun fetchPidSnapshot(digest: String): ByteArray? {
@@ -216,12 +230,20 @@ class HttpFinalStatusPublicationSource(
         fetchManifest()?.priorPidHead ?: fetchLivePriorPidHead()
 
     private fun fetchManifest(): ParsedFinalManifest? {
+        cachedManifest?.let { return it }
         val bytes = getBytes(manifestPath, MAX_MANIFEST_BYTES) ?: return null
-        return runCatching { parseFinalManifest(bytes, profile, runId, requireFileLocations = false) }.getOrNull()
+        val parsed = runCatching { parseFinalManifest(bytes, profile, runId, requireFileLocations = false) }.getOrNull()
+            ?: return null
+        cachedManifest = parsed
+        return parsed
     }
 
     private fun fetchLivePriorPidHead(): PriorPidSnapshotHead? {
-        val bytes = getBytes("/pid-pair-snapshot/v1/$runId/current.jws", profile.chainObjectMaximumBytes) ?: return null
+        val bytes = getBytes(
+            "/pid-pair-snapshot/v1/$runId/current.jws",
+            profile.chainObjectMaximumBytes,
+            accept = PID_SNAPSHOT_MEDIA_TYPE,
+        ) ?: return null
         return runCatching {
             val parts = bytes.toString(Charsets.US_ASCII).split('.')
             require(parts.size == 3)
@@ -232,9 +254,11 @@ class HttpFinalStatusPublicationSource(
         }.getOrNull()
     }
 
-    private fun getBytes(path: String, maxBytes: Int): ByteArray? {
+    private fun getBytes(path: String, maxBytes: Int, accept: String? = null): ByteArray? {
         val target = resolveSameOrigin(baseUri, path) ?: return null
-        val request = HttpRequest.newBuilder(target).GET().timeout(requestTimeout).build()
+        val builder = HttpRequest.newBuilder(target).GET().timeout(requestTimeout)
+        if (accept != null) builder.header("Accept", accept)
+        val request = builder.build()
         val response = runCatching { httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream()) }.getOrNull()
             ?: return null
         if (response.statusCode() != 200) {
@@ -244,6 +268,8 @@ class HttpFinalStatusPublicationSource(
         return response.body().readBounded(maxBytes)
     }
 }
+
+private const val PID_SNAPSHOT_MEDIA_TYPE = "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"
 
 private const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
@@ -322,7 +348,10 @@ private fun parseFinalManifest(
         val digestRow = FinalStatusListDigest(statusType, listUri, digest)
         val location = row["path"]?.takeIf(JsonNode::isString)?.asString()
             ?: if (requireFileLocations) error("missing list file path")
-            else URI(listUri).rawPath.also { require(it.startsWith("/")) }
+            else null
+        if (location != null && !requireFileLocations) {
+            require(location.startsWith("/") && '?' !in location && '#' !in location)
+        }
         val layoutNode = row["layout"] as? ObjectNode ?: error("missing per-index layout")
         val layout = parseLayout(layoutNode)
         require(entries.put(listUri, ParsedManifestEntry(digestRow, location, layout)) == null)
@@ -337,7 +366,11 @@ private fun parseLayout(node: ObjectNode): FrozenFinalListLayout {
     val allowed = setOf("assigned_indices", "decoy_valid_indices", "decoy_invalid_indices", "decoy_suspended_indices")
     require(node.propertyNames().toSet().all { it in allowed })
     fun indexSet(name: String, required: Boolean = true): Set<Int> {
-        val array = node[name] as? ArrayNode ?: if (required) error("missing $name") else return emptySet()
+        val raw = node[name]
+        if (raw == null) {
+            if (required) error("missing $name") else return emptySet()
+        }
+        val array = raw as? ArrayNode ?: error("invalid $name")
         val result = HashSet<Int>(array.size())
         for (entry in array) {
             require(entry.isIntegralNumber && entry.canConvertToInt())
@@ -346,12 +379,38 @@ private fun parseLayout(node: ObjectNode): FrozenFinalListLayout {
         }
         return result
     }
+    val decoyValid = indexSet("decoy_valid_indices", required = false)
+    require(decoyValid.isEmpty())
     return FrozenFinalListLayout(
         assignedIndices = indexSet("assigned_indices"),
-        decoyValidIndices = indexSet("decoy_valid_indices"),
+        decoyValidIndices = decoyValid,
         decoyInvalidIndices = indexSet("decoy_invalid_indices"),
         decoySuspendedIndices = indexSet("decoy_suspended_indices", required = false),
     )
+}
+
+internal fun requireFinalTeardownBinding(binding: ObjectNode, context: RunContext): List<FinalStatusListDigest> {
+    val digestPattern = Regex("^[0-9a-f]{64}$")
+    if (binding.propertyNames().toSet() != setOf("teardown_at", "final_pid_status_snapshot_digest",
+            "final_status_list_digests", "final_trusted_time_anchor_digest") ||
+        binding.instant("teardown_at") != context.teardown ||
+        !binding.text("final_pid_status_snapshot_digest").matches(digestPattern) ||
+        !binding.text("final_trusted_time_anchor_digest").matches(digestPattern)) {
+        throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    }
+    val rows = binding["final_status_list_digests"] as? ArrayNode
+        ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    try {
+        return rows.toList().map { value ->
+            val row = value as? ObjectNode ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            if (row.propertyNames().toSet() != setOf("status_type", "list_uri", "compact_jwt_sha256")) {
+                throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            }
+            FinalStatusListDigest(row.text("status_type"), row.text("list_uri"), row.text("compact_jwt_sha256"))
+        }.also { FinalStatusListDigest.requireComplete(it, context.runId) }
+    } catch (failure: IllegalArgumentException) {
+        throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+    }
 }
 
 private fun ObjectNode.integer(name: String): Long? =

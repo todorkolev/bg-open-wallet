@@ -333,6 +333,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
     }
 
     private let plannedTeardown: Date?
+    private let trustedTime: (@Sendable () -> Date?)?
 
     private var storedMembership: MembershipState?
     private var membershipStageNeedsSave = false
@@ -363,6 +364,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
                 poaIssuerTrust: LivePoaIssuerTrust? = nil,
                 poaHardwareAttester: (any LiveHolderHardwareAttester)? = nil,
                 plannedTeardown: Date? = nil,
+                trustedTime: (@Sendable () -> Date?)? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.domains = domains
@@ -374,7 +376,8 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         self.poaTransport = poaTransport
         self.poaIssuerTrust = poaIssuerTrust
         self.poaHardwareAttester = poaHardwareAttester
-        self.plannedTeardown = plannedTeardown ?? poaIssuerTrust?.plannedTeardown
+        self.plannedTeardown = plannedTeardown ?? poaIssuerTrust?.plannedTeardown ?? pidSigningHistory?.plannedTeardown
+        self.trustedTime = trustedTime
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
         self.activationStore = activationStore
@@ -850,10 +853,13 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
             else { throw LiveWalletError.unexpectedResponse }
             let now = clock()
             guard now < proofs.accessTokenExpiresAt else { throw WalletIssue.requestExpired }
+            // DEC-022: deferred membership transaction/polling lifetime is capped at 15 minutes (900s).
+            let cappedExpiresAt = min(proofs.accessTokenExpiresAt, now.addingTimeInterval(900))
+            guard now < cappedExpiresAt else { throw WalletIssue.requestExpired }
             let interval = try Self.pollInterval(fields)
-            let poll = MembershipPoll(authorizationReference: authorization, expiresAt: proofs.accessTokenExpiresAt,
+            let poll = MembershipPoll(authorizationReference: authorization, expiresAt: cappedExpiresAt,
                                       interval: interval, nextPollAt: min(now.addingTimeInterval(TimeInterval(interval)),
-                                                                          proofs.accessTokenExpiresAt))
+                                                                          cappedExpiresAt))
             let pending = PendingMembership(reference: reference, issuer: issuer, mode: mode,
                                             holderKeys: holderKeys, catalogueReference: snapshot.checkpoint.digest, phase: .awaiting(poll))
             try await membership.bindDeferred(reference: reference, authorizationReference: authorization)
@@ -912,6 +918,7 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
 
     private func pollMembership(_ pending: PendingMembership, poll: MembershipPoll,
                                 authorizer: any LiveMembershipAuthorizer, epoch: Int) async throws -> MembershipProgress {
+        guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
         if clock() < poll.nextPollAt { return pending.progress }
 
         _ = try await refreshCatalogue()
@@ -1015,7 +1022,11 @@ public actor LiveWalletHTTPGateway: WalletFlowGateway {
         }
         let now = clock()
         let membershipRunID = try? await credentialAuthorizer?.runID()
-        let effectiveTeardown = plannedTeardown ?? poaIssuerTrust?.plannedTeardown
+        let effectiveTeardown = plannedTeardown ?? poaIssuerTrust?.plannedTeardown ?? pidSigningHistory?.plannedTeardown ?? (authorizer as? LiveFullMembershipAuthorizer)?.plannedTeardown
+        if authorizer is LiveFullMembershipAuthorizer, effectiveTeardown == nil {
+            try setPendingMembership(nil)
+            throw LiveWalletError.trustRequired
+        }
         var earliestIssuedAt: Date?
         var earliestExpires: Date?
         do {
@@ -1460,6 +1471,8 @@ extension LiveWalletHTTPGateway {
             lane, authorization: authorizer, keys: credentialKeys, pool: pidBatchPool,
             grant: persisted, pidIssuer: domains.issuerIdentifier("pid"), attestationIssuer: domains.issuerIdentifier("attest"),
             statusOrigin: pidStatusOrigin, trust: trust, clock: clock,
+            trustedTime: trustedTime,
+            plannedTeardown: plannedTeardown,
             refreshCRL: { targetRun in
                 try await self.refreshPoaDocumentSignerCRL(trust: trust, run: targetRun)
             }
@@ -1734,12 +1747,19 @@ extension LiveWalletHTTPGateway {
     private func autoBootstrapProofOfAgeAfterPIDActivation(issuanceID: String) async {
         guard let authorizer = credentialAuthorizer as? LiveWalletCredentialAuthorizer else { return }
         guard let grant = try? await authorizer.replenishmentGrant(issuanceID: issuanceID) else { return }
-        _ = try? await armInitialPoaBootstrap(authorization: authorizer, grant: grant, clock: clock, armOfflineSlot: false)
+        let scheduleClock: @Sendable () -> Date
+        if let trustedTime {
+            guard let accepted = trustedTime() else { return }
+            scheduleClock = { trustedTime() ?? accepted }
+        } else {
+            scheduleClock = clock
+        }
+        _ = try? await armInitialPoaBootstrap(authorization: authorizer, grant: grant, clock: scheduleClock, armOfflineSlot: false)
         guard (proofOfAge != nil || poaTransport != nil), poaIssuerTrust != nil else { return }
         do {
             _ = try await issueAgeLocked()
         } catch {
-            _ = try? await armInitialPoaBootstrap(authorization: authorizer, grant: grant, clock: clock, armOfflineSlot: true)
+            _ = try? await armInitialPoaBootstrap(authorization: authorizer, grant: grant, clock: scheduleClock, armOfflineSlot: true)
         }
     }
 

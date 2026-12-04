@@ -45,7 +45,10 @@ data class StatusRuntimeInputs(
     val finalCoverage: (() -> Map<String, TombstoneCoverage>)? = null,
     val pidSnapshotGenesis: PidSnapshotGenesis? = null,
     val finalTrustCommitted: (String?, List<FinalStatusListDigest>) -> Boolean = { _, _ -> false },
-)
+    val statusRootNotAfter: Instant = plannedTeardown.plus(Duration.ofDays(31)),
+) {
+    val statusReferenceExpiry: Instant get() = minOf(plannedTeardown.plus(Duration.ofDays(31)), statusRootNotAfter)
+}
 
 @SpringBootApplication(proxyBeanMethods = false)
 @EnableScheduling
@@ -89,6 +92,7 @@ class StatusServiceConfiguration {
         inputs.pidSnapshotGenesis?.install(chain, inputs.objectStore)
         val now = inputs.clock.instant()
         if (!now.isBefore(inputs.runStart) && now.isBefore(inputs.plannedTeardown) && seal.isOpen()) {
+            heartbeat.ensureGenesisPoaList(inputs.runStart)
             heartbeat.publishGenesisIfAbsent(now)
         }
     }
@@ -132,6 +136,8 @@ class StatusServiceConfiguration {
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
         .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/objects/{digest}.jws"), handler::preparedPidSnapshot)
+        .andRoute(GET("/final-publication/v1/{run_id}/manifest.json"), handler::finalPublicationManifest)
+        .andRoute(GET("/final-publication/v1/{run_id}/objects/{digest}.jwt"), handler::finalPublicationObject)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/successors-after/{after_sequence}/through/{target_head_sequence}.json"), handler::successorsPage)
         .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, PidStatusLane.MDOC) }

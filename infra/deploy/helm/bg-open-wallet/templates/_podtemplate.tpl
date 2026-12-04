@@ -18,7 +18,7 @@ Usage: include "bg-open-wallet.podTemplate" (dict "root" $ "serviceName" $name "
 {{- if and (hasKey $svc "statefulSet") (not (kindIs "bool" $svc.statefulSet)) -}}
 {{- fail (printf "Service %s statefulSet must be a boolean (got %v)" $serviceName $svc.statefulSet) -}}
 {{- end -}}
-{{- if and (ne $serviceName "ops-keys") (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- if and (not (has $serviceName (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots) -}}
 {{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $serviceName) -}}
 {{- end -}}
 {{- $hasMetrics := and (hasKey $svc "metricsPort") (not (kindIs "invalid" $svc.metricsPort)) -}}
@@ -231,6 +231,15 @@ spec:
           mountPath: /etc/bgow/tls
           readOnly: true
         {{- end }}
+        {{- if and $svc.archivePvc $svc.archivePvc.enabled }}
+        {{- $archiveRoot := $svc.archivePvc.mountPath | trimSuffix "/" }}
+        {{- range $archiveFile := ($svc.archivePvc.files | default list) }}
+        - name: trust-archive
+          mountPath: {{ printf "%s/%s" $archiveRoot $archiveFile | quote }}
+          subPath: {{ $archiveFile | quote }}
+          readOnly: true
+        {{- end }}
+        {{- end }}
         {{- $prodTemplate := eq (include "bg-open-wallet.environment" $g.environment) "production" }}
         {{- $protectedMounts := list }}
         {{- if and $prodTemplate (has $serviceName (list "witness-service" "transparency-service" "rp-registry")) }}
@@ -291,6 +300,12 @@ spec:
       secret:
         secretName: {{ include "bg-open-wallet.tlsSecretName" (dict "root" $root "serviceName" $serviceName) | quote }}
         defaultMode: 288 # 0440
+    {{- end }}
+    {{- if and $svc.archivePvc $svc.archivePvc.enabled }}
+    - name: trust-archive
+      persistentVolumeClaim:
+        claimName: {{ tpl $svc.archivePvc.claimName $root | quote }}
+        readOnly: true
     {{- end }}
     {{- $seenSecretVolumes := dict }}
     {{- range $mount := ($svc.secretMounts | default list) }}

@@ -151,6 +151,7 @@ class PidProviderApplication {
         }
         val minimumAssurance = PidKeyAssurance.configured(environment["BGOW_PID_MIN_KEY_ASSURANCE"])
         val source = configuredPidSource(environment, runId, clock, nationalSource)
+        val pidNonceCallback = configuredPidNonceCallback(environment)
         return PidIssuanceService(runId, walletRoot, source, mdocIssuer, sdJwtIssuer, receiptKey, clock, store,
             attestationProfile, poaGrantKey = poaGrantKey, poaTokenKey = poaAccessTokenKey,
             walletCleanup = VerifiedWalletCleanup(cleanupAuthority, clock::instant, cleanupCounterpart),
@@ -163,7 +164,8 @@ class PidProviderApplication {
             issuerNonceTokens = issuerNonceTokens, publicOrigin = publicOrigin, minimumKeyAssurance = minimumAssurance,
             standaloneMobileEnabled = standaloneMobileEnabled,
             standaloneMinimumKeyAssurance = environment["BGOW_PID_MIN_KEY_ASSURANCE"]?.let { minimumAssurance }
-                ?: PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]))
+                ?: PidKeyAssurance.configured(environment["BGOW_PID_STANDALONE_MINIMUM_KEY_ASSURANCE"]),
+            pidNonceCallback = pidNonceCallback)
     }
 
     @Bean
@@ -202,6 +204,13 @@ class PidProviderApplication {
     fun migrations(): Flyway = Flyway.configure().dataSource(required("BGOW_PID_JDBC_URL"), required("BGOW_PID_DATABASE_USER"),
         required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration")
         .javaMigrations(V6__Encrypt_pid_sagas(sagaCipher())).load()
+
+    private fun configuredPidNonceCallback(environment: Map<String, String>): IssuerNonceCallback? {
+        val callback = environment["BGOW_WP_INTERNAL_BASE_URL"]?.takeIf(String::isNotBlank) ?: return null
+        val secretRaw = environment["BGOW_WP_ISSUER_CALLBACK_SECRET"]?.takeIf(String::isNotBlank)
+            ?: error("required environment variable is missing: BGOW_WP_ISSUER_CALLBACK_SECRET")
+        return IssuerNonceCallback(callback, Base64.getUrlDecoder().decode(secretRaw))
+    }
 
     private fun configuredIssuerNonceTokens(environment: Map<String, String>): IssuerNonceTokens? {
         val prefix = "BGOW_PID_NONCE_SIGNER"

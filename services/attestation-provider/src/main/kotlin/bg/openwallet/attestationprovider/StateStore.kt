@@ -12,6 +12,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
@@ -195,12 +196,25 @@ internal data class BatchRecord(
 ) {
     val deliveredAt: Instant? get() = delivery.confirmedAt
     val deliveryInitiatedAt: Instant? get() = delivery.initiatedAt
+    val storageKey: String get() = grantJti.ifEmpty { "gen:$generationId" }
+    val hasReplayMarkers: Boolean get() = grantJti.isNotEmpty() || nonce.isNotEmpty() || requestDigest.isNotEmpty()
 
     fun copySafe(): BatchRecord = copy(credentials = credentials.map { ExactBytes(it.bytes()) }, response = ExactBytes(response.bytes()),
         association = association.copy(references = association.references.toList()))
 
     /** Exhausts the replay allowance and drops raw credential/response bytes; older readers decode the empty body. */
     fun withoutRawMaterial(): BatchRecord = copy(replayed = true, credentials = emptyList(), response = ExactBytes(ByteArray(0)))
+
+    /** Purges consumed grant replay/idempotency markers once the 24-hour retention ceiling elapses. */
+    fun withoutReplayMarkers(): BatchRecord = withoutRawMaterial().copy(grantJti = "", nonce = "", requestDigest = "")
+
+    fun replayMarkerDeadline(): Instant? = when (phase) {
+        BatchPhase.COMMITTED -> committedAt?.plus(GRANT_REPLAY_RETENTION)
+        BatchPhase.TERMINAL -> (committedAt ?: grantExpiresAt).plus(GRANT_REPLAY_RETENTION)
+        BatchPhase.PREPARED, BatchPhase.ASSOCIATED -> null
+    }
+
+    fun isReplayMarkerExpired(now: Instant): Boolean = replayMarkerDeadline()?.let { !now.isBefore(it) } == true
 
     /** The digest-only residue kept after planned teardown. */
     fun toTeardownTombstone(): TeardownTombstone = TeardownTombstone(
@@ -279,6 +293,9 @@ private const val MAX_LIVE_NONCES = 4096
 internal const val MAX_LIVE_NONCES_PER_SOURCE = 64
 private const val MAX_DPOP_REPLAY = 4096
 private const val RETAINED_NONCE_FACTOR = 4
+internal val GRANT_REPLAY_RETENTION: Duration = Duration.ofHours(24)
+
+internal fun BatchRecord.preCommitDeadline(): Instant = minOf(grantExpiresAt, proofExpiresAt)
 
 internal fun BatchRecord.recoveryDeadline(): Instant = minOf(
     checkNotNull(committedAt).truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(120),
@@ -333,10 +350,18 @@ internal class AttestationStateStore(
         withLockedState(beforeReload = ::sweepStagingFiles) {
             val now = clock.instant()
             val live = nonces.filterValues { now.isBefore(it.expiresAt) }
-            if (live.size != nonces.size) guarded(JournalWrite.ERASURE) {
-                persistUnlocked(nonceRows = live.values)
+            val stagedBatches = purgeExpiredReplayMarkersStaged(now)
+            if (live.size != nonces.size || stagedBatches != null) guarded(JournalWrite.ERASURE) {
+                persistUnlocked(
+                    nonceRows = live.values,
+                    batchRowsMap = stagedBatches ?: batches,
+                )
                 nonces.clear()
                 nonces.putAll(live)
+                if (stagedBatches != null) {
+                    batches.clear()
+                    batches.putAll(stagedBatches)
+                }
             }
         }
     }
@@ -528,7 +553,10 @@ internal class AttestationStateStore(
         extendedTokenUses.putAll(tokens)
     }
 
-    @Synchronized fun findByGrant(jti: String): BatchRecord? = withLockedState { batches[jti]?.copySafe() }
+    @Synchronized fun findByGrant(jti: String): BatchRecord? = withLockedState {
+        if (jti.isEmpty()) return@withLockedState null
+        batches[jti]?.takeUnless { it.isReplayMarkerExpired(clock.instant()) }?.copySafe()
+    }
 
     @Synchronized fun findByGenerationId(generationId: Long): BatchRecord? = withLockedState {
         batches.values.singleOrNull { it.generationId == generationId }?.copySafe()
@@ -558,17 +586,18 @@ internal class AttestationStateStore(
         batches.values.filter { record ->
             (dpopJkt == null || record.dpopJkt == dpopJkt) &&
                 (record.phase == BatchPhase.PREPARED || record.phase == BatchPhase.ASSOCIATED) &&
-                !now.isBefore(record.grantExpiresAt)
+                !now.isBefore(record.preCommitDeadline())
         }.map(BatchRecord::copySafe)
     }
 
     @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = mutate(JournalWrite.SETTLEMENT, reuseLoaded = true) {
+        purgeExpiredReplayMarkersUnlocked(now)
         purgeRawUnlocked { it.phase == BatchPhase.COMMITTED && now >= it.recoveryDeadline() && !isUnclaimed(it) }
         batches.values.mapNotNull { record ->
             if (record.retiredAt != null) return@mapNotNull null
             val unclaimed = when (record.phase) {
                 BatchPhase.PREPARED, BatchPhase.ASSOCIATED ->
-                    if (now >= record.grantExpiresAt) true else return@mapNotNull null
+                    if (!now.isBefore(record.preCommitDeadline())) true else return@mapNotNull null
                 BatchPhase.COMMITTED -> when {
                     record.cutoverAt?.plusSeconds(120)?.let { now >= it } == true -> false
                     now >= record.recoveryDeadline() && isUnclaimed(record) -> true
@@ -578,6 +607,10 @@ internal class AttestationStateStore(
             }
             RetirementCandidate(record.copySafe(), unclaimed)
         }
+    }
+
+    @Synchronized fun purgeExpiredReplayMarkers(now: Instant = clock.instant()): Int = mutate(JournalWrite.ERASURE, reuseLoaded = true) {
+        purgeExpiredReplayMarkersUnlocked(now)
     }
 
     private fun isUnclaimed(record: BatchRecord): Boolean {
@@ -607,7 +640,8 @@ internal class AttestationStateStore(
         epochId: String? = null,
     ): BeginAllocationResult = mutate {
         if (epochId != null) requireEpochOpen(checkNotNull(intent.dpopJkt), epochId)
-        batches[intent.grantJti]?.let { existingBatch ->
+        purgeExpiredReplayMarkersUnlocked(now)
+        batches[intent.grantJti]?.takeUnless { it.isReplayMarkerExpired(now) }?.let { existingBatch ->
             return@mutate BeginAllocationResult.ExistingBatch(existingBatch.copySafe())
         }
         val existing = allocationIntents[intent.grantJti]
@@ -747,15 +781,15 @@ internal class AttestationStateStore(
         familyRestartStates.remove(record.dpopJkt)
     }
 
-    @Synchronized fun terminalIfUnclaimed(jti: String, expectedPhase: BatchPhase): Boolean = mutate(JournalWrite.SETTLEMENT) {
-        val record = batches[jti] ?: return@mutate false
+    @Synchronized fun terminalIfUnclaimed(generationId: Long, expectedPhase: BatchPhase): Boolean = mutate(JournalWrite.SETTLEMENT) {
+        val record = batches.values.singleOrNull { it.generationId == generationId } ?: return@mutate false
         if (record.phase != expectedPhase || record.retiredAt != null || !isUnclaimed(record)) {
             return@mutate false
         }
         val purged = record.withoutRawMaterial().copy(phase = BatchPhase.TERMINAL)
-        val stagedBatches = LinkedHashMap(batches).apply { put(jti, purged) }
+        val stagedBatches = LinkedHashMap(batches).apply { put(record.storageKey, purged) }
         persistUnlocked(batchRowsMap = stagedBatches)
-        batches[jti] = purged
+        batches[record.storageKey] = purged
         true
     }
 
@@ -797,6 +831,30 @@ internal class AttestationStateStore(
         tombstones.clear()
         tombstones.putAll(erased)
         teardownErased = true
+    }
+
+    private fun purgeExpiredReplayMarkersStaged(now: Instant): LinkedHashMap<String, BatchRecord>? {
+        var changed = false
+        val staged = LinkedHashMap<String, BatchRecord>(batches.size)
+        for ((key, record) in batches) {
+            if (record.hasReplayMarkers && record.isReplayMarkerExpired(now)) {
+                val purged = record.withoutReplayMarkers()
+                staged[purged.storageKey] = purged
+                changed = true
+            } else {
+                staged[key] = record
+            }
+        }
+        return if (changed) staged else null
+    }
+
+    private fun purgeExpiredReplayMarkersUnlocked(now: Instant): Int {
+        val staged = purgeExpiredReplayMarkersStaged(now) ?: return 0
+        val count = batches.values.count { it.hasReplayMarkers && it.isReplayMarkerExpired(now) }
+        persistUnlocked(batchRowsMap = staged)
+        batches.clear()
+        batches.putAll(staged)
+        return count
     }
 
     private fun purgeRawUnlocked(shouldPurge: (BatchRecord) -> Boolean) {
@@ -849,17 +907,17 @@ internal class AttestationStateStore(
             return@mutate
         }
         val updated = record.copy(cutoverAt = now)
-        val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
+        val stagedBatches = LinkedHashMap(batches).apply { put(record.storageKey, updated) }
         persistUnlocked(batchRowsMap = stagedBatches)
-        batches[record.grantJti] = updated
+        batches[record.storageKey] = updated
     }
 
     @Synchronized fun markRetired(generationId: Long, at: Instant) = mutate(JournalWrite.SETTLEMENT) {
         val record = batches.values.singleOrNull { it.generationId == generationId } ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val updated = record.copy(retiredAt = at)
-        val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
+        val stagedBatches = LinkedHashMap(batches).apply { put(record.storageKey, updated) }
         persistUnlocked(batchRowsMap = stagedBatches)
-        batches[record.grantJti] = updated
+        batches[record.storageKey] = updated
     }
 
     @Synchronized fun committedGenerations(): List<BatchRecord> = withLockedState {
@@ -1096,7 +1154,7 @@ internal class AttestationStateStore(
                         generationId = row["generation_id"].asLong(),
                         phase = phase,
                         bindingDigest = row["binding_digest"].asString(),
-                        requestDigest = row["request_digest"].asString(),
+                        requestDigest = text(row, "request_digest") ?: "",
                         statusEvidenceDigest = text(row, "status_evidence_digest"),
                         committedAt = time(row, "committed_at"),
                         cutoverAt = time(row, "cutover_at"),
@@ -1123,10 +1181,10 @@ internal class AttestationStateStore(
                     rawResponse.isEmpty() && (phase == BatchPhase.TERMINAL || replayed) -> ExactBytes(ByteArray(0))
                     else -> ExactBytes(decodeBase64Url(rawResponse))
                 }
-                val record = BatchRecord(row["binding_digest"].asString(), row["request_digest"].asString(), row["grant_jti"].asString(),
+                val record = BatchRecord(row["binding_digest"].asString(), text(row, "request_digest") ?: "", text(row, "grant_jti") ?: "",
                     requiredTime(row, "grant_expires_at"), row["access_token_jti"].asString(),
                     requiredTime(row, "access_token_expires_at"), row["epoch_id"].asString(),
-                    row["wia_digest"].asString(), row["ka_digest"].asString(), row["nonce"].asString(),
+                    row["wia_digest"].asString(), row["ka_digest"].asString(), text(row, "nonce") ?: "",
                     requiredTime(row, "nonce_expires_at"), requiredTime(row, "proof_expires_at"), row["dpop_jkt"].asString(), association,
                     row["generation_id"].asLong(), (0 until row["credentials"].size()).map { ExactBytes(decodeBase64Url(row["credentials"][it].asString())) },
                     response, phase,
@@ -1138,7 +1196,7 @@ internal class AttestationStateStore(
                         initiatedAt = time(row, "delivery_initiated_at"),
                         confirmedAt = time(row, "delivered_at"),
                     ))
-                loadedBatches[record.grantJti] = record
+                loadedBatches[record.storageKey] = record
             }
         }
         nonces.clear(); nonces.putAll(loadedNonces)
@@ -1259,13 +1317,16 @@ internal class AttestationStateStore(
                 .putCeilingInstant("cutover_at", record.cutoverAt).put("dpop_jkt", record.dpopJkt).put("generation_id", record.generationId)
                 .putInstant("access_token_expires_at", record.accessTokenExpiresAt).put("access_token_jti", record.accessTokenJti)
                 .put("epoch_id", record.epochId)
-                .putInstant("grant_expires_at", record.grantExpiresAt).put("grant_jti", record.grantJti).put("ka_digest", record.kaDigest)
-                .put("nonce", record.nonce).putInstant("nonce_expires_at", record.nonceExpiresAt).put("phase", record.phase.name)
-                .putInstant("proof_expires_at", record.proofExpiresAt).put("replayed", record.replayed).put("request_digest", record.requestDigest)
+                .putInstant("grant_expires_at", record.grantExpiresAt).put("ka_digest", record.kaDigest)
+                .putInstant("nonce_expires_at", record.nonceExpiresAt).put("phase", record.phase.name)
+                .putInstant("proof_expires_at", record.proofExpiresAt).put("replayed", record.replayed)
                 .put("response", B64.encodeToString(record.response.bytes())).putInstant("retired_at", record.retiredAt)
                 .put("retirement_receipt", record.retirementReceipt).put("status_evidence_digest", record.statusEvidenceDigest)
                 .put("wia_digest", record.wiaDigest).set("association", association)
                 .set("credentials", JSON.createArrayNode().also { a -> record.credentials.forEach { a.add(B64.encodeToString(it.bytes())) } })
+            if (record.grantJti.isNotEmpty()) batchNode.put("grant_jti", record.grantJti)
+            if (record.nonce.isNotEmpty()) batchNode.put("nonce", record.nonce)
+            if (record.requestDigest.isNotEmpty()) batchNode.put("request_digest", record.requestDigest)
             batchNode.putDelivery(record.delivery)
             record.priorGenerationId?.let { batchNode.put("prior_generation_id", it) }
             batchRows.add(batchNode)

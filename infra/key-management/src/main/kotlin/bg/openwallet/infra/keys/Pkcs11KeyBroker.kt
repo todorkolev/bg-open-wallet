@@ -81,8 +81,10 @@ private class KeyLife(
     val keyClass: KeyClass,
     val createdAt: Instant,
     val expiresAt: Instant,
+    val versionId: String? = null,
 ) {
     @Volatile var end: KeyLifeEnd? = null
+    @Volatile var revoked: Boolean = false
 }
 
 /** The restricted bootstrap endpoint creates the CA history before normal-mode admission. */
@@ -265,19 +267,33 @@ class Pkcs11KeyBroker(
 
     private fun persistLife(life: KeyLife) = persistHistory(
         lifecycleStateDir.resolve(keyIdDigestHex(life.keyId) + ".state"),
-        listOf("BGOW-LIFECYCLE-1", life.keyId, life.keyClass.name, life.createdAt.toString(),
-            life.expiresAt.toString(), life.end?.name ?: "CURRENT"),
+        listOf(
+            "BGOW-LIFECYCLE-2",
+            life.keyId,
+            life.keyClass.name,
+            life.createdAt.toString(),
+            life.expiresAt.toString(),
+            life.end?.name ?: if (life.revoked) KeyStatus.REVOKED.name else KeyStatus.CURRENT.name,
+            life.versionId ?: "-",
+        ),
         "life-",
     )
 
     private fun loadLives() {
         try {
             ensureOwnerDirectory(lifecycleStateDir)
+            val now = lifecycleNow()
+            fun objectAbsent(objectId: String): Boolean =
+                try { token.requireAbsent(objectId); true } catch (_: SecurityException) { false }
             Files.newDirectoryStream(lifecycleStateDir, "*.state").use { entries ->
                 for (target in entries) {
                     requireSafeStateFile(target, 4096)
                     val lines = Files.readAllLines(target, Charsets.UTF_8)
-                    if (lines.size != 6 || lines[0] != "BGOW-LIFECYCLE-1") error("unknown lifecycle record version")
+                    val versionId = when {
+                        lines.size == 7 && lines[0] == "BGOW-LIFECYCLE-2" -> lines[6].takeIf { it != "-" }
+                        lines.size == 6 && lines[0] == "BGOW-LIFECYCLE-1" -> null
+                        else -> error("unknown lifecycle record version")
+                    }
                     val keyId = lines[1]
                     val pattern = catalogue.pattern(keyId)
                     if (pattern == null || pattern.domains != setOf(domain) || pattern.keyClass.name != lines[2] ||
@@ -285,21 +301,40 @@ class Pkcs11KeyBroker(
                         target.fileName.toString() != keyIdDigestHex(keyId) + ".state") {
                         error("lifecycle record binding mismatch")
                     }
+                    if (versionId != null) {
+                        val suffix = versionId.removePrefix("$keyId.")
+                        if (suffix == versionId || !suffix.matches(Regex("[A-Za-z0-9_-]{22}"))) {
+                            error("lifecycle record version mismatch")
+                        }
+                    }
                     val created = Instant.parse(lines[3])
                     val expires = Instant.parse(lines[4])
                     if (expires != created.plus(pattern.lifetime())) error("lifecycle record expiry is not the catalogue lifetime")
-                    val life = KeyLife(keyId, pattern.keyClass, created, expires)
-                    life.end = when (lines[5]) {
-                        "CURRENT" -> null
-                        KeyLifeEnd.DESTROYED.name -> KeyLifeEnd.DESTROYED
-                        KeyLifeEnd.EXPIRED.name -> KeyLifeEnd.EXPIRED
+                    val life = KeyLife(keyId, pattern.keyClass, created, expires, versionId)
+                    when (lines[5]) {
+                        KeyStatus.CURRENT.name -> life.end = null
+                        KeyStatus.REVOKED.name -> { life.end = null; life.revoked = true }
+                        KeyLifeEnd.DESTROYED.name -> life.end = KeyLifeEnd.DESTROYED
+                        KeyLifeEnd.EXPIRED.name -> life.end = KeyLifeEnd.EXPIRED
                         else -> error("invalid lifecycle status")
                     }
                     if (lives.putIfAbsent(keyId, life) != null) error("duplicate lifecycle record")
-                    if (life.end == null) pending += keyId
+                    if (life.end == null) {
+                        pending += keyId
+                        if (pattern.keyClass == KeyClass.PER_RECORD_AEAD_AES256 &&
+                            versionId != null &&
+                            now.isBefore(expires) &&
+                            !objectAbsent(keyId)) {
+                            token.loadExistingSecret(keyId, false)
+                            val definition = StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain)
+                            val status = if (life.revoked) KeyStatus.REVOKED else KeyStatus.CURRENT
+                            keys[keyId] = TokenKey(definition, versionId, byteArrayOf(), AtomicReference(status))
+                        }
+                    }
                 }
             }
-        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        } catch (failure: KeyBrokerRefusalException) { throw failure }
+        catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
     }
 
     private fun requireSafeStateFile(target: Path, maxBytes: Long) {
@@ -396,11 +431,14 @@ class Pkcs11KeyBroker(
             catch (failure: SecurityException) { refused(KeyBrokerRefusalReason.KEY_REUSE, failure) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             val created = lifecycleNow()
-            val life = KeyLife(definition.keyId, definition.keyClass, created, created.plus(pattern.lifetime()))
+            val recordVersionId = if (definition.keyClass == KeyClass.PER_RECORD_AEAD_AES256) {
+                "${definition.keyId}.${Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(random::nextBytes))}"
+            } else null
+            val life = KeyLife(definition.keyId, definition.keyClass, created, created.plus(pattern.lifetime()), recordVersionId)
             persistLife(life)
             lives[definition.keyId] = life
             pending += definition.keyId
-            val key = try { materialise(definition) } catch (failure: Exception) {
+            val key = try { materialise(definition, recordVersionId) } catch (failure: Exception) {
                 endLife(life, KeyLifeEnd.DESTROYED)
                 refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
             }
@@ -598,9 +636,7 @@ class Pkcs11KeyBroker(
                     val nextKey = TokenKey(definition,
                         state.nextVersionId() ?: refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED),
                         nextSpki, tokenObjectId = nextTrustObjectId).also { it.status.set(status) }
-                    if (status == KeyStatus.CURRENT &&
-                        state.phase().isFinal &&
-                        state.trustDestructionAuthorized()) {
+                    if (status == KeyStatus.CURRENT && state.trustDestructionAuthorized()) {
                         synchronized(nextKey) { destroyExpiredFinalSigner(nextKey) }
                     }
                     keys[definition.keyId] = nextKey
@@ -668,8 +704,12 @@ class Pkcs11KeyBroker(
             state.beginBootstrapSigning()
             val compact = try {
                 RunBootstrapJws.sign(payload, state.binding()) { message ->
-                    token.signP256("synthetic-run-bootstrap-signer", message)
+                    state.requireBootstrapSigningSecond()
+                    val sig = token.signP256("synthetic-run-bootstrap-signer", message)
+                    state.requireBootstrapSigningSecond()
+                    sig
                 }
+            } catch (failure: KeyBrokerRefusalException) { throw failure
             } catch (failure: Exception) { refused(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
             state.commitBootstrapJws(compact)
             return compact
@@ -683,6 +723,7 @@ class Pkcs11KeyBroker(
             ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         synchronized(signer) {
             state.beginBootstrapRetirement(compactJws)
+            state.requireBootstrapRetirementWindow()
             try { token.destroyPrivateRetainingPublic("synthetic-run-bootstrap-signer") }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             persistStatic(signer, KeyStatus.RETIRED_VALIDATION_ONLY)
@@ -751,6 +792,7 @@ class Pkcs11KeyBroker(
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             if (!MessageDigest.isEqual(nextSpki, state.nextPublicSpki()) ||
                 old.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
+            state.requireCutoverSecond()
             try { token.destroyPrivateRetainingPublic(old.tokenObjectId) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             persistStatic(old, KeyStatus.RETIRED_VALIDATION_ONLY)
@@ -1037,11 +1079,13 @@ class Pkcs11KeyBroker(
                                 refused(KeyBrokerRefusalReason.WRONG_OPERATION)
                             }
                         } else {
-                            requireOrdinaryKeyUse(key)
                             if (temporal != null && domain == "trusted-time") {
                                 try { temporal.validateOrdinaryTimeInput(input, key.versionId) }
                                 catch (failure: KeyBrokerRefusalException) { throw failure }
                                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+                                endedIfDue(key.definition.keyId)?.let { refused(endedRefusal(it)) }
+                            } else {
+                                requireOrdinaryKeyUse(key)
                             }
                             if (temporal != null && domain.endsWith("-status") && keyId == finalSignerForDomain(domain)) {
                                 try {
@@ -1072,6 +1116,7 @@ class Pkcs11KeyBroker(
         return withLiveKey(key) {
             if (key.definition.purpose != "WORKLOAD_X509_SVID_ISSUANCE" ||
                 key.definition.keyClass != KeyClass.SYNTHETIC_CA_P256) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            requireOrdinaryKeyUse(key)
             try { token.signP256Digest(CA_KEY, digest.clone()) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         }
@@ -1124,8 +1169,12 @@ class Pkcs11KeyBroker(
     }
 
     override fun requireSignAuthorised(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) {
-        val key = if (domain == "trust" && keyId == "trust-projection-signer" && temporal != null) {
-            (keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)).also { checkKeyAccess(svid, it, purpose, domain) }
+        val key = if ((domain == "trust" && keyId == "trust-projection-signer" ||
+                domain == "trusted-time" && keyId == "trusted-time-signer") && temporal != null) {
+            (keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)).also {
+                checkKeyAccess(svid, it, purpose, domain)
+                if (domain == "trusted-time") temporal.requireVerifiedRun()
+            }
         } else authorised(svid, keyId, purpose, domain)
         if (key.definition.keyClass !in setOf(
                 KeyClass.ONLINE_SIGNER_P256,
@@ -1540,8 +1589,14 @@ class Pkcs11KeyBroker(
                 return true
             }
             return synchronized(lifeLock) {
-                if (lives[keyId]?.end != null) return@synchronized false
-                key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
+                val life = lives[keyId]
+                if (life?.end != null) return@synchronized false
+                val changed = key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
+                if (changed && life != null) {
+                    life.revoked = true
+                    persistLife(life)
+                }
+                changed
             }
         }
     }
@@ -1609,7 +1664,7 @@ class Pkcs11KeyBroker(
     private fun hasFinalRetention(key: TokenKey): Boolean =
         temporal != null && key.definition.keyId == finalSignerForDomain(domain) &&
             (domain != "trust" || key.tokenObjectId == nextTrustObjectId &&
-                temporal.phase().isFinal)
+                temporal.phase().isPostCutover)
 
     /** Caller holds the key monitor. The durable decision authorizes interrupted erasure recovery. */
     private fun destroyExpiredFinalSigner(key: TokenKey): Boolean {
@@ -1625,7 +1680,13 @@ class Pkcs11KeyBroker(
         endedIfDue(keyId)
         return existingEnvelope(keyId)?.current?.key?.status?.get()
             ?: keys[keyId]?.status?.get()
-            ?: KeyStatus.DESTROYED.takeIf { lives[keyId]?.end != null }
+            ?: lives[keyId]?.let { life ->
+                when {
+                    life.end != null -> KeyStatus.DESTROYED
+                    life.revoked -> KeyStatus.REVOKED
+                    else -> null
+                }
+            }
     }
 
     private fun authorised(svid: WorkloadSvid, keyId: String, purpose: String, requestedDomain: String): TokenKey {
@@ -1668,7 +1729,7 @@ class Pkcs11KeyBroker(
         return StaticKeyDefinition(keyId, purpose, pattern.keyClass, pattern.serviceOwner, domain)
     }
 
-    private fun materialise(definition: StaticKeyDefinition): TokenKey {
+    private fun materialise(definition: StaticKeyDefinition, versionIdOverride: String? = null): TokenKey {
         val spki = when (definition.keyClass) {
             KeyClass.SYNTHETIC_CA_P256, KeyClass.ONLINE_SIGNER_P256, KeyClass.EPHEMERAL_P256 -> token.provisionP256(definition.keyId)
             KeyClass.ONLINE_C2SP_COSIGNER_ED25519 -> token.provision(definition.keyId)
@@ -1678,8 +1739,11 @@ class Pkcs11KeyBroker(
             }
             KeyClass.NATIVE_IOS_DISTRIBUTION -> error("native iOS key cannot enter SoftHSM")
         }
-        val versionId = if (spki.isNotEmpty()) spkiVersionId(definition.keyId, spki) else
-            "${definition.keyId}.${Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(random::nextBytes))}"
+        val versionId = when {
+            spki.isNotEmpty() -> spkiVersionId(definition.keyId, spki)
+            versionIdOverride != null -> versionIdOverride
+            else -> "${definition.keyId}.${Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(random::nextBytes))}"
+        }
         return TokenKey(definition, versionId, spki)
     }
 

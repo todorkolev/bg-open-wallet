@@ -35,7 +35,19 @@ class VerifierTrustedTimeTest {
         val anchor = jws("anchor", """{"expires_at":"${utc.plusSeconds(86_400)}","issued_at":"$utc","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$run","sequence":0}""")
         val anchorDigest = hex(anchor.toByteArray(Charsets.US_ASCII))
         var tick = 4_000L
-        val time = VerifierTrustedTime(run, key, anchorDigest) { tick }
+        val time = VerifierTrustedTime(
+            runId = run,
+            signers = listOf(
+                TrustedTimeSigner(
+                    publicKey = key,
+                    state = TrustedTimeSigner.STATE_CURRENT,
+                    signingNotBefore = utc.minusSeconds(3_600),
+                    signingNotAfter = utc.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            genesisDigest = anchorDigest,
+            monotonicMillis = { tick },
+        )
         assertNull(time.now())
         fun proofFor(request: ByteArray): String {
             val challenge = Regex(""""client_challenge":"([^"]+)"""").find(request.toString(Charsets.UTF_8))!!.groupValues[1]

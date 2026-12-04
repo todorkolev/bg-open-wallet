@@ -20,7 +20,9 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.Signature
+import java.security.cert.Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -29,6 +31,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -880,6 +883,7 @@ fun main() {
         "per-source pending login cap" to ::pendingLoginLimit,
         "Operator HTTPS peer requires TLS 1.3" to ::rejectsTls12OnlyPeer,
         "Operator direct TLS listener requires TLS 1.3" to ::directTlsRequiresTls13,
+        "Operator PEM and PKCS12 HTTPS/mTLS loading rejects unauthenticated clients" to ::pemAndPkcs12MtlsEnforcement,
         "duplicate Accept on login refuses without side effects" to ::duplicateAcceptOnLoginNoSideEffects,
         "malformed module cookies are cleared and login recovers" to ::malformedModuleCookieRecovery,
         "trusted proxy, direct TLS and spoofing refusal" to ::trustedProxy,
@@ -908,6 +912,177 @@ private fun jwk(alg: Alg, pair: KeyPair): JsonObject {
         is RSAPublicKey -> base + mapOf("kty" to "RSA", "n" to encodeBase64Url(key.modulus.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()),
             "e" to encodeBase64Url(key.publicExponent.toByteArray()))
         else -> error("Unexpected fixture key")
+    }
+}
+
+private fun pemEncode(type: String, der: ByteArray): String {
+    val body = Base64.getMimeEncoder(64, "\n".toByteArray(UTF_8)).encodeToString(der)
+    return "-----BEGIN $type-----\n$body\n-----END $type-----\n"
+}
+
+private fun runKeytool(vararg args: String) {
+    val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString()
+    val process = ProcessBuilder(keytool, *args).redirectErrorStream(true).start()
+    if (!process.waitFor(20, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        error("Fixture keytool timed out")
+    }
+    check(process.exitValue() == 0) { process.inputStream.readAllBytes().toString(UTF_8) }
+}
+
+private fun loadPkcs12(path: Path, password: String): KeyStore = Files.newInputStream(path).use {
+    KeyStore.getInstance("PKCS12").apply { load(it, password.toCharArray()) }
+}
+
+private fun clientSslContext(trustedServerCert: Certificate, clientKeyStore: KeyStore? = null, clientPassword: String = ""): SSLContext {
+    val trust = KeyStore.getInstance("PKCS12").apply {
+        load(null, null)
+        setCertificateEntry("server", trustedServerCert)
+    }
+    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trust) }
+    val km = clientKeyStore?.let { ks ->
+        KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(ks, clientPassword.toCharArray())
+        }.keyManagers
+    }
+    return SSLContext.getInstance("TLSv1.3").apply { init(km, tmf.trustManagers, null) }
+}
+
+private fun pemAndPkcs12MtlsEnforcement() = Fixture().use { fixture ->
+    val root = Files.createTempDirectory("operator-mtls-test")
+    val password = "operator-mtls-test-pass"
+    try {
+        val serverP12 = root.resolve("server.p12")
+        val clientP12 = root.resolve("client.p12")
+        val untrustedP12 = root.resolve("untrusted.p12")
+        val trustP12 = root.resolve("trust.p12")
+        val passFile = root.resolve("pass.txt")
+        Files.writeString(passFile, "$password\n", UTF_8)
+
+        runKeytool(
+            "-genkeypair", "-alias", "server", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=loopback-server", "-ext", "SAN=ip:127.0.0.1", "-validity", "2",
+            "-storetype", "PKCS12", "-keystore", serverP12.toString(), "-storepass", password, "-noprompt",
+        )
+        runKeytool(
+            "-genkeypair", "-alias", "client", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=ingress-client", "-validity", "2",
+            "-storetype", "PKCS12", "-keystore", clientP12.toString(), "-storepass", password, "-noprompt",
+        )
+        runKeytool(
+            "-genkeypair", "-alias", "untrusted", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=rogue-client", "-validity", "2",
+            "-storetype", "PKCS12", "-keystore", untrustedP12.toString(), "-storepass", password, "-noprompt",
+        )
+
+        val serverKs = loadPkcs12(serverP12, password)
+        val clientKs = loadPkcs12(clientP12, password)
+        val untrustedKs = loadPkcs12(untrustedP12, password)
+        val serverCert = serverKs.getCertificate("server")
+        val serverKey = serverKs.getKey("server", password.toCharArray()) as PrivateKey
+        val clientCert = clientKs.getCertificate("client")
+
+        val certPem = root.resolve("tls.crt")
+        val keyPem = root.resolve("tls.key")
+        val caPem = root.resolve("ca.crt")
+        Files.writeString(certPem, pemEncode("CERTIFICATE", serverCert.encoded), UTF_8)
+        Files.writeString(keyPem, pemEncode("PRIVATE KEY", serverKey.encoded), UTF_8)
+        Files.writeString(caPem, pemEncode("CERTIFICATE", clientCert.encoded), UTF_8)
+
+        KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("client-ca", clientCert)
+            Files.newOutputStream(trustP12).use { store(it, password.toCharArray()) }
+        }
+
+        // Fail-closed config checks
+        check(runCatching { loadOperatorTls(emptyMap()) }.isFailure) {
+            "Missing TLS credentials must fail closed instead of falling back to SSLContext.getDefault()"
+        }
+        check(runCatching {
+            loadOperatorTls(mapOf("OPERATOR_TLS_CERT_FILE" to certPem.toString(), "OPERATOR_TLS_KEY_FILE" to keyPem.toString()))
+        }.isFailure) {
+            "Default mTLS mode without client CA must fail closed"
+        }
+        for (envName in listOf("production", "staging", "")) {
+            check(runCatching {
+                loadOperatorTls(mapOf(
+                    "BGOW_ENVIRONMENT" to envName,
+                    "OPERATOR_TLS_CERT_FILE" to certPem.toString(),
+                    "OPERATOR_TLS_KEY_FILE" to keyPem.toString(),
+                    "OPERATOR_TLS_CLIENT_AUTH" to "none",
+                ))
+            }.isFailure) {
+                "Disabling client auth must fail closed in environment '$envName'"
+            }
+        }
+        val devNoClientAuth = loadOperatorTls(mapOf(
+            "BGOW_ENVIRONMENT" to "development",
+            "OPERATOR_TLS_CERT_FILE" to certPem.toString(),
+            "OPERATOR_TLS_KEY_FILE" to keyPem.toString(),
+            "OPERATOR_TLS_CLIENT_AUTH" to "none",
+        ))
+        check(!devNoClientAuth.needClientAuth) { "Development explicit CLIENT_AUTH=none should disable needClientAuth" }
+
+        val authedClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .sslContext(clientSslContext(serverCert, clientKs, password))
+            .build()
+        val unauthedClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .sslContext(clientSslContext(serverCert))
+            .build()
+        val rogueClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .sslContext(clientSslContext(serverCert, untrustedKs, password))
+            .build()
+
+        fun verifyMtlsServer(tlsConfig: OperatorTlsConfig) {
+            check(tlsConfig.needClientAuth) { "Expected mTLS needClientAuth=true" }
+            val cfg = OperatorConfig(AUDIT)
+            OperatorBffServer(
+                bind,
+                cfg,
+                OperatorOidcVerifier(fixture.issuer, cfg, fixture.clock, OperatorPeer(fixture.tls)),
+                OperatorBackend(AUDIT, fixture.origin, OperatorPeer(fixture.tls)),
+                fixture.clock,
+                tls = tlsConfig.sslContext,
+                requireClientAuth = tlsConfig.needClientAuth,
+            ).use { server ->
+                val healthReq = HttpRequest.newBuilder(URI("https://127.0.0.1:${server.port}/healthz")).GET().build()
+                val ok = authedClient.send(healthReq, HttpResponse.BodyHandlers.ofString())
+                check(ok.statusCode() == 200 && "\"available\":true" in ok.body()) {
+                    "Authenticated mTLS client failed: status=${ok.statusCode()} body=${ok.body()}"
+                }
+                check(runCatching { unauthedClient.send(healthReq, HttpResponse.BodyHandlers.ofString()) }.isFailure) {
+                    "Unauthenticated HTTPS client (no client cert) must be rejected by mTLS"
+                }
+                check(runCatching { rogueClient.send(healthReq, HttpResponse.BodyHandlers.ofString()) }.isFailure) {
+                    "Untrusted client certificate must be rejected by mTLS"
+                }
+            }
+        }
+
+        // 1. PEM mode (matches Helm /etc/bgow/tls mount)
+        verifyMtlsServer(loadOperatorTls(mapOf(
+            "BGOW_ENVIRONMENT" to "staging",
+            "OPERATOR_TLS_CERT_FILE" to certPem.toString(),
+            "OPERATOR_TLS_KEY_FILE" to keyPem.toString(),
+            "OPERATOR_TLS_CLIENT_CA_FILE" to caPem.toString(),
+            "OPERATOR_TLS_CLIENT_AUTH" to "require",
+        )))
+
+        // 2. PKCS12 keystore/truststore mode
+        verifyMtlsServer(loadOperatorTls(mapOf(
+            "BGOW_ENVIRONMENT" to "staging",
+            "OPERATOR_TLS_KEYSTORE_PATH" to serverP12.toString(),
+            "OPERATOR_TLS_KEYSTORE_PASSWORD_FILE" to passFile.toString(),
+            "OPERATOR_TLS_TRUSTSTORE_PATH" to trustP12.toString(),
+            "OPERATOR_TLS_TRUSTSTORE_PASSWORD_FILE" to passFile.toString(),
+            "OPERATOR_TLS_CLIENT_AUTH" to "require",
+        )))
+    } finally {
+        Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
 }
 

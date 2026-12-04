@@ -1,12 +1,24 @@
 {{- if and .Values.global.ingress.enabled (not (and .Values.global.ingress.gatewayApi .Values.global.ingress.gatewayApi.enabled)) }}
 {{- $prod := eq (include "bg-open-wallet.environment" .Values.global.environment) "production" }}
 {{- $edgeCustody := .Values.global.ingress.edgeTlsCustody | default "k8s-secret" }}
+{{- $hsmEdge := .Values.global.ingress.hsmEdge | default dict }}
 {{- if and $prod (ne $edgeCustody "hsm-edge") }}
 {{- fail "global.ingress.edgeTlsCustody must be 'hsm-edge' in production (plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners)" }}
+{{- end }}
+{{- if eq $edgeCustody "hsm-edge" }}
+{{- if not ($hsmEdge.sslRejectHandshake | default false) }}
+{{- fail "global.ingress.hsmEdge.sslRejectHandshake must be true under edgeTlsCustody=hsm-edge to disable nginx default self-signed fallback certificates" }}
+{{- end }}
+{{- $hsmCert := $hsmEdge.certificatePath | default "" }}
+{{- $hsmKeyUri := $hsmEdge.pkcs11KeyUri | default "" }}
+{{- if or (not (hasPrefix "/" $hsmCert)) (not (hasPrefix "pkcs11:" $hsmKeyUri)) (not (contains "type=private" $hsmKeyUri)) }}
+{{- fail "global.ingress.hsmEdge must configure an absolute certificatePath and pkcs11: private key URI under edgeTlsCustody=hsm-edge" }}
+{{- end }}
 {{- end }}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
 {{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
+{{- $hosts := $svc.ingress.hosts | default (list $host) }}
 {{- if eq $edgeCustody "hsm-edge" }}
 {{- if $svc.ingress.tlsSecretName }}
 {{- fail (printf "Service %s must not configure an exportable Kubernetes ingress.tlsSecretName under edgeTlsCustody=hsm-edge" $serviceName) }}
@@ -26,6 +38,10 @@ metadata:
   annotations:
     {{- if eq $edgeCustody "hsm-edge" }}
     bgow.eudi.bg/edge-tls-custody: "hsm-edge"
+    bgow.eudi.bg/edge-tls-provider: {{ $hsmEdge.provider | default "openssl-pkcs11-provider" | quote }}
+    bgow.eudi.bg/edge-tls-cert-path: {{ $hsmEdge.certificatePath | quote }}
+    bgow.eudi.bg/edge-tls-pkcs11-key-uri: {{ $hsmEdge.pkcs11KeyUri | quote }}
+    bgow.eudi.bg/edge-tls-reject-default-cert: "true"
     {{- else }}
     bgow.eudi.bg/edge-tls-custody: "k8s-secret"
     cert-manager.io/cluster-issuer: {{ $.Values.global.ingress.clusterIssuer | quote }}
@@ -52,14 +68,17 @@ metadata:
     {{- end }}
 spec:
   ingressClassName: {{ $.Values.global.ingress.className | quote }}
-  {{- if ne $edgeCustody "hsm-edge" }}
   tls:
     - hosts:
-        - {{ $host | quote }}
+        {{- range $tlsHost := $hosts }}
+        - {{ $tlsHost | quote }}
+        {{- end }}
+      {{- if ne $edgeCustody "hsm-edge" }}
       secretName: {{ $svc.ingress.tlsSecretName | quote }}
-  {{- end }}
+      {{- end }}
   rules:
-    - host: {{ $host | quote }}
+    {{- range $ruleHost := $hosts }}
+    - host: {{ $ruleHost | quote }}
       http:
         paths:
           {{- range $routePath := $paths }}
@@ -71,6 +90,7 @@ spec:
                 port:
                   number: {{ $svc.port }}
           {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

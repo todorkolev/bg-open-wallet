@@ -43,6 +43,7 @@ fun main(args: Array<String>) {
         "R15_HEARTBEAT_REFUSES_PUBLISH_AFTER_PLANNED_TEARDOWN" to ::r15HeartbeatRefusesPublishAfterPlannedTeardown,
         "R16_CASCADE_RECHECKS_DEADLINE_AFTER_UPSTREAM_READS" to ::r16CascadeRechecksDeadlineAfterUpstreamReads,
         "R16_PID_SNAPSHOT_SUCCESSORS_AFTER_ENDPOINT" to ::r16PidSnapshotSuccessorsAfterEndpoint,
+        "R23_PID_SNAPSHOT_CONSUMER_VALIDATION_AND_EXPIRY" to ::r23PidSnapshotConsumerValidationAndExpiry,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -1334,4 +1335,75 @@ private fun r18UpstreamSigningHistory() {
     check(classify("RETIRED_VALIDATION_ONLY", at) == UpstreamState.VALID)
     check(classify("REVOKED", at.plusSeconds(1)) == UpstreamState.UNVERIFIABLE)
     check(classify("CURRENT", at.minusSeconds(1)) == UpstreamState.UNVERIFIABLE)
+}
+
+/** R23 #7: PidSnapshotConsumer validates list exp/bits/lst and enforces clock < expiresAt in current(). */
+private fun r23PidSnapshotConsumerValidationAndExpiry() {
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(start)
+    val runId = "r23-consumer-run"
+    val profileId = "onboarding-synthetic-v1"
+    val issuer = "https://status.bg-open-wallet.test"
+    val signer = TestSigner("pid-status-signer")
+    val authority = TestAuthority()
+    val seal = PrivateOperationSeal.inMemoryForTest()
+    val mdocUri = "$issuer/pid-mdoc/v1/$runId/list-1"
+    val sdUri = "$issuer/pid-sd-jwt/v1/$runId/list-1"
+    val mdocList = PidStatusLists.restore(mdocUri, StatusListType.PID_MDOC, PidStatusLists.newLayout(mdocUri, StatusListType.PID_MDOC, emptySet(), SecureRandom()), emptyMap())
+    val sdList = PidStatusLists.restore(sdUri, StatusListType.PID_SD_JWT_VC, PidStatusLists.newLayout(sdUri, StatusListType.PID_SD_JWT_VC, emptySet(), SecureRandom()), emptyMap())
+    val publisher = StatusListPublisher(profileId, runId, issuer, listOf(signer), authority, seal)
+    val validMdoc = publisher.publish(mdocList, mdocUri, start, 0L)
+    val validSd = publisher.publish(sdList, sdUri, start, 0L)
+    val store = InMemoryPublishedObjectStore()
+    check(store.putIfAbsent(sha256Hex(validMdoc.compact.bytes()), validMdoc.compact))
+    check(store.putIfAbsent(sha256Hex(validSd.compact.bytes()), validSd.compact))
+    val chain = PairSnapshotChain(profileId, runId, InMemorySnapshotPersistence(), clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(signer)))
+    val snapshotPub = PairSnapshotPublisher(profileId, runId, signer, authority, store, chain, seal)
+    val validHead = snapshotPub.publish(start, listOf(validMdoc), listOf(validSd), null)
+    val validMdocRows = listOf(SnapshotListRow(mdocUri, sha256Hex(validMdoc.compact.bytes())))
+    val validSdRows = listOf(SnapshotListRow(sdUri, sha256Hex(validSd.compact.bytes())))
+
+    fun signList(iat: Instant, exp: Instant, bits: Int, lst: String): ExactBytes = CompactJwsCodec(signer).sign(
+        JSON.createObjectNode().put("iss", issuer).put("sub", mdocUri)
+            .put("iat", iat.epochSecond).put("exp", exp.epochSecond).put("ttl", STATUS_TTL_SECONDS)
+            .set("status_list", JSON.createObjectNode().put("bits", bits).put("lst", lst))
+            .put("profile_id", profileId).put("run_id", runId).put("pid_status_epoch", 0L),
+        "statuslist+jwt", statusHeader = true,
+    )
+    fun signSnapshot(mdocCompact: ExactBytes): Pair<PairSnapshotHead, List<SnapshotListRow>> {
+        val mdocDigest = sha256Hex(mdocCompact.bytes())
+        store.putIfAbsent(mdocDigest, mdocCompact)
+        val sdDigest = sha256Hex(validSd.compact.bytes())
+        val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
+            .put("sequence", 0L).put("issued_at", start.toString()).put("expires_at", start.plus(Duration.ofHours(24)).toString())
+            .put("previous_digest", "0".repeat(64))
+            .set(PidStatusLane.MDOC.snapshotField, JSON.createArrayNode().add(JSON.createObjectNode().put("uri", mdocUri).put("compact_jws_sha256", mdocDigest)))
+            .set(PidStatusLane.SD_JWT.snapshotField, JSON.createArrayNode().add(JSON.createObjectNode().put("uri", sdUri).put("compact_jws_sha256", sdDigest)))
+        val compact = CompactJwsCodec(signer).sign(payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false)
+        return PairSnapshotHead(0L, start, start.plus(Duration.ofHours(24)), "0".repeat(64), compact) to listOf(SnapshotListRow(mdocUri, mdocDigest))
+    }
+
+    val badCases = listOf(
+        signList(start, start.plusSeconds(STATUS_EXPIRY_SECONDS), 1, zlibBase64Url(ByteArray(2048))),
+        signList(start, start.plusSeconds(STATUS_EXPIRY_SECONDS), 2, B64.encodeToString("not-zlib".toByteArray())),
+        signList(start, start.plusSeconds(3600), 2, zlibBase64Url(mdocList.packed())),
+        signList(start.minusSeconds(STATUS_EXPIRY_SECONDS + 10), start.minusSeconds(10), 2, zlibBase64Url(mdocList.packed())),
+    )
+    for (badList in badCases) {
+        val (badHead, badMdocRows) = signSnapshot(badList)
+        val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock)
+        check(!consumer.stageAndCommit(badHead, badMdocRows, validSdRows)) {
+            "PidSnapshotConsumer must reject malformed/expired PID status list"
+        }
+        check(consumer.current() == null)
+    }
+
+    val consumer = PidSnapshotConsumer(profileId, runId, signer, store, clock)
+    check(consumer.stageAndCommit(validHead, validMdocRows, validSdRows))
+    check(consumer.current()?.sequence == 0L)
+    clock.advanceSeconds(24L * 3600L - 1L)
+    check(consumer.current()?.sequence == 0L)
+    clock.advanceSeconds(1L)
+    check(consumer.current() == null) { "PidSnapshotConsumer.current() must fail closed once accepted.expiresAt is reached" }
+    println("PROOF R23-#7 consumer_bits_lst_exp=validated current_expired=fail_closed")
 }

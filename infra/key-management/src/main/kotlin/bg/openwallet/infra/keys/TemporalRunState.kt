@@ -92,6 +92,7 @@ internal class TemporalRunState(
     preRunClock: () -> Instant,
     private val monotonicNanos: () -> Long = System::nanoTime,
     private val retentionClock: () -> Pair<String, Long>? = ::readRetentionClock,
+    private val maxStateBytes: Int = MAX_TEMPORAL_STATE_BYTES,
 ) {
     private val source = preRunClock
 
@@ -296,6 +297,14 @@ internal class TemporalRunState(
         persist(state.copy(phase = TemporalPhase.SIGNING))
     }
 
+    @Synchronized fun requireBootstrapSigningSecond() {
+        val horizon = binding().horizon
+        if (domain != "trust-bootstrap" || state.phase != TemporalPhase.SIGNING ||
+            !preRunAtSecond(horizon.generatedAt) || !beforeRunStart()) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+    }
+
     @Synchronized fun commitBootstrapJws(compact: String) {
         if (state.phase != TemporalPhase.SIGNING) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
         try { RunBootstrapJws.verify(compact, binding()) }
@@ -305,10 +314,20 @@ internal class TemporalRunState(
 
     @Synchronized fun beginBootstrapRetirement(compact: String) {
         if (domain != "trust-bootstrap" || state.phase != TemporalPhase.SIGNED ||
-            state.bootstrapJws != compact || !beforeRunStart()) {
+            state.bootstrapJws != compact) {
             denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
         }
+        if (preRunNow().epochSecond <= binding().horizon.generatedAt.epochSecond || !beforeRunStart()) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
         persist(state.copy(phase = TemporalPhase.RETIRING))
+    }
+
+    @Synchronized fun requireBootstrapRetirementWindow() {
+        if (domain != "trust-bootstrap" || state.phase != TemporalPhase.RETIRING ||
+            preRunNow().epochSecond <= binding().horizon.generatedAt.epochSecond || !beforeRunStart()) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
     }
 
     @Synchronized fun finishBootstrapRetirement() {
@@ -419,10 +438,9 @@ internal class TemporalRunState(
             wall.epochSecond > horizon.expiresAt.epochSecond) {
             denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
         }
-        val atTeardownSecond = wall.epochSecond == horizon.expiresAt.epochSecond
-        if (head.expiresAt <= wall && !atTeardownSecond) {
-            denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
-        }
+        // Installing an expired head strictly before teardown (or at teardown) keeps trustedNow()
+        // refusing UNAUTHENTICATED_TIME (so refresh proofs and non-recovery uses remain blocked),
+        // while permitting one bounded recovery successor anchor before teardown (or final anchor at teardown).
         installAnchor(head, wall, holdHighWater = true)
     }
 
@@ -439,18 +457,26 @@ internal class TemporalRunState(
 
     private fun seedTime(head: VerifiedTimeAnchor) {
         val wall = preRunNow()
-        // Head freshness: an expired head, including the final head, never seeds time.
-        if (head.expiresAt <= wall) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
-        if (wall < binding().horizon.runStart ||
-            Duration.between(wall, head.issuedAt).abs() > ANCHOR_MAX_SKEW) {
-            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        val horizon = binding().horizon
+        if (wall < horizon.runStart) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        val delayedProducerDelivery = domain == "trusted-time" &&
+            state.timeSequence != null &&
+            head.issuedAt <= wall &&
+            wall.epochSecond <= horizon.expiresAt.epochSecond &&
+            state.timeHighWater?.let { wall < it } != true
+        if (!delayedProducerDelivery) {
+            // Head freshness: an expired head, including the final head, never seeds consumer time.
+            if (head.expiresAt <= wall) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+            if (Duration.between(wall, head.issuedAt).abs() > ANCHOR_MAX_SKEW) {
+                denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+            }
         }
-        val receipt = if (domain == "trust" && head.issuedAt == binding().horizon.expiresAt) {
+        val receipt = if (domain == "trust" && head.issuedAt == horizon.expiresAt) {
             state.finalAnchorReceipt ?: retentionClock()
         } else null
         persist(state.copy(timeSequence = head.sequence, timeDigest = head.digest, timeIssuedAt = head.issuedAt,
             finalAnchorReceipt = receipt))
-        installAnchor(head, wall, holdHighWater = head.issuedAt == binding().horizon.expiresAt)
+        installAnchor(head, wall, holdHighWater = delayedProducerDelivery || head.issuedAt == horizon.expiresAt)
     }
 
     @Synchronized fun acceptTimeAnchor(compact: String) = acceptTimeChain(listOf(compact))
@@ -502,7 +528,13 @@ internal class TemporalRunState(
             release || old?.indefiniteRelease == true,
             old?.artefactDigests.orEmpty() + artefactDigest,
         )
-        persist(state.copy(references = state.references + (keyVersionId to next)))
+        val candidate = state.copy(references = state.references + (keyVersionId to next))
+        val headroom = minOf(REFERENCE_HEADROOM_BYTES, maxStateBytes / 4)
+        val projected = encode(candidate.copy(timeHighWater = maxOfNotNull(candidate.timeHighWater, lastObserved)))
+        if (projected.size > maxStateBytes - headroom) {
+            denied(KeyBrokerRefusalReason.INVALID_REFERENCE)
+        }
+        persist(candidate)
     }
 
     @Synchronized fun requireReferenceExpired(keyVersionId: String) {
@@ -554,8 +586,16 @@ internal class TemporalRunState(
         persist(state.copy(phase = TemporalPhase.CUTOVER_PENDING, cutoverAt = boundary))
     }
 
+    @Synchronized fun requireCutoverSecond() {
+        val boundary = binding().horizon.trustCutoverAt()
+        if (domain != "trust" || state.phase != TemporalPhase.CUTOVER_PENDING || !atSecond(boundary)) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+    }
+
     @Synchronized fun finishCutover() {
-        if (state.phase != TemporalPhase.CUTOVER_PENDING) {
+        val boundary = binding().horizon.trustCutoverAt()
+        if (state.phase != TemporalPhase.CUTOVER_PENDING || !atSecond(boundary)) {
             denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
         }
         persist(state.copy(phase = TemporalPhase.CUTOVER))
@@ -657,8 +697,48 @@ internal class TemporalRunState(
     }
 
     @Synchronized fun validateOrdinaryTimeInput(input: ByteArray, version: String) {
-        TimeAnchorJws.requireOrdinaryInput(input, version, binding().horizon, trustedNow(), state.timeSequence,
-            state.timeDigest, state.timeIssuedAt)
+        requireVerifiedRun()
+        if (domain != "trusted-time" || state.phase.isFinal || state.phase == TemporalPhase.CUTOVER_PENDING) {
+            denied(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+        val horizon = binding().horizon
+        if (!TimeAnchorJws.isTimeAnchorInput(input)) {
+            requireOrdinaryPrivateUse("trusted-time-signer")
+            TimeAnchorJws.requireOrdinaryInput(input, version, horizon, trustedNow(), state.timeSequence,
+                state.timeDigest, state.timeIssuedAt)
+            return
+        }
+        val (current, anchored) = anchoredNow()
+        val wall = source()
+        val upperNow = maxOf(anchored, wall)
+        if (anchored < horizon.runStart || wall < horizon.runStart || upperNow >= horizon.expiresAt) {
+            denied(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+        if (anchored < current.expiresAt) {
+            lastObserved = anchored
+            TimeAnchorJws.requireOrdinaryInput(input, version, horizon, anchored, state.timeSequence,
+                state.timeDigest, state.timeIssuedAt)
+            return
+        }
+        // Bounded recovery after >24h outage strictly before planned teardown: requires the anchored
+        // monotonic clock and platform clock to agree and never backdates below high-water or prior head.
+        val floor = maxOfNotNull(state.timeIssuedAt, state.timeHighWater)
+        if ((floor != null && (wall < floor || anchored < floor)) ||
+            Duration.between(wall, anchored).abs() > ANCHOR_MAX_SKEW) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        TimeAnchorJws.requireOrdinaryInput(
+            input = input,
+            keyVersionId = version,
+            horizon = horizon,
+            now = upperNow,
+            headSequence = state.timeSequence,
+            headDigest = state.timeDigest,
+            headIssuedAt = state.timeIssuedAt,
+            minIssuedAt = floor,
+            requireFreshSuccessorAt = upperNow,
+        )
+        lastObserved = maxOfNotNull(lastObserved, upperNow)
     }
 
     private fun confirmedPidHead(): Triple<Long, String, Instant> {
@@ -810,7 +890,7 @@ internal class TemporalRunState(
     @Synchronized fun authorizeExpiredFinalSignerDestruction(): Boolean {
         requireOpen()
         if (finalSignerForDomain(domain) == null || state.bootstrapJws == null ||
-            domain == "trust" && !state.phase.isFinal) return false
+            domain == "trust" && !state.phase.isPostCutover) return false
         if (state.trustDestructionAuthorized) return true
         val deadline = binding().horizon.expiresAt.plus(ChainWindow.finalHeadValidity)
         val receipt = state.finalAnchorReceipt
@@ -832,9 +912,13 @@ internal class TemporalRunState(
 
     private fun persist(next: Snapshot) {
         requireOpen()
+        val stamped = next.copy(timeHighWater = maxOfNotNull(next.timeHighWater, lastObserved))
+        val encoded = encode(stamped)
+        if (encoded.size > maxStateBytes) {
+            denied(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
+        }
         try {
-            val stamped = next.copy(timeHighWater = maxOfNotNull(next.timeHighWater, lastObserved))
-            replaceDurably(file, encode(stamped), "run-state-")
+            replaceDurably(file, encoded, "run-state-")
             state = stamped
         } catch (failure: Exception) { denied(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
     }
@@ -843,7 +927,7 @@ internal class TemporalRunState(
         if (!Files.exists(file)) return Snapshot()
         try {
             if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(file) ||
-                Files.getPosixFilePermissions(file) != OWNER_FILE_MODE || Files.size(file) > 2_000_000) {
+                Files.getPosixFilePermissions(file) != OWNER_FILE_MODE || Files.size(file) > maxStateBytes) {
                 error("invalid temporal state file")
             }
             val bytes = Files.readAllBytes(file)
@@ -936,7 +1020,7 @@ internal class TemporalRunState(
                     SignedProjection(head, inputDigest, signature)
                 }, root.members["trust_destruction_authorized"]?.let {
                     require(finalSignerForDomain(domain) != null &&
-                        (domain != "trust" || phase.isFinal) &&
+                        (domain != "trust" || phase.isPostCutover) &&
                         it == JsonBoolean(true))
                     true
                 } ?: false, root.members["final_anchor_receipt"]?.let {
@@ -1092,6 +1176,8 @@ internal class TemporalRunState(
 }
 
 private const val PENDING_GENESIS = "PENDING"
+private const val MAX_TEMPORAL_STATE_BYTES = 2_000_000
+private const val REFERENCE_HEADROOM_BYTES = 65_536
 // Complete restart recovery (conformance-profile: from genesis or the exact local head, every required page, no
 // partial acceptance) is one chain, so the bound is the longest legal chain, not the publisher's page size of 120:
 // a 30-day run (RunHorizon) at the 15-minute heartbeat is 2 880 intervals, plus its genesis and its final head.

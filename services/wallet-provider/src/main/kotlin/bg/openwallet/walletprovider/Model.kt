@@ -87,6 +87,7 @@ data class IssuerNonce(
 )
 
 data class PoaIssuerNonce(val digest: String, val issuedAt: Instant, val expiresAt: Instant)
+data class PidIssuerNonce(val digest: String, val issuedAt: Instant, val expiresAt: Instant)
 
 data class StatusReference(val uri: String, val index: Int, val expiresAt: Instant)
 
@@ -248,6 +249,8 @@ data class IssuancePreparation(
     val enforceUnitKeyIsolation: Boolean = false,
     val requireCommitOpen: () -> Unit = {},
     val poaNonce: PoaIssuerNonce? = null,
+    val pidNonce: PidIssuerNonce? = null,
+    val requireReplayOpen: () -> Unit = requireCommitOpen,
 )
 
 data class IssuanceCommit(val process: IssuanceProcess, val result: IssuanceResult)

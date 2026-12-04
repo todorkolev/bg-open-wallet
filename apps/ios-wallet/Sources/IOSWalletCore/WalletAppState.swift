@@ -283,6 +283,51 @@ public final class WalletViewModel {
         return (live as? LiveWalletHTTPGateway).map { issuer.authority(in: $0.domains) }
     }
 
+    /// Manual user-triggered PoA replenishment is restricted to synthetic demo mode; live mode
+    /// follows the trusted-time daily/bootstrap schedule exclusively.
+    public var canTriggerManualPoaReplenishment: Bool {
+        #if PRODUCTION_BUILD
+        return false
+        #else
+        return allowsDemoMode && state.mode == .demo
+        #endif
+    }
+
+    /// Builds a live non-nil proximity reader access policy from bundled configuration and durable
+    /// rollback checkpoint stores; fails closed when unprovisioned or malformed.
+    public static func makeLiveReaderAccessPolicy(
+        storage: any DemoWalletStorage,
+        runID: String? = nil,
+        crlBase64: String? = nil,
+        rpRegistryProjectionJWS: String? = nil,
+        projectionSignersSPKIBase64: String? = nil
+    ) -> ProximityReaderAccessPolicy {
+        let crlStore = PartitionedReaderAccessCRLCheckpointStore(storage: storage)
+        let projStore = PartitionedRPProjectionCheckpointStore(storage: storage)
+        guard let crlText = crlBase64, !crlText.isEmpty,
+              let crlDER = Data(base64Encoded: crlText), crlDER.base64EncodedString() == crlText,
+              let projection = rpRegistryProjectionJWS, !projection.isEmpty,
+              let signersText = projectionSignersSPKIBase64, !signersText.isEmpty else {
+            return .unprovisioned(runID: runID, crlCheckpointStore: crlStore, projectionCheckpointStore: projStore)
+        }
+        let entries = signersText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let signers = entries.compactMap { entry -> WalletECPublicKey? in
+            guard let der = Data(base64Encoded: entry), der.base64EncodedString() == entry else { return nil }
+            return try? WalletECDSA.publicKey(fromSPKI: der)
+        }
+        guard !signers.isEmpty, signers.count == entries.count else {
+            return .unprovisioned(runID: runID, crlCheckpointStore: crlStore, projectionCheckpointStore: projStore)
+        }
+        return ProximityReaderAccessPolicy(
+            accessCertificateCRLDER: crlDER,
+            rpRegistryProjectionJWS: projection,
+            trustedProjectionSigners: signers,
+            runID: runID,
+            crlCheckpointStore: crlStore,
+            projectionCheckpointStore: projStore
+        )
+    }
+
     public func withSingleUsePidForPresentation<T>(
         docType: String? = nil, _ body: (SingleUsePidInstance) throws -> T
     ) throws -> T? {

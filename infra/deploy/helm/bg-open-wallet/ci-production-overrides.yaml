@@ -55,6 +55,3 @@ services:
   witness-service:
     image:
       digest: sha256:1a7795a265bcef5046864a0c2963dd94d14493a591a4da546f412568fa664a5e
-  operator-portal:
-    image:
-      digest: sha256:c5bd55d3c249fdb1820750be4e00e0158a6809c6373568d2c1ea8489a432a1d0

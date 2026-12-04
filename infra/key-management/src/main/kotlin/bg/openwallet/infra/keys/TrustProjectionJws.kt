@@ -55,13 +55,14 @@ internal object TrustProjectionJws {
 
     private fun requireNextInterval(row: JsonObject, horizon: RunHorizon) {
         val boundary = horizon.runStart.plus(ChainWindow.validity)
+        val finalValidity = horizon.expiresAt.plus(ChainWindow.finalHeadValidity)
         val validFrom = ChainWindow.timestamp(row.text("valid_from"))
         val validUntil = ChainWindow.timestamp(row.text("valid_until"))
         val signingUntil = ChainWindow.timestamp(row.text("signing_not_after"))
         require(row.members.getValue("activation_sequence").integerValue() == 2L &&
             ChainWindow.timestamp(row.text("signing_not_before")) == boundary &&
             signingUntil > boundary && signingUntil == horizon.expiresAt &&
-            signingUntil <= validUntil && validFrom <= horizon.runStart && validUntil >= horizon.expiresAt)
+            signingUntil <= validUntil && validFrom <= horizon.runStart && validUntil >= finalValidity)
     }
 
     fun validateInitialInput(
@@ -301,6 +302,10 @@ internal object TrustProjectionJws {
                     val original = bootstrapHistory[version] ?: error("unknown projection history row")
                     require(status == "CURRENT" &&
                         CanonicalJson.bytes(row).contentEquals(CanonicalJson.bytes(original)))
+                    if (logical in FINAL_VERIFICATION_SIGNER_IDS) {
+                        require(ChainWindow.timestamp(row.text("valid_until")) >=
+                            horizon.expiresAt.plus(ChainWindow.finalHeadValidity))
+                    }
                 }
             }
         }
@@ -356,6 +361,14 @@ internal object TrustProjectionJws {
     }
 }
 
+
+private val FINAL_VERIFICATION_SIGNER_IDS = setOf(
+    "trusted-time-signer",
+    "wia-status-signer",
+    "ka-status-signer",
+    "pid-status-signer",
+    "poa-status-signer",
+)
 
 internal val trustLeaves = mapOf(
     "PID_MDOC" to listOf(Triple("CREDENTIAL_PID_MDOC_ISSUER_AUTH", "pid-mdoc-document-signer", "VERIFY_PID_MDOC_ISSUER_AUTH")),

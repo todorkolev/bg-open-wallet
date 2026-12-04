@@ -84,7 +84,7 @@ fun main() {
         if (domain == "workload-identity") broker.provisionStaticCatalogue() else broker.resumeRun()
         BrokerRpcServer(tls, InetSocketAddress("0.0.0.0", 8443), broker).use { server ->
             val caServer = if (domain == "workload-identity") {
-                NormalCaServer(tls, InetSocketAddress("0.0.0.0", 9443), token, broker, state, trustRoot)
+                NormalCaServer(tls, InetSocketAddress("0.0.0.0", 9443), token, broker, state, trustRoot, clock::now)
             } else null
             val caFailure = AtomicReference<Throwable?>()
             val caThread = caServer?.let { endpoint ->

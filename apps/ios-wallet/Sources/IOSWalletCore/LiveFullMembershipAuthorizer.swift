@@ -12,6 +12,7 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
     private let authorizationIssuer: String
     private let openBrowser: @Sendable (URL) async -> Bool
     private let clock: @Sendable () -> Date
+    public let plannedTeardown: Date?
     private var browser: AsyncStream<URL>.Continuation?
     private var channel: MembershipAuthorizationChannel?
 
@@ -35,11 +36,13 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
                 storage: any DemoWalletStorage, signingKey: WalletECPublicKey,
                 holderHardwareAttester: any LiveHolderHardwareAttester,
                 openBrowser: @escaping @Sendable (URL) async -> Bool,
+                plannedTeardown: Date? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.keys = keys
         self.storage = storage
         self.signingKey = signingKey
         self.openBrowser = openBrowser
+        self.plannedTeardown = plannedTeardown
         self.clock = clock
         let host = LiveWalletService.membershipAuthorization.authority(in: domains)
         authorizationIssuer = "https://" + host
@@ -103,14 +106,16 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
         let headers = try await authorization.headers(configurationID: Self.scope, destination: destination.absoluteString)
         let wia = try await authorization.clientAttestation(configurationID: Self.scope)
         if mode == .deferred {
+            let cappedExpires = min(token.expiresAt, now.addingTimeInterval(900))
             preparedToken = DeferredToken(accessToken: token.accessToken,
                 keyAlias: token.pidKeys?.ordinaryAlias ?? LiveWalletCredentialAuthorizer.dpopAlias,
-                expiresAt: token.expiresAt)
+                expiresAt: cappedExpires)
             preparedHolderThumbprints = try holders.map { try $0.publicKey.rfc7638Thumbprint }
         }
         issued = true
+        let effectiveExpires = mode == .deferred ? min(token.expiresAt, now.addingTimeInterval(900)) : token.expiresAt
         return LiveMembershipProofs(accessToken: headers.accessToken, dpop: headers.dpop, attestation: wia,
-            credentialProofs: proofs, expiresIn: Int(token.expiresAt.timeIntervalSince(now)), tokenReceivedAt: now,
+            credentialProofs: proofs, expiresIn: Int(effectiveExpires.timeIntervalSince(now)), tokenReceivedAt: now,
             deferredAuthorizationReference: mode == .deferred ? try tokenReference(headers.accessToken) : nil)
     }
 
@@ -161,15 +166,21 @@ public actor LiveFullMembershipAuthorizer: LiveMembershipAuthorizer {
     public func hasInstalled(transactionID: String) throws -> Bool { try load().installed[transactionID] != nil }
 
     public func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) throws {
+        guard let teardown = plannedTeardown else { throw LiveWalletError.trustRequired }
+        let now = clock()
+        guard now < teardown else { throw WalletIssue.requestExpired }
         var stored = try load()
         if let prior = stored.installed[transactionID] {
             guard prior == credentials else { throw WalletIssue.invalidSignature }
             return
         }
+        let teardownEpoch = Int64(teardown.timeIntervalSince1970)
         for credential in credentials {
             let jws = credential.prefix { $0 != "~" }.split(separator: ".").map(String.init)
             guard jws.count == 3 else { throw WalletIssue.invalidSignature }
             let claims = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(jws[1], field: "credential claims"))
+            let exp = try LiveCredentialWire.integer(claims["exp"])
+            guard exp <= teardownEpoch else { throw WalletIssue.invalidSignature }
             guard let jwk = (claims["cnf"] as? [String: Any])?["jwk"] as? [String: String],
                   let x = jwk["x"], let y = jwk["y"] else { throw WalletIssue.invalidSignature }
             let holder = try WalletECDSA.publicKey(x: WalletEncoding.decodeBase64URL(x, field: "x"),

@@ -569,6 +569,14 @@ true
 {{- if and $prod (ne $edgeCustody "hsm-edge") -}}
 {{- fail "global.ingress.edgeTlsCustody must be 'hsm-edge' in production (plain exportable Kubernetes TLS Secret private keys are prohibited on production public listeners)" -}}
 {{- end -}}
+{{- if eq $edgeCustody "hsm-edge" -}}
+{{- $hsmEdge := .Values.global.ingress.hsmEdge | default dict -}}
+{{- $hsmCert := $hsmEdge.certificatePath | default "" -}}
+{{- $hsmKeyUri := $hsmEdge.pkcs11KeyUri | default "" -}}
+{{- if or (not ($hsmEdge.sslRejectHandshake | default false)) (not (hasPrefix "/" $hsmCert)) (not (hasPrefix "pkcs11:" $hsmKeyUri)) (not (contains "type=private" $hsmKeyUri)) -}}
+{{- fail "global.ingress.hsmEdge must enable sslRejectHandshake and bind certificatePath + pkcs11: private key URI under edgeTlsCustody=hsm-edge" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $proxyCidrs := (.Values.global.ingress | default dict).trustedProxyCidrs | default list -}}
 {{- range $cidr := $proxyCidrs -}}
@@ -629,23 +637,46 @@ true
 {{- if or (ne ($svc.env.BGOW_TRUST_READ_ONLY | toJson) "\"true\"") $svc.hsmAccess $svc.hsmSlots $svc.databaseAccess $svc.egressExternalHttps $svc.egressTargets $svc.extraEgress (not $netpol.enabled) -}}
 {{- fail "trust-publication requires BGOW_TRUST_READ_ONLY=true, no HSM access, and DNS-only NetworkPolicy egress" -}}
 {{- end -}}
-{{- if not ($svc.secretMounts | default list) -}}
-{{- fail "trust-publication requires subPath-pinned secretMounts for the sealed trust archive" -}}
+{{- if ($svc.secretMounts | default list) -}}
+{{- fail "trust-publication must mount the 30-day sealed trust archive via a read-only encrypted PersistentVolumeClaim (archivePvc), never a Kubernetes Secret (1 MiB etcd ceiling)" -}}
 {{- end -}}
-{{- range $mount := ($svc.secretMounts | default list) -}}
-{{- $sp := toString ($mount.subPath | default "") -}}
-{{- if or (eq $sp "") (contains "/" $sp) (contains ".." $sp) (contains "$" $sp) -}}
-{{- fail (printf "trust-publication secretMount %q must specify a single-file subPath to avoid Kubernetes Secret ..data symlinks" ($mount.name | default "")) -}}
+{{- $archivePvc := $svc.archivePvc | default dict -}}
+{{- if not (and $archivePvc.enabled (eq ($archivePvc.accessMode | default "") "ReadOnlyMany") ($archivePvc.readOnly | default false) $archivePvc.claimName $archivePvc.size $archivePvc.mountPath) -}}
+{{- fail "trust-publication requires archivePvc with enabled=true, accessMode=ReadOnlyMany, readOnly=true, claimName, size, and mountPath" -}}
+{{- end -}}
+{{- $archiveFiles := $archivePvc.files | default list -}}
+{{- $requiredArchiveFiles := list "bootstrap.jws" "bootstrap-signer.spki" "projection-chain.json" "time-chain.json" "time-chain.json.prepared-final" -}}
+{{- range $reqFile := $requiredArchiveFiles -}}
+{{- if not (has $reqFile $archiveFiles) -}}
+{{- fail (printf "trust-publication archivePvc.files must mount all 5 sealed archive files (missing %q)" $reqFile) -}}
+{{- end -}}
+{{- end -}}
+{{- range $af := $archiveFiles -}}
+{{- $afStr := toString $af -}}
+{{- if or (eq $afStr "") (contains "/" $afStr) (contains ".." $afStr) (contains "$" $afStr) -}}
+{{- fail (printf "trust-publication archivePvc.files entry %q must be a single regular filename" $afStr) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $name "operator-portal" -}}
-{{- $opHost := ($svc.ingress | default dict).host | default "" -}}
-{{- if not (hasSuffix ".test" $opHost) -}}
-{{- fail (printf "operator-portal ingress.host (%q) must stay restricted to an isolated synthetic .test origin" $opHost) -}}
+{{- if and $prod $svc.enabled -}}
+{{- fail "operator-portal is SYNTHETIC_FULL_V1-only and must remain disabled in production (docs/components/app-operator.md)" -}}
 {{- end -}}
-{{- if and $prod $svc.ingress $svc.ingress.exposed -}}
-{{- fail "operator-portal must not be publicly exposed via Ingress in production values (restrict to isolated synthetic .test profile)" -}}
+{{- $canonicalOpHosts := list "approval.operator.bg-open-wallet.test" "audit.operator.bg-open-wallet.test" "incident-review.operator.bg-open-wallet.test" "provider-registrar.operator.bg-open-wallet.test" "rp-registrar.operator.bg-open-wallet.test" -}}
+{{- $opHost := ($svc.ingress | default dict).host | default "" -}}
+{{- if not (has $opHost $canonicalOpHosts) -}}
+{{- fail (printf "operator-portal ingress.host (%q) must be one of the 5 canonical SYNTHETIC_FULL_V1 module .test authorities (%s)" $opHost (join ", " $canonicalOpHosts)) -}}
+{{- end -}}
+{{- $opHosts := ($svc.ingress | default dict).hosts | default (list $opHost) -}}
+{{- range $h := $opHosts -}}
+{{- if not (has $h $canonicalOpHosts) -}}
+{{- fail (printf "operator-portal ingress.hosts entry %q is not a canonical SYNTHETIC_FULL_V1 module authority" $h) -}}
+{{- end -}}
+{{- end -}}
+{{- range $reqHost := $canonicalOpHosts -}}
+{{- if not (has $reqHost $opHosts) -}}
+{{- fail (printf "operator-portal ingress.hosts must wire all 5 canonical SYNTHETIC_FULL_V1 module authorities (missing %q)" $reqHost) -}}
+{{- end -}}
 {{- end -}}
 {{- $opArgs := $svc.args | default list -}}
 {{- if not (and (has "--serve-static=true" $opArgs) (has "--tls=true" $opArgs)) -}}
@@ -653,6 +684,13 @@ true
 {{- end -}}
 {{- if not (and $svc.tls $svc.tls.enabled) -}}
 {{- fail "operator-portal requires tls.enabled: true for HTTPS/mTLS backend hops" -}}
+{{- end -}}
+{{- $opEnv := $svc.env | default dict -}}
+{{- if or (ne ($opEnv.OPERATOR_TLS_CERT_FILE | default "") "/etc/bgow/tls/tls.crt") (ne ($opEnv.OPERATOR_TLS_KEY_FILE | default "") "/etc/bgow/tls/tls.key") (ne ($opEnv.OPERATOR_TLS_CLIENT_CA_FILE | default "") "/etc/bgow/tls/ca.crt") (ne ($opEnv.OPERATOR_TLS_CLIENT_AUTH | default "") "require") -}}
+{{- fail "operator-portal requires OPERATOR_TLS_CERT_FILE, OPERATOR_TLS_KEY_FILE, OPERATOR_TLS_CLIENT_CA_FILE under /etc/bgow/tls and OPERATOR_TLS_CLIENT_AUTH=require" -}}
+{{- end -}}
+{{- if ne (($svc.probes | default dict).type | default "httpGet") "tcpSocket" -}}
+{{- fail "operator-portal with mTLS client authentication (OPERATOR_TLS_CLIENT_AUTH=require) must use probes.type: tcpSocket" -}}
 {{- end -}}
 {{- $opExposed := and $svc.ingress $svc.ingress.exposed -}}
 {{- if $opExposed -}}
@@ -663,6 +701,32 @@ true
 {{- $multiReplica := or (gt (int ($svc.replicaCount | default 1)) 1) (and $svc.hpa $svc.hpa.enabled) -}}
 {{- if and $multiReplica (not $affinity) -}}
 {{- fail "operator-portal with multiple replicas requires cookie-based ingress.sessionAffinity.enabled: true" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $name "wallet-provider") $svc.ingress $svc.ingress.exposed -}}
+{{- $wpPaths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) -}}
+{{- if not $wpPaths -}}
+{{- fail "wallet-provider exposed ingress must declare explicit public client paths" -}}
+{{- end -}}
+{{- $allowedWpPaths := list "/v1/bootstrap" "/v1/unit/" "/v1/device-evidence/" "/v1/w2w/verifier-provisioning" "/proof-of-age/v1/" "/v1/lifecycle/" -}}
+{{- range $wpPath := $wpPaths -}}
+{{- if not (has $wpPath $allowedWpPaths) -}}
+{{- fail (printf "wallet-provider public ingress path %q is prohibited; expose only public client routes (%s) and exclude / and /internal/" $wpPath (join ", " $allowedWpPaths)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $name "attestation-provider" -}}
+{{- $wpInternal := ($svc.env | default dict).BGOW_WP_INTERNAL_BASE_URL | default "" -}}
+{{- if not (hasPrefix "https://" $wpInternal) -}}
+{{- fail (printf "attestation-provider BGOW_WP_INTERNAL_BASE_URL (%q) must use https:// with mTLS workload trust (plaintext http:// is prohibited)" $wpInternal) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $name "rp-registry" -}}
+{{- $rpReq := $svc.requiredEnv | default list -}}
+{{- if or (has "BGOW_RPREG_MAKER_SUBJECT" $rpReq) (has "BGOW_RPREG_CHECKER_SUBJECT" $rpReq) -}}
+{{- if ne (($svc.env | default dict).BGOW_RPREG_PROFILE_ID | default "") "synthetic-full-v1" -}}
+{{- fail "rp-registry with MAKER/CHECKER registrar subjects requires BGOW_RPREG_PROFILE_ID=synthetic-full-v1" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -725,7 +789,7 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "wallet-unit-services" 8080 -}}
+{{- $fixedPorts := dict "selfcare-portal" 8080 "ops-keys" 8443 "ops-keys-witness" 8443 "wallet-unit-services" 8080 -}}
 {{- if and (hasKey $fixedPorts $name) (ne (int $svc.port) (index $fixedPorts $name)) -}}
 {{- fail (printf "Service %s requires port %d with the current runtime" $name (index $fixedPorts $name)) -}}
 {{- end -}}
@@ -868,7 +932,7 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- end -}}
 {{- $slotNames := dict -}}
 {{- range $name, $svc := .Values.services -}}
-{{- if and (ne $name "ops-keys") (or $svc.hsmAccess $svc.hsmSlots) -}}
+{{- if and (not (has $name (list "ops-keys" "ops-keys-witness"))) (or $svc.hsmAccess $svc.hsmSlots) -}}
 {{- fail (printf "Service %s is an application workload and may not mount direct HSM client/credentials/PIN (use OPS-KEYS broker)" $name) -}}
 {{- end -}}
 {{- if and $svc.enabled $svc.hsmAccess -}}
@@ -876,10 +940,10 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- if not (has $cluster (list "main" "witness")) -}}
 {{- fail (printf "Service %s hsmCluster must be 'main' or 'witness' (got '%s')" $name $cluster) -}}
 {{- end -}}
-{{- if and (eq $name "witness-service") (ne $cluster "witness") (eq $provider "cloudhsm") -}}
-{{- fail "witness-service must use the independent witness HSM cluster (hsmCluster: witness) with AWS CloudHSM v2" -}}
+{{- if and (eq $name "ops-keys-witness") (ne $cluster "witness") (eq $provider "cloudhsm") -}}
+{{- fail "ops-keys-witness must use the independent witness HSM cluster (hsmCluster: witness) with AWS CloudHSM v2" -}}
 {{- end -}}
-{{- if and (ne $name "witness-service") (eq $cluster "witness") -}}
+{{- if and (ne $name "ops-keys-witness") (eq $cluster "witness") -}}
 {{- fail (printf "Service %s may not use the independent witness HSM cluster" $name) -}}
 {{- end -}}
 {{- if eq $provider "partitioned" -}}
@@ -888,8 +952,8 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- fail (printf "Service %s HSM slot %s must declare slotIndex for the partitioned HSM provider" $name $slot.name) -}}
 {{- end -}}
 {{- $idx := toString $slot.slotIndex -}}
-{{- if not (regexMatch "^[0-8]$" $idx) -}}
-{{- fail (printf "Service %s HSM slot %s slotIndex must be a partition 0..8 per hsm-slots.yaml (got %s)" $name $slot.name $idx) -}}
+{{- if not (regexMatch "^([0-9]|10)$" $idx) -}}
+{{- fail (printf "Service %s HSM slot %s slotIndex must be a partition 0..10 per hsm-slots.yaml (got %s)" $name $slot.name $idx) -}}
 {{- end -}}
 {{- if and (hasKey $slotNames $idx) (ne (get $slotNames $idx) $slot.name) -}}
 {{- fail (printf "HSM partition %s is assigned to both %s and %s" $idx (get $slotNames $idx) $slot.name) -}}

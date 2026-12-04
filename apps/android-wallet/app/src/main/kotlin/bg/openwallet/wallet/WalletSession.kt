@@ -61,8 +61,21 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
      * synthetic build may additionally use the developer-entered roots from Settings. Empty means
      * unconfigured: every proximity request is refused (fail closed).
      */
-    /** Active proximity reader access-certificate CRL & signed RP registration policy; null fails closed. */
-    var proximityReaderAccessPolicy: ProximityReaderAccessPolicy? = null
+    /**
+     * Active proximity reader access-certificate CRL & canonical RP registry projection policy,
+     * backed by bundled/refreshed trust state and encrypted rollback checkpoints (never null; fails closed when unprovisioned).
+     */
+    var proximityReaderAccessPolicyOverride: ProximityReaderAccessPolicy? = null
+
+    val proximityReaderAccessPolicy: ProximityReaderAccessPolicy
+        get() = proximityReaderAccessPolicyOverride
+            ?: trustStore.proximityReaderAccessPolicy(liveSettings.runId.takeIf(String::isNotBlank))
+
+    /**
+     * Manual UI PoA replenishment is permitted only in synthetic demo mode; live mode executes
+     * PoA replenishment strictly under the scheduled daily epoch or durable recovery slots.
+     */
+    fun canTriggerManualPoaReplenishment(): Boolean = connectionMode == ConnectionMode.DEMO
 
     fun admittedReaderTrustRoots(now: Instant = Instant.now()): List<java.security.cert.X509Certificate> {
         val configured = runCatching { trustStore.readerRoots().map { it.encoded } }.getOrDefault(emptyList())
@@ -146,9 +159,11 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     init {
         factory.credentialHooks.retryPoolKeyDeletions = pidBatchPool::retryPendingKeyDeletions
         factory.credentialHooks.removeFromPool = pidBatchPool::removeCredentials
-        factory.credentialHooks.admitPoa = { instances, epoch, retire ->
-            pidBatchPool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire)
+        factory.credentialHooks.admitPoa = { instances, epoch, retire, cutoverAt ->
+            pidBatchPool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire, cutoverAt = cutoverAt)
         }
+        factory.credentialHooks.poaCutoverAt = pidBatchPool::poaCutoverAt
+        factory.credentialHooks.markPoaRetirementBlocked = pidBatchPool::markPoaRetirementRecoveryBlocked
         factory.credentialHooks.finishPoa = pidBatchPool::finishPoaRetirement
         factory.credentialHooks.admitPid = { instances -> storeIssuedPidBatch(instances) }
         factory.credentialHooks.admitPidWithIssuer = { instances, issuer -> storeIssuedPidBatch(instances, issuer = issuer) }

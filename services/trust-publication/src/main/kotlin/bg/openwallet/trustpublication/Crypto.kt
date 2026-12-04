@@ -26,6 +26,10 @@ interface ProjectionSigner {
     fun signFinalP1363(signingInput: ByteArray): ByteArray = signP1363(signingInput)
     /** Delivers a newly committed trusted-time anchor compact JWS to the backing broker. */
     fun onCommittedTimeAnchor(compactJws: String) {}
+    /** Delivers one or more contiguous committed trusted-time anchors to the backing broker. */
+    fun onCommittedTimeChain(compactAnchors: List<String>) {
+        compactAnchors.forEach(::onCommittedTimeAnchor)
+    }
 }
 
 /** Exact CTR-036 opaque broker operation; no trust or time private material enters this service. */
@@ -55,6 +59,17 @@ class OpsKeysProjectionSigner(
         if (!temporal.acceptTimeAnchor(svid, compactJws)) {
             throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         }
+    }
+
+    override fun onCommittedTimeChain(compactAnchors: List<String>) {
+        if (compactAnchors.isEmpty()) return
+        val temporal = broker as? TemporalRunOperations ?: return
+        val accepted = if (compactAnchors.size == 1) {
+            temporal.acceptTimeAnchor(svid, compactAnchors.single())
+        } else {
+            temporal.acceptTimeChain(svid, compactAnchors)
+        }
+        if (!accepted) throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
     }
 
     private fun signature(signed: OpaqueSignature): ByteArray {

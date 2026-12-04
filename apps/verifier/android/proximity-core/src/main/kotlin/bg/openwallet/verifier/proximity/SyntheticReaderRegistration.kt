@@ -1,6 +1,7 @@
 package bg.openwallet.verifier.proximity
 
 import bg.openwallet.androidwallet.DerEncoding
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.X509Certificates
 import java.math.BigInteger
 import java.security.KeyPair
@@ -52,13 +53,23 @@ private class FixtureCa {
     )
 
     fun crl(thisUpdate: Instant, nextUpdate: Instant, number: Long = 1L): ByteArray {
+        val dp = ProximityReaderAccessPolicy.expectedCrlDistributionPoint("AAAAAAAAAAAAAAAAAAAAAA")
+        val idpBody = DerEncoding.sequence(
+            DerEncoding.context(0, DerEncoding.context(0, DerEncoding.value(0x86, dp.toByteArray(Charsets.US_ASCII)))),
+        )
         val tbs = DerEncoding.sequence(
             DerEncoding.integer(BigInteger.ONE),
             algorithm,
             issuer,
             DerEncoding.utcTime(thisUpdate),
             DerEncoding.utcTime(nextUpdate),
-            DerEncoding.context(0, DerEncoding.sequence(extension("2.5.29.20", false, DerEncoding.integer(BigInteger.valueOf(number))))),
+            DerEncoding.context(
+                0,
+                DerEncoding.sequence(
+                    extension("2.5.29.20", false, DerEncoding.integer(BigInteger.valueOf(number))),
+                    extension("2.5.29.28", true, idpBody),
+                ),
+            ),
         )
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(key.private)

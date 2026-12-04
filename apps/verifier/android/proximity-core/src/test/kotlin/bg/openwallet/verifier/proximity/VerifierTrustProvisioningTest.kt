@@ -82,17 +82,23 @@ class VerifierTrustProvisioningTest {
         val keys = SoftwareProvisioningKeys()
         val store = MemoryTextStore()
         val rp = RpCa(now)
+        var currentPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null
         val provisioning = VerifierReaderProvisioning(
             keys = keys,
             store = store,
             approvedAccessRoots = { listOf(rp.root) },
             clock = { now },
+            readerAccessPolicy = { currentPolicy },
         )
         assertNull(provisioning.signer())
         val csr = provisioning.certificationRequest("Age Check Reader", organization = "Test RP")
         val csrKey = TestX509.verifiedCsrPublicKey(csr)
         assertTrue(csrKey.encoded.contentEquals(requireNotNull(keys.open(VerifierReaderProvisioning.DEFAULT_ALIAS)).publicKey.encoded))
         assertTrue(provisioning.certificationRequestPem("Age Check Reader").startsWith("-----BEGIN CERTIFICATE REQUEST-----"))
+
+        val leaf = rp.issue(csrKey)
+        val validCrl = rp.crl(now)
+        currentPolicy = TestX509.readerAccessPolicy(leaf, validCrl, now)
 
         fun reject(chain: List<ByteArray>) =
             assertThrows(ReaderProvisioningRejected::class.java) { provisioning.importIssuedChain(chain) }
@@ -105,7 +111,6 @@ class VerifierTrustProvisioningTest {
         reject(listOf(unapprovedCa.issue(csrKey).encoded, unapprovedCa.root.encoded)) // arbitrary unapproved self-signed root
         assertNull(store.value)
 
-        val leaf = rp.issue(csrKey)
         provisioning.importIssuedChainPem(
             VerifierReaderProvisioning.pem("CERTIFICATE", leaf.encoded) + VerifierReaderProvisioning.pem("CERTIFICATE", rp.root.encoded),
         )
@@ -139,11 +144,14 @@ class VerifierTrustProvisioningTest {
         fun issue(
             publicKey: PublicKey,
             ekus: List<String> = listOf(TestX509.READER_EKU),
-            notAfter: Instant = start.plusSeconds(30L * 86_400),
+            notAfter: Instant = start.plusSeconds(29L * 86_400),
         ) = TestX509.issue(
             TestX509.name("Age Check Reader", "Test RP"), name, publicKey, key.private, serial++,
             start.minusSeconds(3_600), notAfter, ca = false, ekus = ekus,
         )
+
+        fun crl(at: Instant, crlNumber: Long = 1L, revokedSerials: List<java.math.BigInteger> = emptyList()) =
+            TestX509.crl(root, key.private, at.minusSeconds(60), at.plusSeconds(3_600), crlNumber, revokedSerials)
     }
 
     class SoftwareProvisioningKeys : ReaderProvisioningKeyStore {

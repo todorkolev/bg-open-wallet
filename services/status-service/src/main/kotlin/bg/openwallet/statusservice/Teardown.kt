@@ -227,7 +227,7 @@ internal fun finalizeProductionStatus(
         persistence.withPublicationLock {
             if (persistence.loadFinal() != null) return@withPublicationLock
             heartbeat.confirmCurrentOrdinaryHead()
-            val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources()
+            val sources = heartbeat.finalPidSources() + walletLists.finalSources() + heartbeat.finalPoaSources(inputs.runStart)
             TeardownService(
                 inputs.runStart, inputs.plannedTeardown, sources.map(StatusListSource::list),
                 publisher, FinalPidSnapshotBuilder(inputs.profileId, inputs.runId, pidSigner, inputs.authority),
@@ -273,6 +273,83 @@ class R2dbcFinalPublicationReader(
     ).bind("profile", profileId).bind("run", runId)
         .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }.one().block()
         ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+
+    data class PreparedFinalListRow(
+        val statusType: String,
+        val listUri: String,
+        val compactJwtSha256: String,
+        val layoutJson: ByteArray,
+    )
+
+    data class PreparedFinalManifestData(
+        val profileId: String,
+        val runId: String,
+        val pidSnapshotDigest: String,
+        val priorPidSnapshot: Pair<Long, String>?,
+        val statusLists: List<PreparedFinalListRow>,
+        val issuedAt: Instant,
+        val expiresAt: Instant,
+    )
+
+    fun loadPreparedManifestData(): PreparedFinalManifestData? {
+        val snapshot = database.sql(
+            """SELECT epoch, previous_digest, exact_compact_jws, issued_at, expires_at
+               FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run""",
+        ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+            PreparedSnapshotRow(
+                row.get("epoch", Long::class.javaObjectType)!!,
+                row.get("previous_digest", String::class.java)!!,
+                row.get("exact_compact_jws", ByteArray::class.java)!!,
+                row.get("issued_at", Instant::class.java)!!,
+                row.get("expires_at", Instant::class.java)!!,
+            )
+        }.one().block() ?: return null
+        val rows = database.sql(
+            """SELECT list_type, list_uri, exact_compact_jws, layout_json
+               FROM final_status_publication WHERE profile_id=:profile AND run_id=:run""",
+        ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+            val layout = row.get("layout_json", ByteArray::class.java) ?: ByteArray(0)
+            PreparedFinalListRow(
+                row.get("list_type", String::class.java)!!,
+                row.get("list_uri", String::class.java)!!,
+                sha256Hex(row.get("exact_compact_jws", ByteArray::class.java)!!),
+                layout,
+            )
+        }.all().collectList().block().orEmpty()
+            .sortedWith(compareBy(PreparedFinalListRow::statusType, PreparedFinalListRow::listUri))
+        if (rows.isEmpty() || rows.any { it.layoutJson.isEmpty() }) return null
+        val digests = rows.map { FinalStatusListDigest(it.statusType, it.listUri, it.compactJwtSha256) }
+        if (runCatching { FinalStatusListDigest.requireComplete(digests, runId) }.isFailure) return null
+        val prior = if (snapshot.epoch > 0L && snapshot.previousDigest != "0".repeat(64)) {
+            (snapshot.epoch - 1L) to snapshot.previousDigest
+        } else null
+        return PreparedFinalManifestData(
+            profileId = profileId,
+            runId = runId,
+            pidSnapshotDigest = sha256Hex(snapshot.compact),
+            priorPidSnapshot = prior,
+            statusLists = rows,
+            issuedAt = snapshot.issuedAt,
+            expiresAt = snapshot.expiresAt,
+        )
+    }
+
+    fun statusObjectByDigest(digest: String): ExactBytes? = database.sql(
+        """SELECT exact_compact_jws FROM final_status_publication
+           WHERE profile_id=:profile AND run_id=:run""",
+    ).bind("profile", profileId).bind("run", runId)
+        .map { row, _ -> row.get("exact_compact_jws", ByteArray::class.java)!! }
+        .all().collectList().block().orEmpty()
+        .firstOrNull { sha256Hex(it) == digest }
+        ?.let(::ExactBytes)
+
+    private data class PreparedSnapshotRow(
+        val epoch: Long,
+        val previousDigest: String,
+        val compact: ByteArray,
+        val issuedAt: Instant,
+        val expiresAt: Instant,
+    )
 }
 
 class R2dbcFinalPublicationPersistence(
@@ -345,15 +422,20 @@ class R2dbcFinalPublicationPersistence(
                     else Flux.fromIterable(statusLists).concatMap { published ->
                         val compactBytes = published.compact.bytes()
                         val digest = sha256Hex(compactBytes)
+                        val layoutBytes = published.layout?.let(::encodeFinalLayout)
                         client.sql(
                             """INSERT INTO final_status_publication(profile_id,run_id,list_uri,list_type,pid_status_epoch,
-                               exact_compact_jws,issued_at,expires_at) VALUES(:profile,:run,:uri,:type,:epoch,:compact,:issued,:expires)""",
+                               exact_compact_jws,issued_at,expires_at,layout_json)
+                               VALUES(:profile,:run,:uri,:type,:epoch,:compact,:issued,:expires,:layout)""",
                         ).bind("profile", profileId).bind("run", runId).bind("uri", published.uri)
                             .bind("type", published.type.name).let { spec ->
                                 if (published.epoch == null) spec.bindNull("epoch", Long::class.javaObjectType)
                                 else spec.bind("epoch", published.epoch)
                             }.bind("compact", compactBytes).bind("issued", published.issuedAt)
-                            .bind("expires", published.expiresAt).fetch().rowsUpdated()
+                            .bind("expires", published.expiresAt).let { spec ->
+                                if (layoutBytes == null) spec.bindNull("layout", ByteArray::class.java)
+                                else spec.bind("layout", layoutBytes)
+                            }.fetch().rowsUpdated()
                             .then(
                                 client.sql(
                                     """INSERT INTO published_status_object(compact_jws_sha256, exact_compact_jws)
@@ -385,4 +467,16 @@ class MappingDeletionDeadline(private val teardown: Instant) {
     fun requireDeleted(deletedAt: Instant?) {
         if (deletedAt == null || deletedAt > teardown.plus(Duration.ofHours(24))) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
     }
+}
+
+private fun encodeFinalLayout(layout: FinalListLayout): ByteArray {
+    fun indices(values: Set<Int>) = JSON.createArrayNode().also { array ->
+        values.sorted().forEach(array::add)
+    }
+    return Jcs.encode(
+        JSON.createObjectNode()
+            .set("assigned_indices", indices(layout.assignedIndices))
+            .set("decoy_invalid_indices", indices(layout.decoyInvalidIndices))
+            .set("decoy_suspended_indices", indices(layout.decoySuspendedIndices)),
+    )
 }

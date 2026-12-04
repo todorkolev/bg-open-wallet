@@ -650,7 +650,7 @@ class LiveWalletHttpGatewayTest {
             journal.put(otherAccount)
             journal.put(otherIssuer)
 
-            runtime.clock.now = deadline.minusSeconds(5)
+            runtime.clock.now = deadline.minusSeconds(6)
             assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
                 runtime.gateway(authorization).finishMembership(pending.reference)
             })
@@ -659,7 +659,7 @@ class LiveWalletHttpGatewayTest {
             val refreshedEntry = journal.entries().single { it.account == entry.account && it.issuer == entry.issuer }
             assertEquals(deadline.toEpochMilli(), refreshedEntry.authorizationExpiresAt)
 
-            runtime.clock.now = deadline
+            runtime.clock.now = deadline.minusSeconds(1)
             status = 503
             assertEquals(LiveIssue.SERVICE_UNAVAILABLE, liveFailure {
                 runtime.gateway(authorization).finishMembership(pending.reference)
@@ -667,7 +667,7 @@ class LiveWalletHttpGatewayTest {
             assertEquals(listOf(pending), runtime.gateway(authorization).pendingMembership(runtime.issuer))
 
             status = 401
-            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            runtime.clock.now = deadline
             val failure = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
             assertEquals(FullIssue.REQUEST_EXPIRED, (failure as FullRefusal).issue)
             assertEquals(setOf(otherAccount, otherIssuer), journal.entries().toSet())

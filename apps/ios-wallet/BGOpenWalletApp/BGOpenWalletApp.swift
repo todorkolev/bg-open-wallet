@@ -160,6 +160,7 @@ struct BGOpenWalletApp: App {
             let signingHistory = info("BGOWPIDSigningHistoryBase64")
                 .flatMap { Data(base64Encoded: $0) }
                 .flatMap { try? PIDSigningHistory.fromRelease($0) }
+            let runPlannedTeardown = parsePlannedTeardown(info("BGOWRunPlannedTeardown")) ?? signingHistory?.plannedTeardown
             let poaStatusKey = info("BGOWPoAStatusSignerSPKI").flatMap { Data(base64Encoded: $0) }
                 .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) }
             let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
@@ -167,7 +168,8 @@ struct BGOpenWalletApp: App {
                 info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.map {
                     LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
                         crl: $0, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey,
-                        pidRoots: issuerRoots, crlStore: PartitionedLivePoaCRLStore(storage: storage))
+                        pidRoots: issuerRoots, plannedTeardown: runPlannedTeardown,
+                        crlStore: PartitionedLivePoaCRLStore(storage: storage))
                 }
             }
             let pidPool = try PidBatchPool(
@@ -181,7 +183,15 @@ struct BGOpenWalletApp: App {
                 throw StartupFailure.trustAnchorsMissing
             }
             let catalogue = liveCatalogue(storage: storage)
-            let membership = catalogue == nil ? nil : try fullMembershipAuthorizer(storage: storage, domains: domains)
+            let membership = catalogue == nil ? nil : try fullMembershipAuthorizer(
+                storage: storage, domains: domains, plannedTeardown: runPlannedTeardown)
+            let readerAccessPolicy = WalletViewModel.makeLiveReaderAccessPolicy(
+                storage: storage,
+                runID: info("BGOWLiveRunID"),
+                crlBase64: info("BGOWReaderAccessCRLBase64"),
+                rpRegistryProjectionJWS: info("BGOWRPRegistryProjectionJWS"),
+                projectionSignersSPKIBase64: info("BGOWRPProjectionSignersSPKIBase64")
+            )
             let live = LiveWalletHTTPGateway(
                 transport: transport, domains: domains, catalogue: catalogue, membership: membership, storage: storage, enrollmentKeys: liveKeys,
                 activationStore: PartitionedLiveActivationStateStore(storage: storage),
@@ -205,7 +215,9 @@ struct BGOpenWalletApp: App {
                 lostUnitReplacement: try lostUnitReplacement(),
                 poaTransport: PinnedPoaTransport(trustStore: tlsTrust),
                 poaIssuerTrust: poaTrust,
-                poaHardwareAttester: AppleAppAttestHolderHardwareAttester()
+                poaHardwareAttester: AppleAppAttestHolderHardwareAttester(),
+                plannedTeardown: runPlannedTeardown,
+                trustedTime: { nil }
             )
             #if PRODUCTION_BUILD
             let demo: any WalletFlowGateway = live
@@ -224,6 +236,7 @@ struct BGOpenWalletApp: App {
             liveMembership = membership
             model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool,
                                     readerTrustRoots: readerTrustRoots(),
+                                    readerAccessPolicy: readerAccessPolicy,
                                     issuerTrustRoots: issuerRoots,
                                     pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
                                     allowsDemoMode: walletAllowsDemoMode)
@@ -274,14 +287,27 @@ struct BGOpenWalletApp: App {
         return try LiveTrustStore(pinnedRootDER: der, domains: domains)
     }
 
-    private func fullMembershipAuthorizer(storage: WalletPlatformStorage, domains: LiveServiceDomains) throws -> LiveFullMembershipAuthorizer? {
+    private func parsePlannedTeardown(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let seconds = Int64(raw), seconds > 0 {
+            return Date(timeIntervalSince1970: TimeInterval(seconds))
+        }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let date = plain.date(from: raw) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: raw)
+    }
+
+    private func fullMembershipAuthorizer(storage: WalletPlatformStorage, domains: LiveServiceDomains, plannedTeardown: Date?) throws -> LiveFullMembershipAuthorizer? {
         guard let signer = info("BGOWFullMembershipSignerSPKI") else { return nil }
         guard let data = Data(base64Encoded: signer), let runID = info("BGOWLiveRunID") else { throw LiveWalletError.trustRequired }
         return LiveFullMembershipAuthorizer(keys: SecureEnclaveOperationFacade.credentialKeys, runID: runID, domains: domains,
             storage: storage, signingKey: try WalletECDSA.publicKey(fromSPKI: data),
             holderHardwareAttester: AppleAppAttestHolderHardwareAttester(), openBrowser: { url in
                 await UIApplication.shared.open(url)
-            })
+            }, plannedTeardown: plannedTeardown)
     }
 
     private func lostUnitReplacement() throws -> PIDLostUnitReplacement? {

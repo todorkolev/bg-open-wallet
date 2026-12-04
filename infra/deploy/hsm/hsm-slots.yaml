@@ -27,35 +27,41 @@ policy:
 # Slot model (reconciled with the Helm chart, global.hsm.provider):
 #   cloudhsm    - AWS CloudHSM v2 (the Terraform-provisioned default). A CloudHSM cluster exposes
 #                 exactly ONE PKCS#11 slot, so every SunPKCS11 config uses slotListIndex = 0 and
-#                 slot_index below is NOT a slot number. Per-key isolation is enforced by a
-#                 dedicated Crypto User (CU) per service (cloudhsm_crypto_users; the PIN Secret
+#                 slot_index below is NOT a slot number. Per-domain key isolation is enforced by a
+#                 dedicated Crypto User (CU) per key domain (cloudhsm_crypto_users; the PIN Secret
 #                 <fullname>-<service>-hsm-pin holds "<cu>:<password>") and CU key ownership
-#                 (keys are created by the owning CU in the ceremony and never shared).
-#                 hsm_cluster selects the cluster: witness-cosigner lives on the INDEPENDENT
-#                 witness cluster (terraform aws_cloudhsm_v2_cluster.witness) so a compromise of
-#                 the main cluster cannot forge witness cosignatures.
-#   partitioned - Thales Luna / Utimaco / Entrust: one partition (slot) per logical key, so
-#                 slotListIndex = slot_index (0..8); the chart's hsmSlots[].slotIndex must match.
+#                 (keys are created by the owning domain CU in the ceremony and never shared across
+#                 distinct domains).
+#                 hsm_cluster selects the cluster: the three independent witness domains
+#                 (release-operator, independent-review, audit) live on the INDEPENDENT witness
+#                 cluster (terraform aws_cloudhsm_v2_cluster.witness), each with its own dedicated
+#                 CU, distinct workload SPIFFE identity, and paired P-256 ES256 + Ed25519 C2SP keys,
+#                 so a compromise of the main cluster or another domain cannot forge cosignatures.
+#   partitioned - Thales Luna / Utimaco / Entrust: one partition (slot) per key domain, so
+#                 slotListIndex = slot_index (0..10); the chart's hsmSlots[].slotIndex must match.
 slot_model:
   cloudhsm:
     slot_list_index: 0
-    isolation: per-service-crypto-user
+    isolation: per-domain-crypto-user
     clusters:
       main: [pid-issuer-signing-key, mdl-ehic-issuer-signing-key, wua-ka-signer-key, trust-lote-signer-key,
              rp-access-ca-signing-key, rp-registration-ca-signing-key, status-list-signer-key,
              transparency-log-signing-key]
-      witness: [witness-cosigner-signing-key]
+      witness: [witness-release-operator-jws-signing-key, witness-release-operator-c2sp-signing-key,
+                witness-independent-review-jws-signing-key, witness-independent-review-c2sp-signing-key,
+                witness-audit-jws-signing-key, witness-audit-c2sp-signing-key]
   partitioned:
     slot_list_index: slot_index
-    partitions: 9
+    partitions: 11
 
 slots:
   - slot_index: 0
     partition_label: bgow-prod-pid-issuer
+    key_domain: pid-issuer
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-pid-issuer
     logical_key_id: pid-issuer-signing-key
     key_label: bgow-pid-issuer-ec-p384-v1
     purpose: "PID Issuer signing key for SD-JWT VC and ISO/IEC 18013-5 mdoc Person Identification Data"
@@ -71,10 +77,11 @@ slots:
 
   - slot_index: 1
     partition_label: bgow-prod-attestation-issuer
+    key_domain: attestation-issuer
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-attestation-issuer
     logical_key_id: mdl-ehic-issuer-signing-key
     key_label: bgow-mdl-ehic-issuer-ec-p256-v1
     purpose: "mDL, EHIC, and QEAA/EAA attestation issuer signing key"
@@ -90,13 +97,14 @@ slots:
 
   - slot_index: 2
     partition_label: bgow-prod-wua-ka-signer
+    key_domain: wua-ka-signer
     hsm_cluster: main
     custody: ops-keys-broker
     # One dedicated crypto user per key domain: only the ops-keys broker (BrokerMain) holds
     # HSM sessions. Application workloads sign through ops-keys over SPIFFE mTLS and never
     # mount PKCS#11 modules, client credentials, or HSM PINs.
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-wua-ka
     logical_key_id: wua-ka-signer-key
     key_label: bgow-wua-ka-signer-ec-p256-v1
     purpose: "Wallet Unit Attestation (WUA), Key Attestation (KA), and remote-wipe directive signer"
@@ -112,6 +120,7 @@ slots:
 
   - slot_index: 3
     partition_label: bgow-prod-trust-lote-signer
+    key_domain: trust-lote-signer
     hsm_cluster: main
     custody: offline
     cloudhsm_crypto_users:
@@ -130,10 +139,11 @@ slots:
 
   - slot_index: 4
     partition_label: bgow-prod-rp-access-ca
+    key_domain: rp-access-ca
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-rp-access-ca
     logical_key_id: rp-access-ca-signing-key
     key_label: bgow-rp-access-ca-ec-p384-v1
     purpose: "Relying Party Access Certificate Authority (ETSI TS 119 411-8) X.509 and CRL signing key"
@@ -149,10 +159,11 @@ slots:
 
   - slot_index: 5
     partition_label: bgow-prod-rp-registration-ca
+    key_domain: rp-registration-ca
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-rp-registration-ca
     logical_key_id: rp-registration-ca-signing-key
     key_label: bgow-rp-registration-ca-ec-p384-v1
     purpose: "Relying Party Registration Certificate Authority signing key"
@@ -168,10 +179,11 @@ slots:
 
   - slot_index: 6
     partition_label: bgow-prod-status-list-signer
+    key_domain: status-list-signer
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-status-list
     logical_key_id: status-list-signer-key
     key_label: bgow-status-list-ec-p256-v1
     purpose: "IETF Token Status List and WUA/PID/Attestation revocation status signer"
@@ -187,10 +199,11 @@ slots:
 
   - slot_index: 7
     partition_label: bgow-prod-transparency-log
+    key_domain: transparency-log
     hsm_cluster: main
     custody: ops-keys-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys
+      - bgow-cu-ops-keys-transparency-log
     logical_key_id: transparency-log-signing-key
     key_label: bgow-transparency-log-ec-p256-v1
     purpose: "Release transparency log checkpoint (Signed Tree Head) signer"
@@ -205,20 +218,109 @@ slots:
       - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys"
 
   - slot_index: 8
-    partition_label: bgow-prod-witness-cosigner
+    partition_label: bgow-prod-witness-release-operator
+    key_domain: witness-release-operator
+    witness_domain: release-operator
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
-      - bgow-cu-ops-keys-witness
-    logical_key_id: witness-cosigner-signing-key
-    key_label: bgow-witness-cosigner-ec-p256-v1
-    purpose: "Independent transparency log witness cosignature signer"
+      - bgow-cu-ops-keys-witness-release-operator
+    logical_key_id: witness-release-operator-jws-signing-key
+    key_label: bgow-witness-release-operator-ec-p256-v1
+    purpose: "Independent release-operator transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"
     algorithm: ECDSA
     curve: secp256r1
     jws_alg: ES256
+    keys:
+      - logical_key_id: witness-release-operator-jws-signing-key
+        key_label: bgow-witness-release-operator-ec-p256-v1
+        algorithm: ECDSA
+        curve: secp256r1
+        jws_alg: ES256
+        pkcs11_mechanism: CKM_ECDSA
+        purpose: "release-operator project witness JWS cosignature signer"
+      - logical_key_id: witness-release-operator-c2sp-signing-key
+        key_label: bgow-witness-release-operator-ed25519-c2sp-v1
+        algorithm: EdDSA
+        curve: Ed25519
+        pkcs11_mechanism: CKM_EDDSA
+        cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
+        purpose: "release-operator external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
     rotation_period_days: 365
     quorum_policy:
       security_officer: "3-of-5"
       crypto_officer: "2-of-4"
     authorized_spiffe_ids:
-      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys-witness"
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys-witness-release-operator"
+
+  - slot_index: 9
+    partition_label: bgow-prod-witness-independent-review
+    key_domain: witness-independent-review
+    witness_domain: independent-review
+    hsm_cluster: witness
+    custody: ops-keys-witness-broker
+    cloudhsm_crypto_users:
+      - bgow-cu-ops-keys-witness-independent-review
+    logical_key_id: witness-independent-review-jws-signing-key
+    key_label: bgow-witness-independent-review-ec-p256-v1
+    purpose: "Independent independent-review transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"
+    algorithm: ECDSA
+    curve: secp256r1
+    jws_alg: ES256
+    keys:
+      - logical_key_id: witness-independent-review-jws-signing-key
+        key_label: bgow-witness-independent-review-ec-p256-v1
+        algorithm: ECDSA
+        curve: secp256r1
+        jws_alg: ES256
+        pkcs11_mechanism: CKM_ECDSA
+        purpose: "independent-review project witness JWS cosignature signer"
+      - logical_key_id: witness-independent-review-c2sp-signing-key
+        key_label: bgow-witness-independent-review-ed25519-c2sp-v1
+        algorithm: EdDSA
+        curve: Ed25519
+        pkcs11_mechanism: CKM_EDDSA
+        cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
+        purpose: "independent-review external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
+    rotation_period_days: 365
+    quorum_policy:
+      security_officer: "3-of-5"
+      crypto_officer: "2-of-4"
+    authorized_spiffe_ids:
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys-witness-independent-review"
+
+  - slot_index: 10
+    partition_label: bgow-prod-witness-audit
+    key_domain: witness-audit
+    witness_domain: audit
+    hsm_cluster: witness
+    custody: ops-keys-witness-broker
+    cloudhsm_crypto_users:
+      - bgow-cu-ops-keys-witness-audit
+    logical_key_id: witness-audit-jws-signing-key
+    key_label: bgow-witness-audit-ec-p256-v1
+    purpose: "Independent audit transparency witness (paired ES256 project JWS + Ed25519 C2SP v1.0.1 type-0x04)"
+    algorithm: ECDSA
+    curve: secp256r1
+    jws_alg: ES256
+    keys:
+      - logical_key_id: witness-audit-jws-signing-key
+        key_label: bgow-witness-audit-ec-p256-v1
+        algorithm: ECDSA
+        curve: secp256r1
+        jws_alg: ES256
+        pkcs11_mechanism: CKM_ECDSA
+        purpose: "audit project witness JWS cosignature signer"
+      - logical_key_id: witness-audit-c2sp-signing-key
+        key_label: bgow-witness-audit-ed25519-c2sp-v1
+        algorithm: EdDSA
+        curve: Ed25519
+        pkcs11_mechanism: CKM_EDDSA
+        cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
+        purpose: "audit external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
+    rotation_period_days: 365
+    quorum_policy:
+      security_officer: "3-of-5"
+      crypto_officer: "2-of-4"
+    authorized_spiffe_ids:
+      - "spiffe://prod.bgow.eudi.bg/ns/bg-open-wallet/sa/bgow-ops-keys-witness-audit"

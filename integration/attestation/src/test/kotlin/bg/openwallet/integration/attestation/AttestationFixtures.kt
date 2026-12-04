@@ -47,7 +47,7 @@ internal data class TlsCerts(val material: TlsServerMaterial, val root: X509Cert
 internal fun mdocCerts(now: Instant, runId: String, trustProjectionKey: KeyPair = attestEcKey()): MdocCerts {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val activation = now.minusSeconds(5 * 3600 + 37)
-    val teardown = now.plusSeconds(10L * 86400)
+    val teardown = Canon.plannedTeardown
     val iacaKey = attestEcKey()
     val signerKey = attestEcKey()
     val iacaName = X500Name("CN=BGOW Synthetic PoA IACA")
@@ -210,8 +210,7 @@ internal class StatusCounterpart(
 
     override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus {
         check(wiaDigest.matches(Regex("[0-9a-f]{64}")))
-        return UpstreamStatus("https://status.bg-open-wallet.test/wia/v1/$runId/list-1", 7,
-            now().plusSeconds(41L * 86400))
+        return UpstreamStatus("https://status.bg-open-wallet.test/wia/v1/$runId/list-1", 7, Canon.statusExpiresAt)
     }
 
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {

@@ -204,12 +204,16 @@ class TokenStatusListVerifier(
         }
         val lst = statusList.string("lst")
         require(BASE64URL.matches(lst)) { "status list lst must be base64url" }
+        val compressedList = url.decode(lst)
+        require(urlEncoder.encodeToString(compressedList) == lst) {
+            "status list lst is not canonical unpadded base64url"
+        }
         val admissibleUntil = minOf(exp, iat.plus(maxCacheLifetime))
         require(now.isBefore(admissibleUntil)) { "status list freshness window has elapsed" }
         val evidence = TokenStatusListEvidence(
             uri = expectedUri,
             bits = bits.toInt(),
-            compressedList = url.decode(lst),
+            compressedList = compressedList,
             issuedAt = iat.minus(maxClockSkew),
             expiresAt = admissibleUntil,
             exactInflatedBytes = if (poa == null) null else 2_048,

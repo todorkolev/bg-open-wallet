@@ -58,7 +58,7 @@ internal object Canon {
     const val syntheticOutcome = "SYNTHETIC_ONLY"
 
     val now: Instant = Instant.parse("2026-08-24T12:00:05Z")
-    val plannedTeardown: Instant = now.plusSeconds(10 * 24 * 3600L)
+    val plannedTeardown: Instant = bg.openwallet.integration.onboarding.Canon.plannedTeardown
     val statusExpiresAt: Instant = plannedTeardown.plusSeconds(31 * 24 * 3600L)
     val componentIds = listOf("SVC-WP", "SVC-PID", "SVC-ATTEST", "SVC-STATUS")
     val disabledBoundaries = setOf(

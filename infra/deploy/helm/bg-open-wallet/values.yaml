@@ -155,6 +155,11 @@ global:
     # Staging uses k8s-secret for cluster integration; production requires hsm-edge (non-exportable
     # HSM-backed edge TLS termination with zero exportable Kubernetes TLS Secret private keys).
     edgeTlsCustody: k8s-secret
+    hsmEdge:
+      provider: openssl-pkcs11-provider
+      sslRejectHandshake: true
+      certificatePath: /etc/bgow/edge-tls/fullchain.pem
+      pkcs11KeyUri: "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private"
     tlsMinVersion: "1.3"
     tlsCipherSuites: "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
     hstsMaxAge: 63072000
@@ -250,10 +255,18 @@ services:
       targetMemoryUtilizationPercentage: 80
     pdb:
       minAvailable: 1
+    # Public ingress exposes ONLY public client endpoints; /internal/v1/issuer-nonces,
+    # /internal/v1/lifecycle-*, /v1/selfcare/*, /livez and /readyz remain cluster-internal only.
     ingress:
       exposed: true
       host: wallet-provider.staging.wallet.egov.bg
-      path: /
+      paths:
+      - /v1/bootstrap
+      - /v1/unit/
+      - /v1/device-evidence/
+      - /v1/w2w/verifier-provisioning
+      - /proof-of-age/v1/
+      - /v1/lifecycle/
       tlsSecretName: wallet-provider-tls
     allowedIngressServices:
     - operator-portal
@@ -365,7 +378,7 @@ services:
     env:
       BGOW_ATTEST_PORT: '{{ (index .Values.services "attestation-provider").port }}'
       BGOW_ATTEST_STATE_PATH: /var/lib/bgow/attestation-provider/state
-      BGOW_WP_INTERNAL_BASE_URL: http://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "wallet-provider") }}
+      BGOW_WP_INTERNAL_BASE_URL: https://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "wallet-provider") }}
     requiredEnv:
     - BGOW_RUN_ID
     - BGOW_PLANNED_TEARDOWN
@@ -379,6 +392,8 @@ services:
     - BGOW_WP_ISSUER_CALLBACK_SECRET
     extraEnv: []
     envFrom: []
+    tls:
+      enabled: true
     extraEgress: []
     egressExternalHttps: false
     probes:
@@ -447,25 +462,23 @@ services:
     envFrom: []
     tls:
       enabled: true
-    # Mount each sealed trust-archive file via subPath so Kubernetes bind-mounts regular files
-    # rather than atomic-writer ..data symlinks (docs/components/svc-trust.md).
-    secretMounts:
-    - name: archive
-      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
-      mountPath: /etc/bgow/trust-archive/bootstrap.jws
-      subPath: bootstrap.jws
-    - name: archive
-      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
-      mountPath: /etc/bgow/trust-archive/bootstrap-signer.spki
-      subPath: bootstrap-signer.spki
-    - name: archive
-      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
-      mountPath: /etc/bgow/trust-archive/projection-chain.json
-      subPath: projection-chain.json
-    - name: archive
-      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
-      mountPath: /etc/bgow/trust-archive/time-chain.json
-      subPath: time-chain.json
+    # Mount the 30-day sealed trust archive from a read-only encrypted PersistentVolumeClaim
+    # (never a Kubernetes Secret, which hits the 1 MiB etcd ceiling on 30-day runs), binding all
+    # 5 required archive files including time-chain.json.prepared-final (docs/components/svc-trust.md).
+    archivePvc:
+      enabled: true
+      claimName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
+      storageClassName: '{{ .Values.global.persistence.storageClassName }}'
+      accessMode: ReadOnlyMany
+      size: 2Gi
+      mountPath: /etc/bgow/trust-archive
+      readOnly: true
+      files:
+      - bootstrap.jws
+      - bootstrap-signer.spki
+      - projection-chain.json
+      - time-chain.json
+      - time-chain.json.prepared-final
     extraEgress: []
     egressExternalHttps: false
     probes:
@@ -599,6 +612,7 @@ services:
       BGOW_RPREG_ACCESS_ARTIFACTS_PATH: /var/lib/bgow/rp-registry/access-artifacts.json
       BGOW_RPREG_REGISTRY_STATE_PATH: /var/lib/bgow/rp-registry/registry-state.json
       BGOW_RPREG_AUDIT_STATE_PATH: /var/lib/bgow/rp-registry/audit-state.json
+      BGOW_RPREG_PROFILE_ID: synthetic-full-v1
     requiredEnv:
     - BGOW_RUN_ID
     - BGOW_RUN_START
@@ -1013,7 +1027,8 @@ services:
 
   operator-portal:
     enabled: true
-    productionReady: true
+    productionReady: false
+    pendingReason: 'SYNTHETIC_FULL_V1-only operator portal; production RACI, federation, and hosting remain OPEN (docs/components/app-operator.md).'
     signer: none.
     statefulSet: false
     replicaCount: 2
@@ -1033,6 +1048,10 @@ services:
       OPERATOR_PORT: '{{ (index .Values.services "operator-portal").port }}'
       OPERATOR_BIND_ADDRESS: 0.0.0.0
       OPERATOR_ORIGIN: 'https://{{ (index .Values.services "operator-portal").ingress.host }}'
+      OPERATOR_TLS_CERT_FILE: /etc/bgow/tls/tls.crt
+      OPERATOR_TLS_KEY_FILE: /etc/bgow/tls/tls.key
+      OPERATOR_TLS_CLIENT_CA_FILE: /etc/bgow/tls/ca.crt
+      OPERATOR_TLS_CLIENT_AUTH: require
     requiredEnv:
     - OPERATOR_MODULE
     - OPERATOR_ISSUER
@@ -1053,11 +1072,10 @@ services:
       - protocol: TCP
         port: 8443
     egressExternalHttps: false
+    # mTLS (OPERATOR_TLS_CLIENT_AUTH=require) rejects kubelet httpGet probes that present no
+    # client certificate, so probes use tcpSocket on the TLS listener port.
     probes:
-      type: httpGet
-      scheme: HTTPS
-      livenessPath: /healthz
-      readinessPath: /healthz
+      type: tcpSocket
     resources:
       requests:
         cpu: 200m
@@ -1074,11 +1092,18 @@ services:
     pdb:
       minAvailable: 1
     trustedProxyCidrsEnv: OPERATOR_TRUSTED_PROXY_CIDRS
-    # Restricted synthetic .test origin with mTLS/HTTPS backend hop and cookie-based sticky
-    # session affinity for multi-replica OIDC callback/session continuity (docs/components/app-operator.md).
+    # Restricted to the exact 5 canonical SYNTHETIC_FULL_V1 module .test authorities
+    # (baseline/test-profiles/synthetic-full-v1.yaml) with HTTPS/mTLS backend hop and cookie
+    # sticky session affinity for multi-replica OIDC login continuity.
     ingress:
       exposed: true
-      host: operator.bg-open-wallet.test
+      host: audit.operator.bg-open-wallet.test
+      hosts:
+      - approval.operator.bg-open-wallet.test
+      - audit.operator.bg-open-wallet.test
+      - incident-review.operator.bg-open-wallet.test
+      - provider-registrar.operator.bg-open-wallet.test
+      - rp-registrar.operator.bg-open-wallet.test
       path: /
       tlsSecretName: operator-portal-tls
       backendProtocol: HTTPS
@@ -1178,6 +1203,83 @@ services:
     - wallet-provider
     - status-service
     - attestation-provider
+    egressTargets: []
+
+  ops-keys-witness:
+    enabled: true
+    # Not production-ready until the same OPS-KEYS broker prerequisites hold on the independent
+    # witness HSM cluster (rendering fails if enabled in production).
+    productionReady: false
+    pendingReason: 'Prerequisites outstanding: (1) witness-service callers must speak the mutual-TLS binary broker RPC on 8443; (2) bootstrap-retired init step for SPIRE ceremony; (3) SPIFFE ID layout alignment; (4) automated <24h X.509-SVID rotation across the 3 independent witness domains.'
+    signer: 'Independent witness OPS-KEYS broker (infra/key-management BrokerMain): HSM-backed signing on the independent witness cluster for release-operator, independent-review, and audit witness domains (paired P-256 ES256 + Ed25519 C2SP keys).'
+    statefulSet: true
+    replicaCount: 1
+    port: 8443
+    metricsPort: null
+    image:
+      repository: ops-keys
+      digest: sha256:0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c
+    hsmAccess: true
+    hsmSlots:
+    - name: witness-release-operator
+      slotIndex: 8
+    - name: witness-independent-review
+      slotIndex: 9
+    - name: witness-audit
+      slotIndex: 10
+    hsmCluster: witness
+    databaseAccess: false
+    env:
+      BGOW_BROKER_MODE: normal
+      BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness/state
+      BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness/tokens
+      BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
+      BGOW_PKCS11_SLOT: '{{ if eq .Values.global.hsm.provider "cloudhsm" }}0{{ else }}8{{ end }}'
+      BGOW_TOKEN_PIN_FILE: /run/secrets/hsm/pin
+      BGOW_SPIFFE_TRUST_DOMAIN: '{{ .Values.global.spire.trustDomain }}'
+      BGOW_TRUST_ROOT_DER: /etc/bgow/ops-keys-witness/trust-root.der
+      BGOW_TLS_KEYSTORE: /etc/bgow/ops-keys-witness/tls.p12
+      BGOW_TLS_PASSWORD_FILE: /etc/bgow/ops-keys-witness/tls.password
+      BGOW_OPERATOR_APPROVAL_KEYS_FILE: /etc/bgow/ops-keys-witness/operator-approval-keys.json
+    requiredEnv:
+    - BGOW_PROFILE_ID
+    - BGOW_RUN_ID
+    - BGOW_BROKER_DOMAIN
+    - BGOW_PKCS11_LIBRARY_SHA256
+    - BGOW_PKCS11_TOKEN_LABEL
+    extraEnv: []
+    envFrom: []
+    secretMounts:
+    - name: broker
+      secretName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "ops-keys-witness-broker") }}'
+      mountPath: /etc/bgow/ops-keys-witness
+    persistence:
+      mountPath: /var/lib/bgow/ops-keys-witness
+      size: 5Gi
+    extraEgress: []
+    egressExternalHttps: false
+    probes:
+      type: tcpSocket
+    resources:
+      requests:
+        cpu: 200m
+        memory: 384Mi
+      limits:
+        cpu: '1'
+        memory: 768Mi
+    hpa:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 1
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+    ingress:
+      exposed: false
+      host: ''
+      path: /
+      tlsSecretName: ''
+    allowedIngressServices:
+    - witness-service
     egressTargets: []
 
   wallet-unit-services:

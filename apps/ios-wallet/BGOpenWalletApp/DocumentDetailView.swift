@@ -135,9 +135,11 @@ struct DocumentDetailView: View {
                     WalletLabel("age.privacy.empty")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    WalletAction(key: "issuance.age", icon: "arrow.clockwise", prominent: false,
-                                 disabled: model.state.isRunning(.issuance)) {
-                        Task { _ = await model.perform(.issuance) { try await $0.issueAge() } }
+                    if model.canTriggerManualPoaReplenishment {
+                        WalletAction(key: "issuance.age", icon: "arrow.clockwise", prominent: false,
+                                     disabled: model.state.isRunning(.issuance)) {
+                            Task { _ = await model.perform(.issuance) { try await $0.issueAge() } }
+                        }
                     }
                 }
             }

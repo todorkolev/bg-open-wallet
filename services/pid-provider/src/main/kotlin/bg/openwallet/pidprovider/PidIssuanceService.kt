@@ -130,8 +130,10 @@ class PidIssuanceService(
     val publicOrigin: String = CanonicalPidProfile.credentialIssuer,
     private val minimumKeyAssurance: PidKeyAssurance = PidKeyAssurance.HIGH,
     private val standaloneMobileEnabled: Boolean = issuerNonceTokens != null,
-
+    private val pidNonceCallback: IssuerNonceCallback? = null,
+    private val requireDpopNonce: Boolean = false,
 ) {
+    private val dpopNonces = LinkedHashMap<String, Instant>()
     internal val eAuthBrowser = nationalBrowserSource?.let { source ->
         source.saml?.let { EAuthBrowserFlow(it, source.idpSsoLocation, clock) }
     }
@@ -174,7 +176,12 @@ class PidIssuanceService(
         val presentedJkt = command.dpopJkt.takeIf(String::isNotEmpty)
         if (presentedJkt != null && !isCanonicalB64Octets(presentedJkt, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val dpop = command.dpopProof?.let {
-            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen)
+            val now = clock.instant()
+            Jose.verifyDpop(
+                it, "POST", command.endpoint, now, presentedJkt, null, store::replaySeen,
+                allowServerNonce = true,
+                validateServerNonce = { presented -> validateServerDpopNonce(presented, now, resourceChallenge = false) },
+            )
         }
         val dpopJkt = dpop?.keyThumbprint ?: presentedJkt ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (grant is ScopeGrant.Standalone) return parStandalone(command, grant.requestedScope, dpopJkt, dpop)
@@ -373,7 +380,12 @@ class PidIssuanceService(
         if (sha256B64(command.codeVerifier) != transaction.codeChallenge) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val wia = certificateVerifier.verifyWia(command.wia, command.runId)
         val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.runId)
-        val dpopReservation = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.dpopJkt, null, store::replaySeen)
+        val tokenNow = clock.instant()
+        val dpopReservation = Jose.verifyDpop(
+            command.dpop, "POST", command.endpoint, tokenNow, transaction.dpopJkt, null, store::replaySeen,
+            allowServerNonce = true,
+            validateServerNonce = { presented -> validateServerDpopNonce(presented, tokenNow, resourceChallenge = false) },
+        )
         if (transaction.grantedScope != null) {
             if (command.poaDpopProof.isNotEmpty() || !allowsStandaloneScope(transaction.grantedScope)) {
                 throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -537,7 +549,25 @@ class PidIssuanceService(
     private fun requireExtendedScope(transaction: Transaction): ExtendedCredentialScope =
         transaction.grantedScope?.let(ExtendedCredentialScope::fromWire) ?: throw ProtocolFailure(FailureReason.CONFLICT)
 
-    fun nonce(runId: String, sourceIp: String? = null): NonceResult = allocateNonce(runId, sourceIp)
+    fun nonce(runId: String, sourceIp: String? = null): NonceResult {
+        val result = allocateNonce(runId, sourceIp)
+        if (pidNonceCallback != null) {
+            try {
+                pidNonceCallback.registerPid(runId, result, clock.instant())
+            } catch (failure: Exception) {
+                val interrupted = Thread.interrupted()
+                try {
+                    store.releaseUnusedNonce(result.nonce)
+                } catch (secondary: Exception) {
+                    failure.addSuppressed(secondary)
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+                throw failure
+            }
+        }
+        return result
+    }
 
     fun signedNonce(runId: String, sourceIp: String? = null): NonceResult {
         val signer = issuerNonceTokens?.takeIf { standaloneMobileEnabled } ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
@@ -567,7 +597,48 @@ class PidIssuanceService(
         val nonce = signer?.issue(publicOrigin, id, now, expiry) ?: id
         store.createNonce(NonceState(nonce, expiry, sourceIp = normalizedNonceSource(sourceIp)), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
-        return NonceResult(nonce, expiry)
+        val dpopNonce = if (signer == null) issueServerDpopNonce(now) else null
+        return NonceResult(nonce, expiry, dpopNonce = dpopNonce, issuedAt = now)
+    }
+
+    private fun issueServerDpopNonce(now: Instant = clock.instant()): String = synchronized(dpopNonces) {
+        val iterator = dpopNonces.entries.iterator()
+        while (iterator.hasNext()) {
+            if (!now.isBefore(iterator.next().value)) iterator.remove()
+        }
+        while (dpopNonces.size >= 4096) {
+            val eldest = dpopNonces.entries.iterator()
+            if (eldest.hasNext()) {
+                eldest.next()
+                eldest.remove()
+            }
+        }
+        val value = randomB64(32)
+        dpopNonces[value] = now.plusSeconds(300)
+        value
+    }
+
+    private fun validateServerDpopNonce(presented: String?, now: Instant, resourceChallenge: Boolean) {
+        if (presented == null) {
+            if (requireDpopNonce) {
+                throw DpopNonceChallengeException(issueServerDpopNonce(now), resourceChallenge)
+            }
+            return
+        }
+        if (!isCanonicalB64Octets(presented, 32)) {
+            throw DpopNonceChallengeException(issueServerDpopNonce(now), resourceChallenge)
+        }
+        val valid = synchronized(dpopNonces) {
+            val iterator = dpopNonces.entries.iterator()
+            while (iterator.hasNext()) {
+                if (!now.isBefore(iterator.next().value)) iterator.remove()
+            }
+            val expiry = dpopNonces.remove(presented)
+            expiry != null && now.isBefore(expiry)
+        }
+        if (!valid) {
+            throw DpopNonceChallengeException(issueServerDpopNonce(now), resourceChallenge)
+        }
     }
 
     @Synchronized fun credential(command: CredentialCommand): IssuedCredential {
@@ -914,10 +985,18 @@ class PidIssuanceService(
         val now = clock.instant()
         val canonicalEndpoint = credentialEndpoint(transaction.runId)
         return try {
-            Jose.verifyDpop(dpop, method, endpoint, now, transaction.dpopJkt, accessToken, store::replaySeen)
+            Jose.verifyDpop(
+                dpop, method, endpoint, now, transaction.dpopJkt, accessToken, store::replaySeen,
+                allowServerNonce = true,
+                validateServerNonce = { presented -> validateServerDpopNonce(presented, now, resourceChallenge = true) },
+            )
         } catch (failure: ProtocolFailure) {
             if (failure.reason != FailureReason.WRONG_ENDPOINT || endpoint == canonicalEndpoint) throw failure
-            Jose.verifyDpop(dpop, method, canonicalEndpoint, now, transaction.dpopJkt, accessToken, store::replaySeen)
+            Jose.verifyDpop(
+                dpop, method, canonicalEndpoint, now, transaction.dpopJkt, accessToken, store::replaySeen,
+                allowServerNonce = true,
+                validateServerNonce = { presented -> validateServerDpopNonce(presented, now, resourceChallenge = true) },
+            )
         }
     }
 
@@ -1175,8 +1254,10 @@ class PidIssuanceService(
                 transaction.dpopJkt,
                 command.accessToken,
                 store::replaySeen,
+                allowServerNonce = true,
+                validateServerNonce = { presented -> validateServerDpopNonce(presented, now, resourceChallenge = true) },
             )
-        } catch (_: ProtocolFailure) {
+        } catch (failure: ProtocolFailure) {
             throw ProtocolFailure(FailureReason.WRONG_JKT)
         }
         if (command.clientAttestation != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)

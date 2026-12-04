@@ -8,6 +8,7 @@ import java.net.Proxy
 import java.net.URI
 import java.net.URL
 import java.security.interfaces.ECPublicKey
+import java.time.Instant
 import java.util.Base64
 import java.util.Locale
 import javax.net.ssl.SSLSocketFactory
@@ -28,6 +29,7 @@ internal data class LiveSettings(
         PidActivationLineage(PidActivationLineage.Kind.LOST_UNIT_REPLACEMENT, it, BuildConfig.PID_REPLACEMENT_STATUS_COMMIT)
     },
     val membershipAuthorizationServer: String = BuildConfig.LIVE_MEMBERSHIP_AUTHORIZATION_SERVER,
+    val plannedTeardown: Instant? = BuildConfig.RUN_PLANNED_TEARDOWN.takeIf(String::isNotBlank)?.let(Instant::parse),
 ) {
     fun endpoints(policy: LiveTransportPolicy) = LiveService.entries.associateWith { service ->
         val value = bases.getValue(service).trim()

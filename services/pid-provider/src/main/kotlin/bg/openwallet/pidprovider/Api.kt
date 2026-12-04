@@ -399,24 +399,45 @@ class PidController @Autowired constructor(
     @PostMapping("/openid4vci/{runId}/nonce")
     fun nonce(
         @PathVariable runId: String, exchange: ServerWebExchange,
-    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::nonce)
+    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::nonce, strictOrdinary = true)
 
     @PostMapping("/openid4vci/{runId}/signed-nonce")
     fun signedNonce(
         @PathVariable runId: String, exchange: ServerWebExchange,
-    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::signedNonce)
+    ): Mono<ResponseEntity<Map<String, String>>> = nonceResponse(runId, exchange, service::signedNonce, strictOrdinary = false)
 
     private fun nonceResponse(
-        runId: String, exchange: ServerWebExchange, issue: (String, String?) -> NonceResult,
-    ): Mono<ResponseEntity<Map<String, String>>> = exactBodyBytes(exchange, 0).flatMap { body ->
-        blocking {
-            if (body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            noStore(mapOf("c_nonce" to issue(runId, nonceSourceIp(exchange)).nonce))
+        runId: String,
+        exchange: ServerWebExchange,
+        issue: (String, String?) -> NonceResult,
+        strictOrdinary: Boolean,
+    ): Mono<ResponseEntity<Map<String, String>>> {
+        if (strictOrdinary) {
+            val headers = exchange.request.headers
+            if (exchange.request.uri.rawQuery != null ||
+                headers[HttpHeaders.CONTENT_TYPE] != null ||
+                headers[HttpHeaders.CONTENT_ENCODING] != null ||
+                headers[HttpHeaders.AUTHORIZATION] != null ||
+                headers["DPoP"] != null ||
+                headers[HttpHeaders.COOKIE] != null
+            ) {
+                return Mono.error(ProtocolFailure(FailureReason.WRONG_HEADER))
+            }
+        }
+        return exactBodyBytes(exchange, 0).flatMap { body ->
+            blocking {
+                if (body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+                val issued = issue(runId, nonceSourceIp(exchange))
+                val response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .header(HttpHeaders.PRAGMA, "no-cache")
+                issued.dpopNonce?.let { response.header("DPoP-Nonce", it) }
+                response.body(mapOf("c_nonce" to issued.nonce))
+            }
         }
     }
 
     private fun nonceSourceIp(exchange: ServerWebExchange): String {
-        val request = ServerHttpRequestDecorator.getNativeRequest<Any>(exchange.request) as? HttpServerRequest
+        val request = runCatching { ServerHttpRequestDecorator.getNativeRequest<Any>(exchange.request) }.getOrNull() as? HttpServerRequest
             ?: return "unknown"
         // Spring can rewrite the request's remote address and strip the forwarding headers.
         var peer: InetAddress? = null
@@ -847,14 +868,29 @@ class PidController @Autowired constructor(
 
 @RestControllerAdvice
 class PidFailureAdvice {
+    @ExceptionHandler(DpopNonceChallengeException::class)
+    fun dpopNonceChallenge(failure: DpopNonceChallengeException): ResponseEntity<ErrorHttpResponse> {
+        val status = if (failure.resourceChallenge) HttpStatus.UNAUTHORIZED else HttpStatus.BAD_REQUEST
+        val response = ResponseEntity.status(status)
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
+            .header("DPoP-Nonce", failure.dpopNonce)
+        if (failure.resourceChallenge) {
+            response.header(HttpHeaders.WWW_AUTHENTICATE, "DPoP error=\"use_dpop_nonce\"")
+        }
+        return response.body(ErrorHttpResponse("use_dpop_nonce"))
+    }
+
     @ExceptionHandler(ProtocolFailure::class)
-    fun protocolFailure(failure: ProtocolFailure): ResponseEntity<ErrorHttpResponse> =
-        ResponseEntity.status(when (failure.reason) {
-            FailureReason.NONCE_CAPACITY -> HttpStatus.TOO_MANY_REQUESTS
-            FailureReason.SIGNER_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
+    fun protocolFailure(failure: ProtocolFailure): ResponseEntity<ErrorHttpResponse> {
+        val status = when {
+            failure.reason == FailureReason.NONCE_CAPACITY -> HttpStatus.TOO_MANY_REQUESTS
+            failure.reason == FailureReason.SIGNER_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
             else -> HttpStatus.BAD_REQUEST
-        })
-            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(ErrorHttpResponse(failure.errorCode ?: failure.reason.name))
+        }
+        return ResponseEntity.status(status)
+            .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
+            .body(ErrorHttpResponse(failure.errorCode ?: failure.reason.name))
+    }
 
     @ExceptionHandler(ServerWebInputException::class)
     fun inputFailure(@Suppress("UNUSED_PARAMETER") failure: ServerWebInputException): ResponseEntity<ErrorHttpResponse> =

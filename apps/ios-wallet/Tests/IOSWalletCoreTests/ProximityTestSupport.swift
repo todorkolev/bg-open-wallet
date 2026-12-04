@@ -41,11 +41,15 @@ struct TestReaderPKI {
 
     func signRaw(_ data: Data) throws -> Data { try WalletECDSA.signRaw(data, with: key) }
 
+    static let defaultRunID = "AAAAAAAAAAAAAAAAAAAAAA"
+
     func crlDER(
         now: Date = Date(),
         validFor: TimeInterval = 3600,
         revokedSerials: [Data] = [],
         crlNumber: UInt8 = 1,
+        runID: String = TestReaderPKI.defaultRunID,
+        distributionPoint: String? = nil,
         signingKey: WalletECDSAKey? = nil
     ) throws -> Data {
         let alg = DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.ecdsaSHA256OID))
@@ -63,20 +67,107 @@ struct TestReaderPKI {
             }.reduce(Data(), +)
             tbs.append(DerEncoding.sequence(entries))
         }
+        let dp = distributionPoint ?? ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: runID)
+        let fullName = DerEncoding.value(tag: 0xa0, DerEncoding.value(tag: 0xa0,
+            DerEncoding.value(tag: 0x86, Data(dp.utf8))))
+        let idpExt = DerEncoding.sequence(
+            DerEncoding.oid("2.5.29.28") +
+            DerEncoding.value(tag: 0x01, Data([0xff])) +
+            DerEncoding.octetString(DerEncoding.sequence(fullName))
+        )
         let crlNumExt = DerEncoding.sequence(
             DerEncoding.oid("2.5.29.20") +
             DerEncoding.octetString(DerEncoding.value(tag: 0x02, Data([crlNumber])))
         )
-        tbs.append(DerEncoding.value(tag: 0xa0, DerEncoding.sequence(crlNumExt)))
+        tbs.append(DerEncoding.value(tag: 0xa0, DerEncoding.sequence(idpExt + crlNumExt)))
         let tbsSeq = DerEncoding.sequence(tbs)
         let sig = try WalletECDSA.signDER(tbsSeq, with: signingKey ?? rootKey)
         return DerEncoding.sequence(tbsSeq + alg + DerEncoding.bitString(sig, unusedBits: 0))
+    }
+
+    func rpRegistryProjectionJWS(
+        now: Date = Date(),
+        runID: String = TestReaderPKI.defaultRunID,
+        sequence: Int64 = 0,
+        previousDigest: String? = nil,
+        registrationStatus: String = "REGISTERED",
+        certificateStatus: String = "VALID",
+        allowedAttributes: Set<String> = [DisclosureMinimizer.ageAttribute],
+        rpID: String = "rp-syn-age-check",
+        serviceID: String = "urn:bgow:synthetic:service:age-check",
+        serviceInstanceID: String = "rp-syn-age-check-v1",
+        intendedUse: String = "SYNTHETIC_AGE_OVER_18_CHECK",
+        issuedAtOffset: TimeInterval = -60,
+        expiresAtOffset: TimeInterval = 86_340,
+        signingKey: WalletECDSAKey? = nil,
+        crlDistributionPoint: String? = nil
+    ) throws -> String {
+        let signer = signingKey ?? projectionSigner
+        let kid = ProximityReaderAccessPolicy.projectionKeyPrefix +
+            WalletEncoding.base64URL(try WalletCrypto.sha256(signer.publicKey.spkiDER))
+        let headerBytes = try CanonicalJSON.encode([
+            "alg": "ES256",
+            "kid": kid,
+            "typ": ProximityReaderAccessPolicy.projectionMediaType,
+        ])
+        let sortedAllowed = allowedAttributes.sorted()
+        let allowedDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(sortedAllowed))
+        let dp = crlDistributionPoint ?? ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: runID)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        let issuedAt = now.addingTimeInterval(issuedAtOffset)
+        let expiresAt = now.addingTimeInterval(expiresAtOffset)
+        let notBefore = now.addingTimeInterval(-3600)
+        let notAfter = now.addingTimeInterval(25 * 86_400)
+        let payloadObj: [String: Any] = [
+            "records": [
+                [
+                    "access_certificate_reference": [
+                        "crl_distribution_point": dp,
+                        "crl_next_update": formatter.string(from: now.addingTimeInterval(3600)),
+                        "crl_this_update": formatter.string(from: now.addingTimeInterval(-60)),
+                        "leaf_der_sha256": try WalletEncoding.sha256Hex(leafDER),
+                        "leaf_spki_sha256": try WalletEncoding.sha256Hex(key.publicKey.spkiDER),
+                        "not_after": formatter.string(from: notAfter),
+                        "not_before": formatter.string(from: notBefore),
+                        "status": certificateStatus,
+                    ],
+                    "binding": [
+                        "allowed_attributes": sortedAllowed,
+                        "allowed_attributes_sha256": allowedDigest,
+                        "intended_use": intendedUse,
+                        "policy_version": "rp-syn-age-check-policy-v1",
+                    ],
+                    "rp_id": rpID,
+                    "service_id": serviceID,
+                    "service_instance_id": serviceInstanceID,
+                    "status": registrationStatus,
+                ] as [String: Any],
+            ],
+        ]
+        let payloadDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(payloadObj))
+        let prev = previousDigest ?? String(repeating: "0", count: 64)
+        let envelopeBytes = try CanonicalJSON.encode([
+            "expires_at": formatter.string(from: expiresAt),
+            "issued_at": formatter.string(from: issuedAt),
+            "payload": payloadObj,
+            "payload_digest": payloadDigest,
+            "previous_digest": prev,
+            "profile_id": ProximityReaderAccessPolicy.projectionProfileID,
+            "run_id": runID,
+            "sequence": sequence,
+        ] as [String: Any])
+        let input = WalletEncoding.base64URL(headerBytes) + "." + WalletEncoding.base64URL(envelopeBytes)
+        let sig = try WalletECDSA.signRaw(Data(input.utf8), with: signer)
+        return input + "." + WalletEncoding.base64URL(sig)
     }
 
     func accessPolicy(
         now: Date = Date(),
         revoked: Bool = false,
         crlValidFor: TimeInterval = 3600,
+        crlNumber: UInt8 = 1,
+        runID: String = TestReaderPKI.defaultRunID,
         registrationStatus: String = "REGISTERED",
         certificateStatus: AccessCertificateStatus = .current,
         allowedAttributes: Set<String> = [DisclosureMinimizer.ageAttribute],
@@ -85,53 +176,42 @@ struct TestReaderPKI {
         serviceInstanceID: String = "rp-syn-age-check-v1",
         intendedUse: String = "SYNTHETIC_AGE_OVER_18_CHECK",
         validFromOffset: TimeInterval = -60,
-        validUntilOffset: TimeInterval = 3600,
+        validUntilOffset: TimeInterval = 86_340,
         expectedRPID: String? = nil,
         expectedServiceID: String? = nil,
         expectedServiceInstanceID: String? = nil,
         expectedIntendedUse: String? = nil,
-        signingKey: WalletECDSAKey? = nil
+        signingKey: WalletECDSAKey? = nil,
+        crlCheckpointStore: any ReaderAccessCRLCheckpointStore = InMemoryReaderAccessCRLCheckpointStore(),
+        projectionCheckpointStore: any RPProjectionCheckpointStore = InMemoryRPProjectionCheckpointStore()
     ) throws -> ProximityReaderAccessPolicy {
-        let crl = try crlDER(now: now, validFor: crlValidFor, revokedSerials: revoked ? [leafSerial] : [])
-        let unsigned = SignedProximityRPRegistration(
+        let crl = try crlDER(now: now, validFor: crlValidFor, revokedSerials: revoked ? [leafSerial] : [], crlNumber: crlNumber, runID: runID)
+        let certStatusString = certificateStatus == .current ? "VALID" : certificateStatus.rawValue
+        let projectionJWS = try rpRegistryProjectionJWS(
+            now: now,
+            runID: runID,
+            registrationStatus: registrationStatus,
+            certificateStatus: certStatusString,
+            allowedAttributes: allowedAttributes,
             rpID: rpID,
             serviceID: serviceID,
             serviceInstanceID: serviceInstanceID,
             intendedUse: intendedUse,
-            policyVersion: "rp-syn-age-check-policy-v1",
-            allowedAttributes: allowedAttributes,
-            leafDERSHA256: try WalletEncoding.sha256Hex(leafDER),
-            leafSPKISHA256: try WalletEncoding.sha256Hex(key.publicKey.spkiDER),
-            validFrom: Int64(now.addingTimeInterval(validFromOffset).timeIntervalSince1970),
-            validUntil: Int64(now.addingTimeInterval(validUntilOffset).timeIntervalSince1970),
-            registrationStatus: registrationStatus,
-            certificateStatus: certificateStatus,
-            signature: Data()
-        )
-        let sig = try WalletECDSA.signRaw(try unsigned.canonicalPayload(), with: signingKey ?? projectionSigner)
-        let signed = SignedProximityRPRegistration(
-            rpID: unsigned.rpID,
-            serviceID: unsigned.serviceID,
-            serviceInstanceID: unsigned.serviceInstanceID,
-            intendedUse: unsigned.intendedUse,
-            policyVersion: unsigned.policyVersion,
-            allowedAttributes: unsigned.allowedAttributes,
-            leafDERSHA256: unsigned.leafDERSHA256,
-            leafSPKISHA256: unsigned.leafSPKISHA256,
-            validFrom: unsigned.validFrom,
-            validUntil: unsigned.validUntil,
-            registrationStatus: unsigned.registrationStatus,
-            certificateStatus: unsigned.certificateStatus,
-            signature: sig
+            issuedAtOffset: validFromOffset,
+            expiresAtOffset: validUntilOffset,
+            signingKey: signingKey
         )
         return ProximityReaderAccessPolicy(
             accessCertificateCRLDER: crl,
-            signedRegistration: signed,
+            rpRegistryProjectionJWS: projectionJWS,
             trustedProjectionSigners: [projectionSigner.publicKey],
+            runID: runID,
             expectedRPID: expectedRPID,
             expectedServiceID: expectedServiceID,
             expectedServiceInstanceID: expectedServiceInstanceID,
-            expectedIntendedUse: expectedIntendedUse
+            expectedIntendedUse: expectedIntendedUse,
+            crlCheckpointStore: crlCheckpointStore,
+            projectionCheckpointStore: projectionCheckpointStore
         )
     }
 
@@ -386,15 +466,15 @@ struct TestMdocIssuer {
     }
 
     static let pidElements: [(String, Data)] = [
+        ("birth_date", CborEncoding.tag(1004, CborEncoding.text("2000-01-01"))),
         ("family_name", CborEncoding.text("Petrova")),
         ("given_name", CborEncoding.text("Elena")),
-        ("birth_date", CborEncoding.tag(1004, CborEncoding.text("2000-01-01"))),
-        ("place_of_birth", CborEncoding.map([(CborEncoding.text("country"), CborEncoding.text("BG"))])),
-        ("nationality", CborEncoding.array(CborEncoding.text("BG"))),
         ("issuing_authority", CborEncoding.text("Synthetic issuer")),
         ("issuing_country", CborEncoding.text("BG")),
-        ("portrait", CborEncoding.bytes(Data([0xff, 0xd8, 0xff, 0xd9]))),
+        ("nationality", CborEncoding.array(CborEncoding.text("BG"))),
         ("personal_administrative_number", CborEncoding.text("SYN-1234")),
+        ("place_of_birth", CborEncoding.map([(CborEncoding.text("country"), CborEncoding.text("BG"))])),
+        ("portrait", CborEncoding.bytes(Data([0xff, 0xd8, 0xff, 0xd9]))),
     ]
 
     /// `tamperElement` re-encodes the first item's value after the digest was computed.

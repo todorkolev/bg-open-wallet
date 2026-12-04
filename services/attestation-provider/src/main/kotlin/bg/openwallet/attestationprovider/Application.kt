@@ -78,6 +78,7 @@ internal data class AttestationConfiguration(
     val extendedAuthority: String? = null,
     val poaNonceCallback: IssuerNonceCallback? = null,
     val requirePoaNonceCallback: Boolean = false,
+    val statusRootNotAfter: Instant = teardown.plusSeconds(31L * 86_400L),
 )
 
 private val AUTHORITY_PATTERN = Regex(
@@ -275,6 +276,7 @@ internal class AttestationApplication private constructor(
                 pidIssuer = configuration.pidIssuer,
                 poaNonceCallback = configuration.poaNonceCallback,
                 requirePoaNonceCallback = configuration.requirePoaNonceCallback,
+                statusRootNotAfter = configuration.statusRootNotAfter,
             )
             return AttestationApplication(
                 service = service,

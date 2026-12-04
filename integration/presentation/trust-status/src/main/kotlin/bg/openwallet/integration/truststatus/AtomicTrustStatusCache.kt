@@ -98,6 +98,8 @@ class AtomicTrustStatusCache(
 
     @Synchronized fun current(): TrustStatusCacheSnapshot? = accepted?.takeIf { clock.instant() < it.expiresAt }
 
+    @Synchronized fun hasExpiredSnapshot(): Boolean = accepted?.let { clock.instant() >= it.expiresAt } == true
+
     @Synchronized fun commit(candidate: TrustStatusCandidate): TrustStatusCacheSnapshot {
         val prior = accepted
         try {

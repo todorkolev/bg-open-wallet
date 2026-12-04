@@ -3,8 +3,12 @@ package bg.openwallet.verifier.proximity
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.CoseSign1Reader
 import bg.openwallet.androidwallet.DisclosureMinimizer
+import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
 import bg.openwallet.androidwallet.MdocReaderRequestBuilder
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import java.security.cert.X509Certificate
+import java.time.Duration
+import java.time.Instant
 
 /**
  * Builds the verifier's ISO/IEC 18013-5 `DeviceRequest` for exactly one `eu.europa.ec.av.1`
@@ -62,12 +66,61 @@ class ReaderRequestSigner private constructor(
             keys: ReaderAuthKeyStore,
             alias: String,
             chain: List<X509Certificate>,
-            clock: () -> java.time.Instant? = { null },
+            clock: () -> Instant? = { null },
+            readerAccessPolicy: () -> ProximityReaderAccessPolicy? = { null },
+            plannedTeardown: () -> Instant? = { null },
+            expectedIntendedUse: String = VerifierReaderProvisioning.DEFAULT_INTENDED_USE,
+            requiredAttributes: Set<String> = setOf(DisclosureMinimizer.AGE_ATTRIBUTE),
         ): ReaderRequestSigner {
             require(chain.size >= 2) { "Provisioned reader chain must end at its issuing root" }
             val key = keys.open(alias) ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE)
             val leaf = chain.first()
+            val leafIssuer = chain[1]
             if (!key.publicKey.encoded.contentEquals(leaf.publicKey.encoded)) throw ReaderRefused(RefusalCode.READER_KEY_MISMATCH)
+            fun enforceProvisionedAccess(now: Instant) {
+                val leafNotBefore = leaf.notBefore.toInstant()
+                val leafNotAfter = leaf.notAfter.toInstant()
+                if (!leafNotBefore.isBefore(leafNotAfter) ||
+                    Duration.between(leafNotBefore, leafNotAfter) > VerifierReaderProvisioning.MAX_LEAF_VALIDITY ||
+                    leafNotAfter.isAfter(leafIssuer.notAfter.toInstant())
+                ) {
+                    throw ReaderRefused(RefusalCode.READER_AUTH_INVALID)
+                }
+                runCatching { plannedTeardown() }.getOrNull()?.let { teardown ->
+                    if (leafNotAfter.isAfter(teardown)) throw ReaderRefused(RefusalCode.READER_AUTH_INVALID)
+                }
+                try {
+                    leaf.checkValidity(java.util.Date.from(now))
+                } catch (_: java.security.cert.CertificateExpiredException) {
+                    throw ReaderRefused(RefusalCode.READER_CERTIFICATE_EXPIRED)
+                } catch (_: java.security.cert.CertificateNotYetValidException) {
+                    throw ReaderRefused(RefusalCode.READER_CERTIFICATE_NOT_YET_VALID)
+                }
+                val rawPolicy = runCatching { readerAccessPolicy() }.getOrNull()
+                    ?: throw ReaderRefused(RefusalCode.TRUST_UNCONFIGURED)
+                val boundPolicy = if (rawPolicy.expectedIntendedUse == null) {
+                    rawPolicy.copy(expectedIntendedUse = expectedIntendedUse)
+                } else {
+                    if (rawPolicy.expectedIntendedUse != expectedIntendedUse) {
+                        throw ReaderRefused(RefusalCode.READER_AUTH_INVALID)
+                    }
+                    rawPolicy
+                }
+                try {
+                    MdocDeviceRequestVerifier.verifyReaderAccessPolicy(
+                        policy = boundPolicy,
+                        leaf = leaf,
+                        leafIssuer = leafIssuer,
+                        requestedAttributes = requiredAttributes,
+                        now = now,
+                    )
+                } catch (_: RuntimeException) {
+                    throw ReaderRefused(RefusalCode.READER_AUTH_INVALID)
+                }
+            }
+            val initialNow = runCatching { clock() }.getOrNull()
+                ?: throw ReaderRefused(RefusalCode.TRUST_UNCONFIGURED)
+            enforceProvisionedAccess(initialNow)
             val x5chain = chain.dropLast(1).map { it.encoded }
             return ReaderRequestSigner(leaf, chain.last()) { transcript, items ->
                 val current = keys.open(alias) ?: throw ReaderRefused(RefusalCode.READER_KEY_UNAVAILABLE)
@@ -76,13 +129,7 @@ class ReaderRequestSigner private constructor(
                 }
                 val now = runCatching { clock() }.getOrNull()
                     ?: throw ReaderRefused(RefusalCode.TRUST_UNCONFIGURED)
-                try {
-                    leaf.checkValidity(java.util.Date.from(now))
-                } catch (_: java.security.cert.CertificateExpiredException) {
-                    throw ReaderRefused(RefusalCode.READER_CERTIFICATE_EXPIRED)
-                } catch (_: java.security.cert.CertificateNotYetValidException) {
-                    throw ReaderRefused(RefusalCode.READER_CERTIFICATE_NOT_YET_VALID)
-                }
+                enforceProvisionedAccess(now)
                 MdocReaderRequestBuilder.signedDeviceRequest(transcript, items, x5chain, current::signEs256Der)
             }
         }

@@ -10,6 +10,29 @@ public struct VerifiedIssuerSigned: Equatable, Sendable {
     public let statusURI: String?
     public let issuerSigningKeySPKI: Data
     public let issuerSigningCertificate: Data
+    public let matchedRootCertificate: Data
+
+    public init(
+        docType: String,
+        validFrom: Date,
+        validUntil: Date,
+        elements: [String: Set<String>],
+        statusIndex: Int64?,
+        statusURI: String?,
+        issuerSigningKeySPKI: Data,
+        issuerSigningCertificate: Data,
+        matchedRootCertificate: Data = Data()
+    ) {
+        self.docType = docType
+        self.validFrom = validFrom
+        self.validUntil = validUntil
+        self.elements = elements
+        self.statusIndex = statusIndex
+        self.statusURI = statusURI
+        self.issuerSigningKeySPKI = issuerSigningKeySPKI
+        self.issuerSigningCertificate = issuerSigningCertificate
+        self.matchedRootCertificate = matchedRootCertificate
+    }
 }
 
 /// Holder-side admission check for issued mdoc credentials. Before a credential is stored the
@@ -29,12 +52,16 @@ public enum MdocIssuerSignedVerifier {
     private static let maxIssuerSignedBytes = 256 * 1024
     private static let maxDigestsPerNamespace = 256
 
+    public static let maxMsoValiditySeconds: TimeInterval = 30 * 86_400
+
     public static func verify(
         _ issuerSigned: Data,
         trustedIssuerRoots: [Data],
         expectedDeviceKey: WalletECPublicKey,
         admittedDocTypes: Set<String>,
-        now: Date = Date()
+        now: Date = Date(),
+        expectedActivation: Date? = nil,
+        plannedTeardown: Date? = nil
     ) throws -> VerifiedIssuerSigned {
         let roots = trustedIssuerRoots.filter { !$0.isEmpty }
         try requireContract(!roots.isEmpty, "No trusted issuer root is configured")
@@ -42,7 +69,9 @@ public enum MdocIssuerSignedVerifier {
         var top = MdocCBORCursor(issuerSigned)
         let fields = try top.readStringMap()
         try requireContract(Set(fields.keys) == ["nameSpaces", "issuerAuth"], "IssuerSigned must contain exactly nameSpaces and issuerAuth")
-        let (msoBytes, issuerSigningKeySPKI, issuerSigningCertificate) = try verifyIssuerAuth(try required(fields["issuerAuth"]), roots: roots, now: now)
+        let (msoBytes, issuerSigningKeySPKI, issuerSigningCertificate, matchedRootCertificate) = try verifyIssuerAuth(
+            try required(fields["issuerAuth"]), roots: roots, now: now
+        )
 
         var msoCursor = MdocCBORCursor(msoBytes)
         let mso = try msoCursor.readStringMap()
@@ -50,7 +79,15 @@ public enum MdocIssuerSignedVerifier {
         try requireContract(try MdocCBORCursor.onlyText(try required(mso["digestAlgorithm"])) == "SHA-256", "Unsupported MSO digest algorithm")
         let docType = try MdocCBORCursor.onlyText(try required(mso["docType"]))
         try requireContract(admittedDocTypes.contains(docType), "Issued credential has an unexpected docType")
-        let (validFrom, validUntil) = try validityWindow(mso, signerCertificate: issuerSigningCertificate, now: now)
+        let (validFrom, validUntil) = try validityWindow(
+            mso,
+            docType: docType,
+            signerCertificate: issuerSigningCertificate,
+            rootCertificate: matchedRootCertificate,
+            now: now,
+            expectedActivation: expectedActivation,
+            plannedTeardown: plannedTeardown
+        )
         let digests = try valueDigests(mso)
         try requireBoundDeviceKey(mso, expected: expectedDeviceKey)
         let elements = try disclosedElements(try required(fields["nameSpaces"]), digests: digests, docType: docType)
@@ -58,13 +95,41 @@ public enum MdocIssuerSignedVerifier {
         return VerifiedIssuerSigned(
             docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
             statusIndex: status?.index, statusURI: status?.uri, issuerSigningKeySPKI: issuerSigningKeySPKI,
-            issuerSigningCertificate: issuerSigningCertificate
+            issuerSigningCertificate: issuerSigningCertificate,
+            matchedRootCertificate: matchedRootCertificate
         )
     }
 
+    static func requireDeterministicValidity(
+        validFrom: Date,
+        validUntil: Date,
+        expectedActivation: Date,
+        signerCertificate: Data,
+        rootCertificate: Data,
+        plannedTeardown: Date?
+    ) throws {
+        try requireContract(validFrom == expectedActivation, "MSO validFrom does not match shared activation timestamp")
+        let signerValidity = try certificateValidity(signerCertificate)
+        let rootValidity = try certificateValidity(rootCertificate)
+        var cap = min(validFrom.addingTimeInterval(maxMsoValiditySeconds), min(signerValidity.upperBound, rootValidity.upperBound))
+        if let plannedTeardown {
+            cap = min(cap, plannedTeardown)
+        }
+        try requireContract(validUntil == cap, "MSO validUntil does not match deterministic validity cap")
+    }
+
     /// `validityInfo` without `expectedUpdate`, with `signed == validFrom < validUntil` inside the
-    /// Document Signer validity and `now` in `[validFrom, validUntil)`.
-    private static func validityWindow(_ mso: [String: Data], signerCertificate: Data, now: Date) throws -> (Date, Date) {
+    /// Document Signer and IACA root validity, capped at 30 days (and deterministic cap when bound),
+    /// and `now` in `[validFrom, validUntil)`.
+    private static func validityWindow(
+        _ mso: [String: Data],
+        docType: String,
+        signerCertificate: Data,
+        rootCertificate: Data,
+        now: Date,
+        expectedActivation: Date?,
+        plannedTeardown: Date?
+    ) throws -> (Date, Date) {
         var validityCursor = MdocCBORCursor(try required(mso["validityInfo"]))
         let validity = try validityCursor.readStringMap()
         try requireContract(validity["expectedUpdate"] == nil, "MSO expectedUpdate is forbidden")
@@ -73,9 +138,27 @@ public enum MdocIssuerSignedVerifier {
         let validUntil = try dateTime(try required(validity["validUntil"]))
         try requireContract(signed == validFrom, "MSO signed must equal validFrom")
         try requireContract(validFrom < validUntil, "MSO validity window is empty")
+        if docType == ageDocType || expectedActivation != nil {
+            try requireContract(validUntil.timeIntervalSince(validFrom) <= maxMsoValiditySeconds, "MSO validity exceeds 30-day cap")
+        }
         let signerValidity = try certificateValidity(signerCertificate)
         try requireContract(signerValidity.contains(validFrom) && signerValidity.contains(validUntil),
                             "MSO exceeds document signer validity")
+        let rootValidity = try certificateValidity(rootCertificate)
+        try requireContract(rootValidity.contains(validFrom) && rootValidity.contains(validUntil),
+                            "MSO exceeds IACA root validity")
+        if let expectedActivation {
+            try requireDeterministicValidity(
+                validFrom: validFrom,
+                validUntil: validUntil,
+                expectedActivation: expectedActivation,
+                signerCertificate: signerCertificate,
+                rootCertificate: rootCertificate,
+                plannedTeardown: plannedTeardown
+            )
+        } else if let plannedTeardown {
+            try requireContract(validUntil <= plannedTeardown, "MSO validUntil exceeds planned teardown")
+        }
         try requireContract(validFrom <= now && now < validUntil, "Issued credential is not valid now")
         return (validFrom, validUntil)
     }
@@ -121,6 +204,7 @@ public enum MdocIssuerSignedVerifier {
             let expected = try required(digests[namespace])
             var seen: Set<Int64> = []
             var names: Set<String> = []
+            var pidDigestNames: [Int64: String] = [:]
             var itemsCursor = MdocCBORCursor(encodedItems)
             for tagged in try itemsCursor.readEncodedArray() {
                 var taggedCursor = MdocCBORCursor(tagged)
@@ -153,10 +237,22 @@ public enum MdocIssuerSignedVerifier {
                 let unique = names.insert(name).inserted
                 if isPID {
                     try requireContract(unique && (try validPIDClaim(name, encoded: value)), "Invalid PID element")
+                    pidDigestNames[digestID] = name
                 }
             }
             if isPID {
                 try requireContract(pidClaims.isSubset(of: names) && Set(expected.keys) == seen, "PID lacks a mandatory element")
+                let expectedIDs = (0..<Int64(pidDigestNames.count)).map { $0 }
+                let orderedNames = try expectedIDs.map { id -> String in
+                    guard let elementName = pidDigestNames[id] else {
+                        throw WalletContractError.rejected("PID digestIDs must be contiguous and zero-based")
+                    }
+                    return elementName
+                }
+                let utf8Sorted = orderedNames.sorted { lhs, rhs in
+                    lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
+                }
+                try requireContract(orderedNames == utf8Sorted, "PID digestIDs must follow UTF-8 elementIdentifier order")
             }
             if isAge { try requireContract(seen == [0], "Proof of age requires one disclosed item") }
             elements[namespace] = names
@@ -205,7 +301,7 @@ public enum MdocIssuerSignedVerifier {
         }
     }
 
-    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> (Data, Data, Data) {
+    private static func verifyIssuerAuth(_ issuerAuth: Data, roots: [Data], now: Date) throws -> (Data, Data, Data, Data) {
         var cursor = MdocCBORCursor(issuerAuth)
         try cursor.skipOptionalTag(18)
         try requireContract(try cursor.readHead(major: 4) == 4, "IssuerAuth COSE_Sign1 must be a 4-element array")
@@ -224,7 +320,7 @@ public enum MdocIssuerSignedVerifier {
         try algorithmCursor.requireEnd()
         let chain = try MdocDeviceRequestVerifier.parseX5Chain(try required(protectedMap[33] ?? unprotectedMap[33]))
         try requireContract(chain.count == 1, "IssuerAuth x5chain must contain one document signer")
-        let signerSPKI = try documentSignerSPKI(chain, roots: roots, now: now)
+        let (signerSPKI, matchedRoot) = try documentSignerSPKIWithRoot(chain, roots: roots, now: now)
         let signer = try WalletECDSA.publicKey(fromSPKI: signerSPKI)
         let sigStructure = CborEncoding.array(
             CborEncoding.text("Signature1"), CborEncoding.bytes(protectedHeader),
@@ -237,7 +333,7 @@ public enum MdocIssuerSignedVerifier {
         var outer = MdocCBORCursor(payload)
         let mso = try outer.readTag24Bytes()
         try outer.requireEnd()
-        return (mso, signerSPKI, chain[0])
+        return (mso, signerSPKI, chain[0], matchedRoot)
     }
 
     static func validateCOSEHeaderBuckets(
@@ -274,6 +370,13 @@ public enum MdocIssuerSignedVerifier {
         _ presented: [Data], roots: [Data], now: Date,
         leafEKU: String? = X509SyntheticIssuer.documentSignerEKUOID
     ) throws -> Data {
+        try documentSignerSPKIWithRoot(presented, roots: roots, now: now, leafEKU: leafEKU).spki
+    }
+
+    static func documentSignerSPKIWithRoot(
+        _ presented: [Data], roots: [Data], now: Date,
+        leafEKU: String? = X509SyntheticIssuer.documentSignerEKUOID
+    ) throws -> (spki: Data, root: Data) {
         let at = Int64(now.timeIntervalSince1970)
         for root in roots {
             var chain = presented
@@ -283,7 +386,7 @@ public enum MdocIssuerSignedVerifier {
                 chainWithoutRoot: chain, acceptedRootDER: root, intervalStart: at, intervalEnd: at,
                 leafEKU: leafEKU
             ) {
-                return spki
+                return (spki, root)
             }
         }
         throw WalletContractError.rejected("Document Signer does not chain to a trusted issuer root")

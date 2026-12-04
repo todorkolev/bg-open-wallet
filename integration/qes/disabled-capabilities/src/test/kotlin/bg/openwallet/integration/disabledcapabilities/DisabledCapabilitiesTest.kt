@@ -1879,6 +1879,51 @@ private fun sourceScannerRegressions() {
     expectRedWith("AC4_ANDROID_JAVA_ENUM_CONSTANT_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
         DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(mapOf("core/java/p/A.java" to java), emptyMap())
     }
+    // Round 23 F19: Java type-use annotations with (...) inside generic return types and array/vararg types.
+    val javaAnnotatedGeneric = """
+        class AnnotatedReturn {
+            Map<String, @Ann("x") List<@pkg.Meta(value = "y", arr = {1, 2}) Foo>> qesAnnotatedMethod() { return null; }
+            Map<String, @Ann("x") List<Foo>> @Ann2("z") [] qsealAnnotatedArray() { return null; }
+            private Map<String, @Ann("x") List<Foo>> qtspAnnotatedField = null;
+        }
+    """.trimIndent()
+    val javaAnnotatedNames = names(javaAnnotatedGeneric, "java", "AnnotatedReturn.java")
+    checkThat(
+        listOf("class:AnnotatedReturn", "method:qesAnnotatedMethod", "method:qsealAnnotatedArray", "variable:qtspAnnotatedField")
+            .all { it in javaAnnotatedNames },
+        "Java type-use annotated generic return types missed: $javaAnnotatedNames",
+    )
+    expectRedWith("AC4_ANDROID_JAVA_TYPE_USE_ANNOTATION_GENERIC_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            mapOf("core/java/p/AnnotatedReturn.java" to javaAnnotatedGeneric),
+            emptyMap(),
+        )
+    }
+    // Round 23 F21: Swift bare-slash regex literals `/.../` containing parentheses/braces/character-classes,
+    // without confusing division `a / b / c` or comments.
+    val swiftBareRegex = """
+        struct RegexSafe {
+            let openParen = /\(/
+            let openBrace = /[{}(]/
+            let slashInClass = /[a/b]\(/
+            let divExpr = a / b / c
+            let ratio = (x + 1) / (y + 2)
+            let unwrapped = opt! / 2
+            func check(_ s: String) -> Bool {
+                return s.contains(/\(foo/) && "v=\(s.contains(/\{/))" != ""
+            }
+            func qesSignAfterBareRegex() {}
+        }
+    """.trimIndent()
+    val swiftRegexNames = names(swiftBareRegex, "swift", "RegexSafe.swift")
+    checkThat(
+        listOf("struct:RegexSafe", "let:openParen", "let:openBrace", "let:slashInClass", "let:divExpr", "func:check", "func:qesSignAfterBareRegex")
+            .all { it in swiftRegexNames },
+        "Swift bare-slash regex literal inventory failed: $swiftRegexNames",
+    )
+    expectRedWith("AC4_IOS_SWIFT_BARE_REGEX_RED", "IOS_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(emptyMap(), mapOf("RegexSafe.swift" to swiftBareRegex))
+    }
     for ((language, file, code) in listOf(
         Triple("kotlin", "P.kt", "ANDROID_KOTLIN_DECLARATION_PARSE_FAILED"),
         Triple("java", "A.java", "ANDROID_JAVA_DECLARATION_PARSE_FAILED"),

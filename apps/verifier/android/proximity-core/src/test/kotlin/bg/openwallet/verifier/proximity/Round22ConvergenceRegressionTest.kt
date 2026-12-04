@@ -59,19 +59,23 @@ class Round22ConvergenceRegressionTest {
         val keys = MemoryKeys()
         val store = MemoryStore()
         var trustedClock: Instant? = now
+        var currentPolicy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null
         val provisioning = VerifierReaderProvisioning(
             keys = keys,
             store = store,
             approvedAccessRoots = { listOf(approvedRoot) },
             clock = { trustedClock },
+            readerAccessPolicy = { currentPolicy },
         )
         val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Age Reader", "Test RP"))
 
         // Finding #1: arbitrary self-signed root NOT in approvedAccessRoots MUST be rejected.
         val rogueLeaf = TestX509.issue(
             TestX509.name("Age Reader", "Test RP"), rogueName, csrKey, rogueKey.private, 2,
-            now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
+            now.minusSeconds(3_600), now.plusSeconds(86_400 * 29L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
+        val rogueCrl = TestX509.crl(rogueRoot, rogueKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
+        currentPolicy = TestX509.readerAccessPolicy(rogueLeaf, rogueCrl, now)
         assertThrows(ReaderProvisioningRejected::class.java) {
             provisioning.importIssuedChain(listOf(rogueLeaf.encoded, rogueRoot.encoded))
         }
@@ -79,8 +83,10 @@ class Round22ConvergenceRegressionTest {
         // Finding #4: missing trusted clock fails closed during import and signer()!
         val approvedLeaf = TestX509.issue(
             TestX509.name("Age Reader", "Test RP"), approvedName, csrKey, approvedKey.private, 3,
-            now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
+            now.minusSeconds(3_600), now.plusSeconds(86_400 * 29L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
+        val approvedCrl = TestX509.crl(approvedRoot, approvedKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
+        currentPolicy = TestX509.readerAccessPolicy(approvedLeaf, approvedCrl, now)
         trustedClock = null
         assertThrows(ReaderProvisioningRejected::class.java) {
             provisioning.importIssuedChain(listOf(approvedLeaf.encoded, approvedRoot.encoded))

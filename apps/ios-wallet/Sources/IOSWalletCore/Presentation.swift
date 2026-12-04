@@ -925,99 +925,192 @@ func decodeMdocCoseP256PublicKey(_ data: Data) throws -> WalletECPublicKey {
     return try WalletECDSA.publicKey(x: xBytes, y: yBytes)
 }
 
-/// Signed RP registration projection binding a proximity access certificate to its RP/service/instance/purpose.
-public struct SignedProximityRPRegistration: Sendable, Equatable {
-    public static let domain = "BGOW_SIGNED_PROXIMITY_RP_PROJECTION_V1"
+/// Persisted rollback checkpoint for a proximity reader access-certificate CRL distribution point.
+public struct ReaderAccessCRLCheckpoint: Codable, Equatable, Sendable {
+    public let distributionPoint: String
+    public let crlNumberBytes: Data
+    public let derSHA256: String
 
-    public let rpID: String
-    public let serviceID: String
-    public let serviceInstanceID: String
-    public let intendedUse: String
-    public let policyVersion: String
-    public let allowedAttributes: Set<String>
-    public let leafDERSHA256: String
-    public let leafSPKISHA256: String
-    public let validFrom: Int64
-    public let validUntil: Int64
-    public let registrationStatus: String
-    public let certificateStatus: AccessCertificateStatus
-    public let signature: Data
-
-    public init(
-        rpID: String,
-        serviceID: String,
-        serviceInstanceID: String,
-        intendedUse: String,
-        policyVersion: String,
-        allowedAttributes: Set<String>,
-        leafDERSHA256: String,
-        leafSPKISHA256: String,
-        validFrom: Int64,
-        validUntil: Int64,
-        registrationStatus: String = "REGISTERED",
-        certificateStatus: AccessCertificateStatus = .current,
-        signature: Data
-    ) {
-        self.rpID = rpID
-        self.serviceID = serviceID
-        self.serviceInstanceID = serviceInstanceID
-        self.intendedUse = intendedUse
-        self.policyVersion = policyVersion
-        self.allowedAttributes = allowedAttributes
-        self.leafDERSHA256 = leafDERSHA256
-        self.leafSPKISHA256 = leafSPKISHA256
-        self.validFrom = validFrom
-        self.validUntil = validUntil
-        self.registrationStatus = registrationStatus
-        self.certificateStatus = certificateStatus
-        self.signature = signature
-    }
-
-    public func canonicalPayload() throws -> Data {
-        try CanonicalJSON.encode([
-            "allowed_attributes": allowedAttributes.sorted(),
-            "certificate_status": certificateStatus.rawValue,
-            "domain": Self.domain,
-            "intended_use": intendedUse,
-            "leaf_der_sha256": leafDERSHA256,
-            "leaf_spki_sha256": leafSPKISHA256,
-            "policy_version": policyVersion,
-            "registration_status": registrationStatus,
-            "rp_id": rpID,
-            "service_id": serviceID,
-            "service_instance_id": serviceInstanceID,
-            "valid_from": validFrom,
-            "valid_until": validUntil,
-        ])
+    public init(distributionPoint: String, crlNumberBytes: Data, derSHA256: String) {
+        self.distributionPoint = distributionPoint
+        self.crlNumberBytes = crlNumberBytes
+        self.derSHA256 = derSHA256
     }
 }
 
-/// Pre-disclosure proximity ReaderAuth CRL and signed RP registration policy.
+/// Durable rollback/fork checkpoint store for reader access-certificate CRLs keyed by distribution point.
+public protocol ReaderAccessCRLCheckpointStore: Sendable {
+    func load(distributionPoint: String) throws -> ReaderAccessCRLCheckpoint?
+    func save(_ checkpoint: ReaderAccessCRLCheckpoint) throws
+}
+
+public final class InMemoryReaderAccessCRLCheckpointStore: ReaderAccessCRLCheckpointStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: ReaderAccessCRLCheckpoint] = [:]
+
+    public init() {}
+
+    public func load(distributionPoint: String) throws -> ReaderAccessCRLCheckpoint? {
+        lock.withLock { entries[distributionPoint] }
+    }
+
+    public func save(_ checkpoint: ReaderAccessCRLCheckpoint) throws {
+        lock.withLock { entries[checkpoint.distributionPoint] = checkpoint }
+    }
+}
+
+public final class PartitionedReaderAccessCRLCheckpointStore: ReaderAccessCRLCheckpointStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let storage: any DemoWalletStorage
+
+    public init(storage: any DemoWalletStorage) {
+        self.storage = storage
+    }
+
+    public func load(distributionPoint: String) throws -> ReaderAccessCRLCheckpoint? {
+        try lock.withLock {
+            try loadAllLocked()[distributionPoint]
+        }
+    }
+
+    public func save(_ checkpoint: ReaderAccessCRLCheckpoint) throws {
+        try lock.withLock {
+            var all = try loadAllLocked()
+            all[checkpoint.distributionPoint] = checkpoint
+            let encoded = try JSONEncoder().encode(all)
+            try storage.save(encoded, partition: .readerAccessCRLCheckpoint)
+        }
+    }
+
+    private func loadAllLocked() throws -> [String: ReaderAccessCRLCheckpoint] {
+        guard let data = try storage.load(.readerAccessCRLCheckpoint) else { return [:] }
+        do { return try JSONDecoder().decode([String: ReaderAccessCRLCheckpoint].self, from: data) }
+        catch { throw DemoWalletStorageError.corruptPartition }
+    }
+}
+
+/// Persisted rollback checkpoint for canonical RP registry projections keyed by run ID.
+public struct RPProjectionCheckpoint: Codable, Equatable, Sendable {
+    public let runID: String
+    public let sequence: Int64
+    public let envelopeSHA256: String
+
+    public init(runID: String, sequence: Int64, envelopeSHA256: String) {
+        self.runID = runID
+        self.sequence = sequence
+        self.envelopeSHA256 = envelopeSHA256
+    }
+}
+
+/// Durable rollback/fork checkpoint store for canonical RP registry projections.
+public protocol RPProjectionCheckpointStore: Sendable {
+    func load(runID: String) throws -> RPProjectionCheckpoint?
+    func save(_ checkpoint: RPProjectionCheckpoint) throws
+}
+
+public final class InMemoryRPProjectionCheckpointStore: RPProjectionCheckpointStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: RPProjectionCheckpoint] = [:]
+
+    public init() {}
+
+    public func load(runID: String) throws -> RPProjectionCheckpoint? {
+        lock.withLock { entries[runID] }
+    }
+
+    public func save(_ checkpoint: RPProjectionCheckpoint) throws {
+        lock.withLock { entries[checkpoint.runID] = checkpoint }
+    }
+}
+
+public final class PartitionedRPProjectionCheckpointStore: RPProjectionCheckpointStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let storage: any DemoWalletStorage
+
+    public init(storage: any DemoWalletStorage) {
+        self.storage = storage
+    }
+
+    public func load(runID: String) throws -> RPProjectionCheckpoint? {
+        try lock.withLock {
+            try loadAllLocked()[runID]
+        }
+    }
+
+    public func save(_ checkpoint: RPProjectionCheckpoint) throws {
+        try lock.withLock {
+            var all = try loadAllLocked()
+            all[checkpoint.runID] = checkpoint
+            let encoded = try JSONEncoder().encode(all)
+            try storage.save(encoded, partition: .rpProjectionCheckpoint)
+        }
+    }
+
+    private func loadAllLocked() throws -> [String: RPProjectionCheckpoint] {
+        guard let data = try storage.load(.rpProjectionCheckpoint) else { return [:] }
+        do { return try JSONDecoder().decode([String: RPProjectionCheckpoint].self, from: data) }
+        catch { throw DemoWalletStorageError.corruptPartition }
+    }
+}
+
+/// Pre-disclosure proximity ReaderAuth CRL and canonical RP registry projection policy.
 public struct ProximityReaderAccessPolicy: Sendable {
+    public static let projectionMediaType = "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"
+    public static let projectionProfileID = "onboarding-synthetic-v1"
+    public static let projectionKeyPrefix = "rp-projection-signer."
+
+    public static func expectedCRLDistributionPoint(runID: String) -> String {
+        "https://trust.bg-open-wallet.test/rp-access/\(runID)/crl.crl"
+    }
+
+    public static func unprovisioned(
+        runID: String? = nil,
+        crlCheckpointStore: any ReaderAccessCRLCheckpointStore = InMemoryReaderAccessCRLCheckpointStore(),
+        projectionCheckpointStore: any RPProjectionCheckpointStore = InMemoryRPProjectionCheckpointStore()
+    ) -> ProximityReaderAccessPolicy {
+        ProximityReaderAccessPolicy(
+            accessCertificateCRLDER: Data(),
+            rpRegistryProjectionJWS: "",
+            trustedProjectionSigners: [],
+            runID: runID,
+            crlCheckpointStore: crlCheckpointStore,
+            projectionCheckpointStore: projectionCheckpointStore
+        )
+    }
+
     public let accessCertificateCRLDER: Data
-    public let signedRegistration: SignedProximityRPRegistration
+    public let rpRegistryProjectionJWS: String
     public let trustedProjectionSigners: [WalletECPublicKey]
+    public let runID: String?
     public let expectedRPID: String?
     public let expectedServiceID: String?
     public let expectedServiceInstanceID: String?
     public let expectedIntendedUse: String?
+    public let crlCheckpointStore: any ReaderAccessCRLCheckpointStore
+    public let projectionCheckpointStore: any RPProjectionCheckpointStore
 
     public init(
         accessCertificateCRLDER: Data,
-        signedRegistration: SignedProximityRPRegistration,
+        rpRegistryProjectionJWS: String,
         trustedProjectionSigners: [WalletECPublicKey],
+        runID: String? = nil,
         expectedRPID: String? = nil,
         expectedServiceID: String? = nil,
         expectedServiceInstanceID: String? = nil,
-        expectedIntendedUse: String? = nil
+        expectedIntendedUse: String? = nil,
+        crlCheckpointStore: any ReaderAccessCRLCheckpointStore = InMemoryReaderAccessCRLCheckpointStore(),
+        projectionCheckpointStore: any RPProjectionCheckpointStore = InMemoryRPProjectionCheckpointStore()
     ) {
         self.accessCertificateCRLDER = accessCertificateCRLDER
-        self.signedRegistration = signedRegistration
+        self.rpRegistryProjectionJWS = rpRegistryProjectionJWS
         self.trustedProjectionSigners = trustedProjectionSigners
+        self.runID = runID
         self.expectedRPID = expectedRPID
         self.expectedServiceID = expectedServiceID
         self.expectedServiceInstanceID = expectedServiceInstanceID
         self.expectedIntendedUse = expectedIntendedUse
+        self.crlCheckpointStore = crlCheckpointStore
+        self.projectionCheckpointStore = projectionCheckpointStore
     }
 }
 
@@ -1237,17 +1330,19 @@ public enum MdocDeviceRequestVerifier {
                     sessionTranscript: sessionTranscript, itemsRequestBytes: itemsRequestBytes))
             )
             guard WalletECDSA.verifyRaw(signature, data: sigStructure, publicKey: leafKey) else { return nil }
-            try verifyAccessCertificateCRL(
-                accessPolicy.accessCertificateCRLDER,
-                leafDER: chain[0],
-                issuerDER: leafIssuerDER,
-                now: now
-            )
-            try verifySignedRegistration(
+            let verifiedRunID = try verifyRPRegistryProjection(
                 accessPolicy,
                 leafDER: chain[0],
                 leafSPKI: leafSPKI,
                 requestedAttributes: requestedAttributes,
+                now: now
+            )
+            try verifyAccessCertificateCRL(
+                accessPolicy.accessCertificateCRLDER,
+                leafDER: chain[0],
+                issuerDER: leafIssuerDER,
+                expectedDistributionPoint: ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: verifiedRunID),
+                checkpointStore: accessPolicy.crlCheckpointStore,
                 now: now
             )
             return try MdocCertificateNames.readerIdentity(chain[0])
@@ -1321,6 +1416,8 @@ public enum MdocDeviceRequestVerifier {
         _ crlDER: Data,
         leafDER: Data,
         issuerDER: Data,
+        expectedDistributionPoint: String,
+        checkpointStore: any ReaderAccessCRLCheckpointStore,
         now: Date
     ) throws {
         guard !crlDER.isEmpty else {
@@ -1335,6 +1432,13 @@ public enum MdocDeviceRequestVerifier {
         let flags = try keyUsage.read(tag: 0x03)
         guard flags.count >= 2, flags[1] & 0x02 != 0 else {
             throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL issuer lacks cRLSign")
+        }
+        let fullName = DerEncoding.value(tag: 0xa0, DerEncoding.value(tag: 0xa0,
+            DerEncoding.value(tag: 0x86, Data(expectedDistributionPoint.utf8))))
+        if let leafCDP = leaf.extensions[DerEncoding.oid("2.5.29.31")] {
+            guard leafCDP == DerEncoding.sequence(DerEncoding.sequence(fullName)) else {
+                throw MdocRequestRefused(.readerAuthInvalid, "Reader leaf CDP does not match run-bound distribution point")
+            }
         }
         var der = DERReader(crlDER)
         var outer = DERReader(try der.read(tag: 0x30))
@@ -1382,71 +1486,208 @@ public enum MdocDeviceRequestVerifier {
         let crlNumberOID = DerEncoding.oid("2.5.29.20")
         let crlExtensions = try readExtensions(try tbs.read(tag: 0xa0), allowCritical: [idpOID])
         guard tbs.isAtEnd else { throw MdocRequestRefused(.readerAuthInvalid, "Trailing CRL TBS bytes") }
+        guard let idpRaw = crlExtensions[idpOID], idpRaw == DerEncoding.sequence(fullName) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL IDP missing or mismatched")
+        }
         guard let crlNumberRaw = crlExtensions[crlNumberOID] else {
             throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL lacks CRLNumber")
         }
         var numberReader = DERReader(crlNumberRaw)
         let numberBytes = try numberReader.read(tag: 0x02)
-        guard numberReader.isAtEnd, !numberBytes.isEmpty, numberBytes.count <= 20, (numberBytes[0] & 0x80) == 0 else {
+        guard numberReader.isAtEnd, !numberBytes.isEmpty, numberBytes.count <= 20, (numberBytes[0] & 0x80) == 0,
+              !(numberBytes.count > 1 && numberBytes[0] == 0 && (numberBytes[1] & 0x80) == 0) else {
             throw MdocRequestRefused(.readerAuthInvalid, "Invalid CRLNumber extension")
         }
         let issuerKey = try WalletECDSA.publicKey(fromSPKI: issuerCert.spki)
         guard WalletECDSA.verifyRaw(signature, data: DerEncoding.sequence(tbsDER), publicKey: issuerKey) else {
             throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL signature invalid")
         }
+        let derSHA256 = try WalletEncoding.sha256Hex(crlDER)
+        let prior = try checkpointStore.load(distributionPoint: expectedDistributionPoint)
+        if let prior {
+            let cmp = LivePoaIssuerTrust.compareUnsignedBigInt(numberBytes, prior.crlNumberBytes)
+            guard cmp > 0 || (cmp == 0 && derSHA256 == prior.derSHA256) else {
+                throw MdocRequestRefused(.readerAuthInvalid, "Reader CRL rollback or fork rejected")
+            }
+            if cmp > 0 {
+                try checkpointStore.save(ReaderAccessCRLCheckpoint(
+                    distributionPoint: expectedDistributionPoint,
+                    crlNumberBytes: numberBytes,
+                    derSHA256: derSHA256
+                ))
+            }
+        } else {
+            try checkpointStore.save(ReaderAccessCRLCheckpoint(
+                distributionPoint: expectedDistributionPoint,
+                crlNumberBytes: numberBytes,
+                derSHA256: derSHA256
+            ))
+        }
     }
 
-    private static func verifySignedRegistration(
+    private static func verifyRPRegistryProjection(
         _ policy: ProximityReaderAccessPolicy,
         leafDER: Data,
         leafSPKI: Data,
         requestedAttributes: Set<String>,
         now: Date
-    ) throws {
-        let reg = policy.signedRegistration
-        guard !policy.trustedProjectionSigners.isEmpty, reg.signature.count == 64 else {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection signer or signature invalid")
+    ) throws -> String {
+        let compact = policy.rpRegistryProjectionJWS
+        guard !policy.trustedProjectionSigners.isEmpty, !compact.isEmpty else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection or trusted signers absent")
         }
-        let payload = try reg.canonicalPayload()
-        guard policy.trustedProjectionSigners.contains(where: { WalletECDSA.verifyRaw(reg.signature, data: payload, publicKey: $0) }) else {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection signature invalid")
+        let parts = compact.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && fullyMatches($0, "[A-Za-z0-9_-]+") }) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection JWS malformed")
         }
-        let nowSeconds = Int64(now.timeIntervalSince1970)
-        guard reg.registrationStatus == "REGISTERED",
-              reg.certificateStatus == .current,
-              reg.validFrom < reg.validUntil,
-              (reg.validUntil - reg.validFrom) <= 86_400,
-              reg.validFrom <= nowSeconds,
-              nowSeconds < reg.validUntil else {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection inactive or stale")
+        let headerBytes = try WalletEncoding.decodeBase64URL(parts[0], field: "RP projection header")
+        let payloadBytes = try WalletEncoding.decodeBase64URL(parts[1], field: "RP projection payload")
+        let signatureBytes = try WalletEncoding.decodeBase64URL(parts[2], field: "RP projection signature")
+        guard WalletEncoding.base64URL(headerBytes) == parts[0],
+              WalletEncoding.base64URL(payloadBytes) == parts[1],
+              WalletEncoding.base64URL(signatureBytes) == parts[2],
+              LivePIDPairActivation.isLowSRaw(signatureBytes) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection encoding or low-S signature invalid")
         }
-        guard !reg.rpID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !reg.serviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !reg.serviceInstanceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !reg.intendedUse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !reg.policyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP registration projection missing identity/purpose")
+        let header = try LiveResponseJSON.object(headerBytes)
+        let envelope = try LiveResponseJSON.object(payloadBytes)
+        guard Set(header.keys) == ["alg", "kid", "typ"],
+              try CanonicalJSON.encode(header) == headerBytes,
+              header["alg"] as? String == "ES256",
+              header["typ"] as? String == ProximityReaderAccessPolicy.projectionMediaType,
+              let kid = header["kid"] as? String,
+              kid.hasPrefix(ProximityReaderAccessPolicy.projectionKeyPrefix) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection header invalid")
         }
-        if let expected = policy.expectedRPID, reg.rpID != expected {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP ID mismatch")
+        let signingInput = Data("\(parts[0]).\(parts[1])".utf8)
+        let matchedSigner = try policy.trustedProjectionSigners.first { signer in
+            let expectedKid = ProximityReaderAccessPolicy.projectionKeyPrefix +
+                WalletEncoding.base64URL(try WalletCrypto.sha256(signer.spkiDER))
+            return expectedKid == kid
         }
-        if let expected = policy.expectedServiceID, reg.serviceID != expected {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP service ID mismatch")
+        guard let signer = matchedSigner,
+              WalletECDSA.verifyRaw(signatureBytes, data: signingInput, publicKey: signer) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection signature invalid")
         }
-        if let expected = policy.expectedServiceInstanceID, reg.serviceInstanceID != expected {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP service instance ID mismatch")
+        let expectedEnvelopeKeys: Set<String> = [
+            "profile_id", "run_id", "sequence", "issued_at", "expires_at",
+            "previous_digest", "payload_digest", "payload",
+        ]
+        guard Set(envelope.keys) == expectedEnvelopeKeys,
+              try CanonicalJSON.encode(envelope) == payloadBytes,
+              envelope["profile_id"] as? String == ProximityReaderAccessPolicy.projectionProfileID,
+              let runID = envelope["run_id"] as? String,
+              !runID.isEmpty,
+              let issuedAtRaw = envelope["issued_at"] as? String,
+              let expiresAtRaw = envelope["expires_at"] as? String,
+              let issuedAt = LivePIDPairActivation.parseRFC3339(issuedAtRaw),
+              let expiresAt = LivePIDPairActivation.parseRFC3339(expiresAtRaw),
+              let previousDigest = envelope["previous_digest"] as? String,
+              let payloadDigest = envelope["payload_digest"] as? String,
+              let payloadObject = envelope["payload"] as? [String: Any] else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection envelope invalid")
         }
-        if let expected = policy.expectedIntendedUse, reg.intendedUse != expected {
-            throw MdocRequestRefused(.readerAuthInvalid, "RP intended use mismatch")
+        let sequence = try LiveCredentialWire.integer(envelope["sequence"])
+        guard sequence >= 0 else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection sequence negative")
+        }
+        if let expectedRunID = policy.runID, expectedRunID != runID {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection run_id mismatch")
+        }
+        let zeroDigest = String(repeating: "0", count: 64)
+        if sequence == 0 {
+            guard previousDigest == zeroDigest else {
+                throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection genesis previous_digest invalid")
+            }
+        } else {
+            guard fullyMatches(previousDigest, "[0-9a-f]{64}"), previousDigest != zeroDigest else {
+                throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection previous_digest invalid")
+            }
+        }
+        guard issuedAt < expiresAt,
+              Int64(expiresAt.timeIntervalSince(issuedAt)) == 86_400,
+              issuedAt <= now, now < expiresAt else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection inactive or stale")
+        }
+        let computedPayloadDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(payloadObject))
+        guard payloadDigest == computedPayloadDigest else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection payload_digest mismatch")
+        }
+        let envelopeSHA256 = try WalletEncoding.sha256Hex(Data(compact.utf8))
+        if let prior = try policy.projectionCheckpointStore.load(runID: runID) {
+            guard sequence > prior.sequence || (sequence == prior.sequence && envelopeSHA256 == prior.envelopeSHA256) else {
+                throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection rollback or fork rejected")
+            }
+            if sequence > prior.sequence {
+                if sequence == prior.sequence + 1 {
+                    guard previousDigest == prior.envelopeSHA256 else {
+                        throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection previous_digest link mismatch")
+                    }
+                }
+                try policy.projectionCheckpointStore.save(RPProjectionCheckpoint(
+                    runID: runID, sequence: sequence, envelopeSHA256: envelopeSHA256
+                ))
+            }
+        } else {
+            try policy.projectionCheckpointStore.save(RPProjectionCheckpoint(
+                runID: runID, sequence: sequence, envelopeSHA256: envelopeSHA256
+            ))
+        }
+        guard Set(payloadObject.keys) == ["records"],
+              let records = payloadObject["records"] as? [[String: Any]] else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection missing records")
         }
         let leafDERHash = try WalletEncoding.sha256Hex(leafDER)
         let leafSPKIHash = try WalletEncoding.sha256Hex(leafSPKI)
-        guard reg.leafDERSHA256 == leafDERHash, reg.leafSPKISHA256 == leafSPKIHash else {
-            throw MdocRequestRefused(.readerAuthInvalid, "Reader leaf binding mismatch")
+        let matchingRecords = records.filter { record in
+            guard let certRef = record["access_certificate_reference"] as? [String: Any] else { return false }
+            return (certRef["leaf_der_sha256"] as? String) == leafDERHash &&
+                (certRef["leaf_spki_sha256"] as? String) == leafSPKIHash
         }
-        guard !requestedAttributes.isEmpty, requestedAttributes.isSubset(of: reg.allowedAttributes) else {
+        guard matchingRecords.count == 1, let record = matchingRecords.first else {
+            throw MdocRequestRefused(.readerAuthInvalid, "Reader leaf binding not uniquely registered in RP projection")
+        }
+        guard let rpID = record["rp_id"] as? String, !rpID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let serviceID = record["service_id"] as? String, !serviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let serviceInstanceID = record["service_instance_id"] as? String, !serviceInstanceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let status = record["status"] as? String, status == "REGISTERED",
+              let binding = record["binding"] as? [String: Any],
+              let intendedUse = binding["intended_use"] as? String, !intendedUse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let policyVersion = binding["policy_version"] as? String, !policyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let allowedList = binding["allowed_attributes"] as? [String], !allowedList.isEmpty,
+              let allowedDigest = binding["allowed_attributes_sha256"] as? String,
+              let certRef = record["access_certificate_reference"] as? [String: Any],
+              certRef["status"] as? String == "VALID",
+              let crlDP = certRef["crl_distribution_point"] as? String,
+              crlDP == ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: runID),
+              let notBeforeRaw = certRef["not_before"] as? String,
+              let notAfterRaw = certRef["not_after"] as? String,
+              let notBefore = LivePIDPairActivation.parseRFC3339(notBeforeRaw),
+              let notAfter = LivePIDPairActivation.parseRFC3339(notAfterRaw),
+              notBefore <= now, now < notAfter else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registration record inactive or malformed")
+        }
+        let sortedAllowed = Array(Set(allowedList)).sorted()
+        guard sortedAllowed == allowedList,
+              try WalletEncoding.sha256Hex(CanonicalJSON.encode(sortedAllowed)) == allowedDigest else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP allowed_attributes_sha256 mismatch")
+        }
+        if let expected = policy.expectedRPID, rpID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP ID mismatch")
+        }
+        if let expected = policy.expectedServiceID, serviceID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP service ID mismatch")
+        }
+        if let expected = policy.expectedServiceInstanceID, serviceInstanceID != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP service instance ID mismatch")
+        }
+        if let expected = policy.expectedIntendedUse, intendedUse != expected {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP intended use mismatch")
+        }
+        guard !requestedAttributes.isEmpty, requestedAttributes.isSubset(of: Set(allowedList)) else {
             throw MdocRequestRefused(.readerAuthInvalid, "Requested attributes exceed RP registration policy")
         }
+        return runID
     }
 
     static func parseX5Chain(_ encoded: Data) throws -> [Data] {

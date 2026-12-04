@@ -106,6 +106,10 @@ internal fun attestationConfigurationFromEnvironment(
         extendedAuthority = environment["BGOW_ATTEST_EXTENDED_AUTHORITY"]?.trim()?.let(::requireAuthority),
         nonceSources = NonceSourcePolicy.fromEnvironment(environment["BGOW_ATTEST_TRUSTED_PROXY_CIDRS"]),
         maxNoncesPerSource = maxNoncesPerSourceFromEnvironment(environment["BGOW_ATTEST_MAX_NONCES_PER_SOURCE"]),
+        statusRootNotAfter = environment["BGOW_ATTEST_STATUS_ROOT_CERTIFICATE_DER"]?.takeIf(String::isNotBlank)?.let { raw ->
+            val der = Base64.getDecoder().decode(raw)
+            (CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate).notAfter.toInstant()
+        } ?: teardown.plusSeconds(31L * 86_400L),
     )
 }
 

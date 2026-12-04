@@ -48,13 +48,16 @@ and no encrypted volume can attach. So the cluster is brought up in two steps:
    kubectl -n kube-system get networkpolicy coredns ebs-csi-controller ebs-csi-node
    ```
 
-   For the shared ingress-nginx controller, set the privacy-safe access format
-   in the controller's installation values. Apply it to an existing controller
-   before exposing workloads and retain it across controller upgrades.
+   For the shared ingress-nginx controller, set the privacy-safe access format,
+   TLS 1.3 + AES-GCM cipher suite restriction, `ssl-reject-handshake` (disabling
+   nginx's default fake self-signed fallback certificate), and HSM-backed OpenSSL 3
+   `pkcs11-provider` edge TLS binding in the controller's installation values.
+   Apply it to an existing controller before exposing workloads and retain it
+   across controller upgrades.
 
    ```sh
    kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
-     --patch '{"data":{"log-format-upstream":"status=$status"}}'
+     --patch '{"data":{"log-format-upstream":"status=$status","allow-snippet-annotations":"false","annotations-risk-level":"High","ssl-protocols":"TLSv1.3","ssl-reject-handshake":"true","http-snippet":"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;","server-snippet":"ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key \"pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private\";","hsts":"true","hsts-max-age":"63072000","hsts-include-subdomains":"true","hsts-preload":"true"}}'
    ```
 
    Render and apply the StorageClass from the same chart, release name, namespace and

@@ -113,6 +113,7 @@ object ProductionStatusRuntime {
             database = database,
             poaSigner = poaSigner,
             plannedTeardown = plannedTeardown,
+            transactions = transactions,
         )
         val upstream = VerifiedHttpStatusListReader(
             parseUpstreamSigners(value("BGOW_STATUS_UPSTREAM_SIGNERS"), root),
@@ -138,6 +139,7 @@ object ProductionStatusRuntime {
                 environment["BGOW_STATUS_PID_SNAPSHOT_GENESIS_PATH"]?.trim()?.takeIf(String::isNotBlank)?.let(Path::of),
             ),
             finalTrustCommitted = projectionFeed::finalPidCommitted,
+            statusRootNotAfter = root.notAfter.toInstant(),
             finalCoverage = {
                 val horizon = plannedTeardown.plus(Duration.ofDays(31))
                 listOfNotNull(pidSigner, wiaSigner, kaSigner, poaSigner).associate { signer ->
@@ -439,6 +441,7 @@ class ProductionPairSnapshotHeartbeat(
     private val database: DatabaseClient? = null,
     private val poaSigner: ProjectionSigner? = null,
     private val plannedTeardown: Instant? = null,
+    private val transactions: TransactionalOperator? = null,
 ) : PairSnapshotHeartbeatPublisher {
     init {
         require(mdocUris.isNotEmpty() && sdJwtUris.isNotEmpty() && (mdocUris + sdJwtUris).distinct().size == mdocUris.size + sdJwtUris.size)
@@ -464,7 +467,7 @@ class ProductionPairSnapshotHeartbeat(
     fun bind(chain: PairSnapshotChain, seal: PrivateOperationSeal) {
         check(bound == null) { "production heartbeat is already bound" }
         val poaLists = if (poaSigner != null && database != null) {
-            PoaStatusListService(profileId, runId, issuer, plannedTeardown, poaSigner, authority, database, seal)
+            PoaStatusListService(profileId, runId, issuer, plannedTeardown, poaSigner, authority, database, seal, transactions)
         } else null
         bound = Bound(
             chain,
@@ -542,8 +545,12 @@ class ProductionPairSnapshotHeartbeat(
         return false
     }
 
-    internal fun finalPoaSources(): List<StatusListSource> =
-        bound?.poaLists?.sources().orEmpty()
+    internal fun ensureGenesisPoaList(at: Instant) {
+        bound?.poaLists?.ensureGenesisList(at)
+    }
+
+    internal fun finalPoaSources(genesisAt: Instant? = null): List<StatusListSource> =
+        bound?.poaLists?.sources(genesisAt).orEmpty()
 
     internal fun finalPidSources(): List<StatusListSource> {
         val pair = pidLists.loadPairSnapshot(runId, mdocUris, sdJwtUris)
@@ -833,9 +840,10 @@ class WalletStatusListService(
         if (cached != null && at.epochSecond <= cached.published.issuedAt.epochSecond) {
             throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
         }
-        val baseExpiry = at.plusSeconds(STATUS_EXPIRY_SECONDS)
-        val expiry = plannedTeardown?.let { minOf(baseExpiry, it) } ?: baseExpiry
-        if (!expiry.isAfter(at)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        if (plannedTeardown != null && !at.isBefore(plannedTeardown)) {
+            throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        }
+        val expiry = at.plusSeconds(STATUS_EXPIRY_SECONDS)
         val published = publisher.publish(list, uri, at, epoch = null, expiry = expiry)
         val digest = sha256Hex(published.compact.bytes())
         if (!objectStore.putIfAbsent(digest, published.compact)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)

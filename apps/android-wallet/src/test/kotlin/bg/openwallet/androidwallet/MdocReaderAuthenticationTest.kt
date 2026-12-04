@@ -90,35 +90,59 @@ private class MraReader(engagement: WalletOwnedMdocEngagement, extraKeyLabels: B
                 ext("2.5.29.37", false, DerEncoding.sequence(DerEncoding.oid(X509Certificates.READER_AUTH_EKU_OID))),
             ),
         )
+        val runId = "AAAAAAAAAAAAAAAAAAAAAA"
+        val dp = ProximityReaderAccessPolicy.expectedCrlDistributionPoint(runId)
+        val idpBody = DerEncoding.sequence(
+            DerEncoding.context(0, DerEncoding.context(0, DerEncoding.value(0x86, dp.toByteArray(Charsets.US_ASCII)))),
+        )
         val crlTbs = DerEncoding.sequence(
             DerEncoding.integer(java.math.BigInteger.ONE),
             alg,
             caName,
             DerEncoding.utcTime(now.minusSeconds(60)),
             DerEncoding.utcTime(now.plusSeconds(3_600)),
-            DerEncoding.context(0, DerEncoding.sequence(ext("2.5.29.20", false, DerEncoding.integer(java.math.BigInteger.ONE)))),
+            DerEncoding.context(
+                0,
+                DerEncoding.sequence(
+                    ext("2.5.29.20", false, DerEncoding.integer(java.math.BigInteger.ONE)),
+                    ext("2.5.29.28", true, idpBody),
+                ),
+            ),
         )
         val crlSig = Signature.getInstance("SHA256withECDSA").run { initSign(caKey.private); update(crlTbs); sign() }
         val crlDer = DerEncoding.sequence(crlTbs, alg, DerEncoding.bitString(crlSig))
         val projKey = mraP256()
-        val unsigned = SignedProximityRpRegistration(
-            rpId = "rp-mra-test",
-            serviceId = "svc-mra",
-            serviceInstanceId = "inst-mra-1",
-            intendedUse = "proximity_age_verification",
-            policyVersion = "v1",
-            allowedAttributes = setOf("age_over_18"),
-            leafDerSha256 = Encoding.lowercaseHex(Encoding.sha256(leafCert.encoded)),
-            leafSpkiSha256 = Encoding.lowercaseHex(Encoding.sha256(leafCert.publicKey.encoded)),
-            validFrom = now.minusSeconds(60),
-            validUntil = now.plusSeconds(3_600),
-            signature = ByteArray(0),
+        val issuedAt = now.minusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val expiresAt = issuedAt.plusSeconds(86_400)
+        val leafDerHash = Encoding.lowercaseHex(Encoding.sha256(leafCert.encoded))
+        val leafSpkiHash = Encoding.lowercaseHex(Encoding.sha256(leafCert.publicKey.encoded))
+        val crlHash = Encoding.lowercaseHex(Encoding.sha256(crlDer))
+        val allowedAttrsHash = Encoding.lowercaseHex(
+            Encoding.sha256("""{"allowed_attributes":["age_over_18"],"domain":"BGOW_RP_ALLOWED_ATTRIBUTES_V1"}""".toByteArray()),
         )
-        val projSig = EcdsaP1363.sign(projKey.private, unsigned.canonicalPayload())
+        val certNb = leafCert.notBefore.toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val certNa = leafCert.notAfter.toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val accessRef = """{"binding":{"allowed_attributes_sha256":"$allowedAttrsHash","intended_use":"proximity_age_verification","policy_version":"v1","rp_id":"rp-mra-test","service_id":"svc-mra","service_instance_id":"inst-mra-1"},"crl_distribution_point":"$dp","crl_next_update":"$expiresAt","crl_sha256":"$crlHash","crl_this_update":"$issuedAt","issuer_key_id":"rp-access-ca","leaf_der_sha256":"$leafDerHash","leaf_spki_sha256":"$leafSpkiHash","not_after":"$certNa","not_before":"$certNb","status":"VALID"}"""
+        val record = """{"access_certificate_reference":$accessRef,"allowed_attributes":["age_over_18"],"channel":"PROXIMITY_ISO_18013_5","intended_use":"proximity_age_verification","policy_version":"v1","rp_id":"rp-mra-test","service_id":"svc-mra","service_instance_id":"inst-mra-1","status":"REGISTERED","use_case_id":"RP-SYN-AGE-CHECK"}"""
+        val payloadObj = """{"records":[$record],"registration_certificate":"DISABLED","registry_profile":"synthetic-rp-registry-v1"}"""
+        val payloadDigest = Encoding.lowercaseHex(Encoding.sha256(payloadObj.toByteArray()))
+        val envelope = """{"expires_at":"$expiresAt","issued_at":"$issuedAt","payload":$payloadObj,"payload_digest":"$payloadDigest","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$runId","sequence":0}"""
+        val kid = ProximityReaderAccessPolicy.projectionKeyVersion(projKey.public)
+        val header = """{"alg":"ES256","kid":"$kid","typ":"${ProximityReaderAccessPolicy.RP_PROJECTION_TYP}"}"""
+        val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+        val signingInput = "${b64.encodeToString(header.toByteArray())}.${b64.encodeToString(envelope.toByteArray())}"
+        val rawDerSig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(projKey.private)
+            update(signingInput.toByteArray(Charsets.US_ASCII))
+            sign()
+        }
+        val projSig = EcdsaP1363.derToP1363(rawDerSig, normalizeLowS = true)
+        val rpJws = "$signingInput.${b64.encodeToString(projSig)}"
         policy = ProximityReaderAccessPolicy(
             accessCertificateCrlDer = crlDer,
-            signedRegistration = unsigned.copy(signature = projSig),
+            rpRegistryProjectionJws = rpJws,
             trustedProjectionSigners = listOf(projKey.public),
+            expectedRunId = runId,
             expectedRpId = "rp-mra-test",
             expectedServiceId = "svc-mra",
             expectedServiceInstanceId = "inst-mra-1",

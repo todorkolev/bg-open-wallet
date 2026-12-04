@@ -342,20 +342,25 @@ fun Application.walletProviderApi(
                 )
             }
         }
-        post("/proof-of-age/v1/{run_id}/wallet-attestations") {
-            canonicalAttestationResponse(
-                service = service,
-                coverReleaseDelay = coverReleaseDelay,
-                coverReleaseWindowMax = coverReleaseWindowMax,
-                coverNanoTime = coverNanoTime,
-                coverDelay = coverDelay,
-                coverProcessingTimeout = coverProcessingTimeout,
-            ) { encoded, earliestReleaseAt ->
-                service.requireRun(call.parameters["run_id"] ?: throw WalletProviderException("WUA_BINDING_FAILED"))
-                call.requireExactContentType(WALLET_ATTESTATION_REQUEST_MEDIA_TYPE)
-                if (call.request.queryParameters.names().isNotEmpty() ||
-                    call.request.headers.names().any { it.lowercase() !in WALLET_ATTESTATION_HEADERS }
-                ) throw WalletProviderException("WUA_WIA_WIRE_INVALID")
+        route("/proof-of-age/v1/{run_id}/wallet-attestations") {
+            handle {
+                canonicalAttestationResponse(
+                    service = service,
+                    coverReleaseDelay = coverReleaseDelay,
+                    coverReleaseWindowMax = coverReleaseWindowMax,
+                    coverNanoTime = coverNanoTime,
+                    coverDelay = coverDelay,
+                    coverProcessingTimeout = coverProcessingTimeout,
+                ) { encoded, earliestReleaseAt ->
+                    if (call.request.local.method != io.ktor.http.HttpMethod.Post) {
+                        throw WalletProviderException("WUA_WIA_WIRE_INVALID")
+                    }
+                    service.requireRun(call.parameters["run_id"] ?: throw WalletProviderException("WUA_BINDING_FAILED"))
+                    call.requireExactContentType(WALLET_ATTESTATION_REQUEST_MEDIA_TYPE)
+                    val presentedHeaders = orderedHeaderNames(call.request.headers)
+                    if (call.request.queryParameters.names().isNotEmpty() ||
+                        presentedHeaders != WALLET_ATTESTATION_HEADERS
+                    ) throw WalletProviderException("WUA_WIA_WIRE_INVALID")
                 if (call.request.headers.getAll(HttpHeaders.ContentEncoding)?.singleOrNull() != BGOW_PAD_CONTENT_ENCODING ||
                     call.request.headers.getAll(HttpHeaders.AcceptEncoding)?.singleOrNull() != BGOW_PAD_CONTENT_ENCODING ||
                     call.request.headers.getAll(HttpHeaders.CacheControl)?.singleOrNull() != "no-store" ||
@@ -406,6 +411,7 @@ fun Application.walletProviderApi(
                 }
                 result
             }
+        }
         }
         post("/v1/lifecycle/challenges") {
             publicResponse {
@@ -1259,9 +1265,32 @@ private fun LifecycleRejected.stableCode(): String = when (reason) {
 }
 
 private const val WALLET_ATTESTATION_AUTHORITY = "https://wallet-provider.bg-open-wallet.test"
-private val WALLET_ATTESTATION_HEADERS = setOf(
-    "host", "accept-encoding", "cache-control", "content-encoding", "content-type", "content-length", "wallet-unit-authorization",
+private val WALLET_ATTESTATION_HEADERS = listOf(
+    "host", "wallet-unit-authorization", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
 )
+
+private fun orderedHeaderNames(headers: io.ktor.http.Headers): List<String> {
+    val unwrapped: io.ktor.http.Headers = if (headers.javaClass.name == "io.ktor.server.engine.DelegateHeaders") {
+        headers.javaClass.getDeclaredField("original").apply { isAccessible = true }.get(headers) as io.ktor.http.Headers
+    } else headers
+    if (unwrapped is io.ktor.http.cio.CIOHeaders) {
+        val mapField = io.ktor.http.cio.CIOHeaders::class.java.getDeclaredField("headers").apply { isAccessible = true }
+        val map = mapField.get(unwrapped) as io.ktor.http.cio.HttpHeadersMap
+        val dataField = io.ktor.http.cio.HttpHeadersMap::class.java.getDeclaredField("headersData").apply { isAccessible = true }
+        val data = dataField.get(map)
+        val atMethod = data.javaClass.getDeclaredMethod("at", Int::class.javaPrimitiveType).apply { isAccessible = true }
+        return map.offsets()
+            .map { offset -> (atMethod.invoke(data, offset + 1) as Int) to map.nameAtOffset(offset).toString().lowercase() }
+            .sortedBy { it.first }
+            .map { it.second }
+            .toList()
+    }
+    return buildList {
+        unwrapped.forEach { name, values ->
+            repeat(values.size) { add(name.lowercase()) }
+        }
+    }
+}
 private val walletAttestationWorkers = ThreadPoolExecutor(
     16, 16, 60, TimeUnit.SECONDS, ArrayBlockingQueue(16),
     Thread.ofPlatform().daemon().name("wallet-attestation-", 0).factory(),

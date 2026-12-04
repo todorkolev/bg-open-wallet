@@ -1,9 +1,10 @@
 package bg.openwallet.androidwallet.testing
 
-import bg.openwallet.androidwallet.AccessCertificateStatus
 import bg.openwallet.androidwallet.CborEncoding
+import bg.openwallet.androidwallet.InMemoryReaderAccessCrlCheckpointStore
 import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
-import bg.openwallet.androidwallet.SignedProximityRpRegistration
+import bg.openwallet.androidwallet.ReaderAccessCrlCheckpointStore
+import bg.openwallet.androidwallet.RpProjectionCheckpointStore
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
 import java.security.KeyPair
@@ -175,7 +176,11 @@ object TestX509 {
         }
     }
 
-    fun derToP1363(der: ByteArray): ByteArray {
+    const val DEFAULT_TEST_RUN_ID = "AAAAAAAAAAAAAAAAAAAAAA"
+    private val P256_ORDER = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val P256_HALF_ORDER = P256_ORDER.shiftRight(1)
+
+    fun derToP1363(der: ByteArray, normalizeLowS: Boolean = true): ByteArray {
         var pos = 2
         if (der[1].toInt() and 0x80 != 0) pos += der[1].toInt() and 0x7f
         fun next(): BigInteger {
@@ -185,7 +190,18 @@ object TestX509 {
             pos += 2 + len
             return value
         }
-        return fixed32(next()) + fixed32(next())
+        val r = next()
+        val rawS = next()
+        val s = if (normalizeLowS && rawS > P256_HALF_ORDER) P256_ORDER.subtract(rawS) else rawS
+        return fixed32(r) + fixed32(s)
+    }
+
+    fun toHighS(p1363: ByteArray): ByteArray {
+        require(p1363.size == 64)
+        val r = BigInteger(1, p1363.copyOfRange(0, 32))
+        val s = BigInteger(1, p1363.copyOfRange(32, 64))
+        val highS = if (s <= P256_HALF_ORDER) P256_ORDER.subtract(s) else s
+        return fixed32(r) + fixed32(highS)
     }
 
     fun crl(
@@ -195,6 +211,7 @@ object TestX509 {
         nextUpdate: Instant,
         crlNumber: Long = 1L,
         revokedSerials: List<BigInteger> = emptyList(),
+        distributionPoint: String? = ProximityReaderAccessPolicy.expectedCrlDistributionPoint(DEFAULT_TEST_RUN_ID),
     ): ByteArray {
         val algorithm = seq(oid("1.2.840.10045.4.3.2"))
         val fields = mutableListOf(
@@ -208,7 +225,14 @@ object TestX509 {
             val entries = revokedSerials.map { serial -> seq(int(serial), utc(thisUpdate)) }
             fields += seq(*entries.toTypedArray())
         }
-        fields += tlv(0xA0, seq(ext("2.5.29.20", false, int(BigInteger.valueOf(crlNumber)))))
+        val extensions = mutableListOf(
+            ext("2.5.29.20", false, int(BigInteger.valueOf(crlNumber))),
+        )
+        if (distributionPoint != null) {
+            val idpBody = seq(tlv(0xA0, tlv(0xA0, tlv(0x86, distributionPoint.toByteArray(Charsets.US_ASCII)))))
+            extensions += ext("2.5.29.28", true, idpBody)
+        }
+        fields += tlv(0xA0, seq(*extensions.toTypedArray()))
         val tbs = seq(*fields.toTypedArray())
         val sig = Signature.getInstance("SHA256withECDSA").run {
             initSign(issuerKey)
@@ -218,55 +242,114 @@ object TestX509 {
         return seq(tbs, algorithm, bits(sig))
     }
 
+    fun rpRegistryProjectionJws(
+        leaf: X509Certificate,
+        crlDer: ByteArray,
+        now: Instant = Instant.now(),
+        allowedAttributes: Set<String> = setOf("age_over_18"),
+        rpId: String = "rp-syn-age-check",
+        serviceId: String = "urn:bgow:synthetic:service:age-check",
+        serviceInstanceId: String = "rp-syn-age-check-v1",
+        intendedUse: String = "SYNTHETIC_AGE_OVER_18_CHECK",
+        policyVersion: String = "rp-syn-age-check-policy-v1",
+        registrationStatus: String = "REGISTERED",
+        certificateStatus: String = "VALID",
+        profileId: String = ProximityReaderAccessPolicy.DEFAULT_PROFILE_ID,
+        runId: String = DEFAULT_TEST_RUN_ID,
+        sequence: Long = 0L,
+        previousDigest: String = "0".repeat(64),
+        issuedAt: Instant = now.minusSeconds(300).truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
+        expiresAt: Instant = issuedAt.plusSeconds(86_400),
+        crlDistributionPoint: String = ProximityReaderAccessPolicy.expectedCrlDistributionPoint(runId),
+        projectionKey: KeyPair = p256(),
+    ): Pair<String, PublicKey> {
+        fun sha256Hex(bytes: ByteArray) =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val b64 = Base64.getUrlEncoder().withoutPadding()
+        val leafDerHash = sha256Hex(leaf.encoded)
+        val leafSpkiHash = sha256Hex(leaf.publicKey.encoded)
+        val crlHash = sha256Hex(crlDer)
+        val sortedAttrs = allowedAttributes.sorted()
+        val attrsJson = sortedAttrs.joinToString(",") { "\"$it\"" }
+        val allowedAttrsInput = """{"allowed_attributes":[$attrsJson],"domain":"BGOW_RP_ALLOWED_ATTRIBUTES_V1"}"""
+        val allowedAttrsSha = sha256Hex(allowedAttrsInput.toByteArray(Charsets.UTF_8))
+        val certNotBefore = leaf.notBefore.toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val certNotAfter = leaf.notAfter.toInstant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val crlThisUpdate = issuedAt
+        val crlNextUpdate = expiresAt
+        val accessRef = """{"binding":{"allowed_attributes_sha256":"$allowedAttrsSha","intended_use":"$intendedUse","policy_version":"$policyVersion","rp_id":"$rpId","service_id":"$serviceId","service_instance_id":"$serviceInstanceId"},"crl_distribution_point":"$crlDistributionPoint","crl_next_update":"$crlNextUpdate","crl_sha256":"$crlHash","crl_this_update":"$crlThisUpdate","issuer_key_id":"rp-access-ca","leaf_der_sha256":"$leafDerHash","leaf_spki_sha256":"$leafSpkiHash","not_after":"$certNotAfter","not_before":"$certNotBefore","status":"$certificateStatus"}"""
+        val record = """{"access_certificate_reference":$accessRef,"allowed_attributes":[$attrsJson],"channel":"PROXIMITY_ISO_18013_5","intended_use":"$intendedUse","policy_version":"$policyVersion","rp_id":"$rpId","service_id":"$serviceId","service_instance_id":"$serviceInstanceId","status":"$registrationStatus","use_case_id":"RP-SYN-AGE-CHECK"}"""
+        val payloadObj = """{"records":[$record],"registration_certificate":"DISABLED","registry_profile":"synthetic-rp-registry-v1"}"""
+        val payloadDigest = sha256Hex(payloadObj.toByteArray(Charsets.UTF_8))
+        val envelope = """{"expires_at":"$expiresAt","issued_at":"$issuedAt","payload":$payloadObj,"payload_digest":"$payloadDigest","previous_digest":"$previousDigest","profile_id":"$profileId","run_id":"$runId","sequence":$sequence}"""
+        val kid = ProximityReaderAccessPolicy.projectionKeyVersion(projectionKey.public)
+        val header = """{"alg":"ES256","kid":"$kid","typ":"${ProximityReaderAccessPolicy.RP_PROJECTION_TYP}"}"""
+        val signingInput = "${b64.encodeToString(header.toByteArray(Charsets.UTF_8))}.${b64.encodeToString(envelope.toByteArray(Charsets.UTF_8))}"
+        val sig = derToP1363(
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(projectionKey.private)
+                update(signingInput.toByteArray(Charsets.US_ASCII))
+                sign()
+            },
+            normalizeLowS = true,
+        )
+        return "$signingInput.${b64.encodeToString(sig)}" to projectionKey.public
+    }
+
     fun readerAccessPolicy(
         leaf: X509Certificate,
         crlDer: ByteArray,
         now: Instant = Instant.now(),
         allowedAttributes: Set<String> = setOf("age_over_18"),
-        rpId: String = "rp-test-age-check",
-        serviceId: String = "svc-age-check",
-        serviceInstanceId: String = "inst-age-check-1",
-        intendedUse: String = "proximity_age_verification",
-        policyVersion: String = "policy-v1",
+        rpId: String = "rp-syn-age-check",
+        serviceId: String = "urn:bgow:synthetic:service:age-check",
+        serviceInstanceId: String = "rp-syn-age-check-v1",
+        intendedUse: String = "SYNTHETIC_AGE_OVER_18_CHECK",
+        policyVersion: String = "rp-syn-age-check-policy-v1",
         registrationStatus: String = "REGISTERED",
-        certificateStatus: AccessCertificateStatus = AccessCertificateStatus.CURRENT,
-        validFrom: Instant = now.minusSeconds(300),
-        validUntil: Instant = now.plusSeconds(3_600),
+        certificateStatus: String = "VALID",
+        profileId: String = ProximityReaderAccessPolicy.DEFAULT_PROFILE_ID,
+        runId: String = DEFAULT_TEST_RUN_ID,
+        sequence: Long = 0L,
+        previousDigest: String = "0".repeat(64),
+        validFrom: Instant = now.minusSeconds(300).truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
+        validUntil: Instant = validFrom.plusSeconds(86_400),
         projectionKey: KeyPair = p256(),
+        crlCheckpointStore: ReaderAccessCrlCheckpointStore = InMemoryReaderAccessCrlCheckpointStore(),
+        projectionCheckpointStore: RpProjectionCheckpointStore? = null,
     ): ProximityReaderAccessPolicy {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val leafDerHash = digest.digest(leaf.encoded).joinToString("") { "%02x".format(it) }
-        val leafSpkiHash = digest.digest(leaf.publicKey.encoded).joinToString("") { "%02x".format(it) }
-        val unsigned = SignedProximityRpRegistration(
+        val (jws, pub) = rpRegistryProjectionJws(
+            leaf = leaf,
+            crlDer = crlDer,
+            now = now,
+            allowedAttributes = allowedAttributes,
             rpId = rpId,
             serviceId = serviceId,
             serviceInstanceId = serviceInstanceId,
             intendedUse = intendedUse,
             policyVersion = policyVersion,
-            allowedAttributes = allowedAttributes,
-            leafDerSha256 = leafDerHash,
-            leafSpkiSha256 = leafSpkiHash,
-            validFrom = validFrom,
-            validUntil = validUntil,
             registrationStatus = registrationStatus,
             certificateStatus = certificateStatus,
-            signature = ByteArray(0),
-        )
-        val sig = derToP1363(
-            Signature.getInstance("SHA256withECDSA").run {
-                initSign(projectionKey.private)
-                update(unsigned.canonicalPayload())
-                sign()
-            },
+            profileId = profileId,
+            runId = runId,
+            sequence = sequence,
+            previousDigest = previousDigest,
+            issuedAt = validFrom,
+            expiresAt = validUntil,
+            projectionKey = projectionKey,
         )
         return ProximityReaderAccessPolicy(
             accessCertificateCrlDer = crlDer,
-            signedRegistration = unsigned.copy(signature = sig),
-            trustedProjectionSigners = listOf(projectionKey.public),
+            rpRegistryProjectionJws = jws,
+            trustedProjectionSigners = listOf(pub),
+            expectedProfileId = profileId,
+            expectedRunId = runId,
             expectedRpId = rpId,
             expectedServiceId = serviceId,
             expectedServiceInstanceId = serviceInstanceId,
             expectedIntendedUse = intendedUse,
+            crlCheckpointStore = crlCheckpointStore,
+            projectionCheckpointStore = projectionCheckpointStore,
         )
     }
 }
@@ -361,7 +444,7 @@ object MdocTestIssuer {
         "issuing_country" to CborEncoding.text("BG"),
         "portrait" to CborEncoding.bytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())),
         "personal_administrative_number" to CborEncoding.text("SYN-1234"),
-    )
+    ).sortedBy { it.first }
 
     fun issuerSigned(
         pki: MdocTestPki,

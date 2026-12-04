@@ -26,6 +26,7 @@ import bg.openwallet.statusservice.FinalEpoch
 import bg.openwallet.statusservice.FinalPidSnapshotBuilder
 import bg.openwallet.statusservice.FinalPublicationPersistence
 import bg.openwallet.statusservice.MappingDeletionDeadline
+import bg.openwallet.statusservice.PairSnapshotChain
 import bg.openwallet.statusservice.PairSnapshotHead
 import bg.openwallet.statusservice.PrivateOperationSeal
 import bg.openwallet.statusservice.ProjectionSigner
@@ -36,17 +37,22 @@ import bg.openwallet.statusservice.R2dbcSnapshotPersistence
 import bg.openwallet.statusservice.R2dbcStatusRepository
 import bg.openwallet.statusservice.RandomIndexSource
 import bg.openwallet.statusservice.RefusalCode as StatusRefusalCode
+import bg.openwallet.statusservice.SignedSnapshotHeadVerifier
+import bg.openwallet.statusservice.StatusHttpHandler
 import bg.openwallet.statusservice.StatusList
 import bg.openwallet.statusservice.StatusListSource
 import bg.openwallet.statusservice.StatusListPublisher
 import bg.openwallet.statusservice.StatusListType
 import bg.openwallet.statusservice.StatusRefusal
+import bg.openwallet.statusservice.StatusServiceConfiguration
 import bg.openwallet.statusservice.StatusStateStore
 import bg.openwallet.statusservice.TeardownService
 import bg.openwallet.statusservice.TestAuthority as StatusAuthority
 import bg.openwallet.statusservice.TestSigner as StatusSigner
 import bg.openwallet.statusservice.TombstoneCoverage
 import bg.openwallet.trustpublication.ExactBytes as TrustBytes
+import bg.openwallet.trustpublication.HttpFinalStatusPublicationSource
+import bg.openwallet.trustpublication.PriorPidSnapshotHead
 import bg.openwallet.trustpublication.RefusalCode as TrustRefusalCode
 import bg.openwallet.trustpublication.TestEnvironment
 import bg.openwallet.trustpublication.TrustRefusal
@@ -54,12 +60,26 @@ import bg.openwallet.trustpublication.TrustedTimeState
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.R2dbcDataIntegrityViolationException
 import io.r2dbc.spi.R2dbcException
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.springframework.dao.DuplicateKeyException
+import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter
 import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
+import org.springframework.web.reactive.function.server.RouterFunctions
+import reactor.netty.http.Http11SslContextSpec
+import reactor.netty.http.server.HttpServer
 import tools.jackson.databind.node.ObjectNode
 import java.io.ByteArrayInputStream
+import java.math.BigInteger
+import java.net.URI
+import java.net.http.HttpClient
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -67,6 +87,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -74,8 +95,12 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.Comparator
+import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.TrustManagerFactory
 
 private val RUN_START = Instant.parse("2026-08-27T12:00:00Z")
 private val TEARDOWN = Instant.parse("2026-08-29T12:00:00Z")
@@ -106,6 +131,7 @@ fun main() {
     val filter = System.getenv("BGOW_LIFECYCLE_TEST_FILTER").orEmpty()
     val tests = linkedMapOf<String, (EmbeddedPostgres) -> Unit>(
         "exact-teardown-atomic-cutover" to ::exactTeardownAtomicCutover,
+        "http-final-publication-discovery" to ::httpFinalPublicationDiscovery,
         "crash-matrix-real-postgres" to ::crashMatrixRealPostgres,
         "post-teardown-routing-and-horizon" to ::postTeardownRoutingAndHorizon,
         "immutable-controller-and-closure" to ::immutableControllerAndClosure,
@@ -148,12 +174,13 @@ fun main() {
 private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val database = databaseHarness(postgres)
     val clock = HarnessClock(RUN_START)
-    val seed = trustedSeed()
     val initialStatus = statusPairFixture(
         clock,
         seal = PrivateOperationSeal.durable(R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)),
         snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
     )
+    val initialPidDigest = sha256(initialStatus.head.compact.bytes())
+    val seed = trustedSeed(TestEnvironment.create(pidGenesisDigest = initialPidDigest))
     val cache = AtomicTrustStatusCache(PROFILE_ID, RUN_ID, clock)
     val initialCandidate = initialStatus.candidate(seed)
     cache.commit(initialCandidate)
@@ -168,7 +195,12 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val fetchedStatus = reader.statusObjects()
     val fetchedSnapshot = reader.pidSnapshot()
     checkThat(fetchedStatus == tombstone.statusObjects && fetchedSnapshot == tombstone.finalPidSnapshot, "every status byte durable and fetchable before trust head CAS")
-    seed.environment.bindFinalStatusSource(strictFinalStatusSource(finalFixture.lists, finalFixture.uris, reader))
+    seed.environment.bindFinalStatusSource(
+        strictFinalStatusSource(
+            finalFixture.lists, finalFixture.uris, reader,
+            PriorPidSnapshotHead(initialStatus.head.sequence, initialPidDigest),
+        ),
+    )
     val finalStatusRows = finalFixture.lists.map { list ->
         val uri = finalFixture.uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, sha256(fetchedStatus.getValue(uri).bytes()))
@@ -282,6 +314,115 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     }
     println("PASS AC1_EXACT_TEARDOWN_ATOMIC_CUTOVER")
     println("PROOF AC#1 attack=wrong-predecessor+partial+mixed-epoch+cross-run+fork+rollback+stale+invalid-wire+missing-rotation red=SNAPSHOT_CAS_CONFLICT+PARTIAL+MIXED_EPOCH+CROSS_RUN+FORK+ROLLBACK+STALE+INVALID_WIRE+RECOVERY_CHAIN_INVALID durable_fetchable_before_current=true prior_complete_retained=true")
+}
+
+private fun httpFinalPublicationDiscovery(postgres: EmbeddedPostgres) {
+    val database = databaseHarness(postgres)
+    listOf("final_status_publication", "final_pid_snapshot", "pair_snapshot_head", "status_run_publication").forEach { table ->
+        database.database.sql("DELETE FROM $table WHERE profile_id=:profile AND run_id=:run")
+            .bind("profile", PROFILE_ID).bind("run", RUN_ID).fetch().rowsUpdated().block()
+    }
+    database.database.sql("DELETE FROM status_outbox WHERE aggregate_id=:run AND event_type='FINAL_STATUS_PUBLICATION'")
+        .bind("run", RUN_ID).fetch().rowsUpdated().block()
+
+    val clock = HarnessClock(RUN_START)
+    val snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)
+    val finalPersistence = R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)
+    val seal = PrivateOperationSeal.durable(finalPersistence)
+    val initialStatus = statusPairFixture(clock, seal = seal, snapshotPersistence = snapshotPersistence)
+    val initialPidDigest = sha256(initialStatus.head.compact.bytes())
+    val trust = TestEnvironment.create(pidGenesisDigest = initialPidDigest)
+    trust.clock.now = RUN_START.plus(Duration.ofHours(24))
+    checkThat(trust.projections.rotateIfDue() != null, "trust signer rotates before teardown")
+
+    val finalReader = R2dbcFinalPublicationReader(PROFILE_ID, RUN_ID, database.database)
+    val (trustPidSignerPair, trustPidCert) = trust.certificates.getValue("pid-status-signer")
+    val trustPidSigner = StatusSigner("pid-status-signer", trustPidSignerPair.pair, trustPidCert)
+    val chain = PairSnapshotChain(
+        PROFILE_ID, RUN_ID, snapshotPersistence, clock,
+        SignedSnapshotHeadVerifier(PROFILE_ID, RUN_ID, listOf(initialStatus.signer, trustPidSigner)),
+    )
+    var trustCommitted = false
+    val handler = StatusHttpHandler(
+        chain = chain,
+        runId = RUN_ID,
+        objectStore = initialStatus.objectStore,
+        issuer = "https://status.bg-open-wallet.test",
+        clock = clock,
+        plannedTeardown = TEARDOWN,
+        finalReader = finalReader,
+        seal = seal,
+        finalTrustCommitted = { _, _ -> trustCommitted },
+    )
+    val tlsKey = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+    val nowDate = Date.from(Instant.now().minusSeconds(60))
+    val endDate = Date.from(Instant.now().plus(Duration.ofDays(7)))
+    val dn = X500Name("CN=localhost")
+    val cert = JcaX509CertificateConverter().getCertificate(
+        JcaX509v3CertificateBuilder(dn, BigInteger.ONE, nowDate, endDate, dn, tlsKey.public)
+            .addExtension(
+                Extension.subjectAlternativeName, false,
+                GeneralNames(arrayOf(GeneralName(GeneralName.dNSName, "localhost"), GeneralName(GeneralName.iPAddress, "127.0.0.1"))),
+            )
+            .build(JcaContentSignerBuilder("SHA256withECDSA").build(tlsKey.private)),
+    )
+    val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+        load(null, null)
+        setCertificateEntry("status-edge", cert)
+    }
+    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustStore) }
+    val clientSsl = SSLContext.getInstance("TLSv1.3").apply { init(null, tmf.trustManagers, null) }
+    val httpClient = HttpClient.newBuilder()
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .connectTimeout(Duration.ofSeconds(2))
+        .sslContext(clientSsl)
+        .sslParameters(SSLParameters().apply {
+            protocols = arrayOf("TLSv1.3")
+            endpointIdentificationAlgorithm = "HTTPS"
+        })
+        .build()
+    val server = HttpServer.create()
+        .host("127.0.0.1")
+        .port(0)
+        .secure { spec -> spec.sslContext(Http11SslContextSpec.forServer(tlsKey.private, cert).sslContext()) }
+        .handle(ReactorHttpHandlerAdapter(RouterFunctions.toHttpHandler(StatusServiceConfiguration().statusRoutes(handler))))
+        .bindNow()
+    try {
+        val baseUri = URI("https://localhost:${server.port()}")
+        val preTeardownSource = HttpFinalStatusPublicationSource(baseUri, RUN_ID, trust.profile, httpClient = httpClient)
+        checkThat(preTeardownSource.discoverPreparedFinal() == null, "before teardown final publication discovery must return null (HTTP 404)")
+
+        trust.clock.now = TEARDOWN
+        clock.now = TEARDOWN
+        val finalTime = trust.anchors.finalizeAtTeardown()
+        val finalFixture = finalFixture(RUN_ID, database, trust = trust)
+        val tombstone = finalFixture.service.createFinal(TEARDOWN, finalFixture.uris, finalFixture.coverages)
+
+        // Public current heads have NOT advanced yet (trustCommitted == false), yet HttpFinalStatusPublicationSource
+        // discovers manifest, all 5 status list JWTs, exact layouts, and final PID snapshot over real HTTPS!
+        val httpSource = HttpFinalStatusPublicationSource(baseUri, RUN_ID, trust.profile, httpClient = httpClient)
+        val discovered = checkNotNull(httpSource.discoverPreparedFinal()) {
+            "HttpFinalStatusPublicationSource must discover prepared final artifacts over live status-service HTTPS routes before trust CAS"
+        }
+        checkThat(discovered.pidSnapshotDigest == sha256(tombstone.finalPidSnapshot.bytes()), "HTTP-discovered PID snapshot digest matches")
+        checkThat(discovered.statusDigests.size == 5, "HTTP-discovered final status list count is 5")
+        checkThat(httpSource.priorPidSnapshotHead() == PriorPidSnapshotHead(0L, initialPidDigest), "HTTP-discovered prior PID head matches genesis")
+        for (row in discovered.statusDigests) {
+            val layout = checkNotNull(httpSource.expectedListLayout(row.listUri))
+            checkThat(layout.decoyValidIndices.isEmpty(), "HTTP-discovered layout has empty decoyValidIndices")
+        }
+
+        trust.bindFinalStatusSource(httpSource)
+        val finalTrust = trust.projections.finalizeAtTeardown(
+            discovered.statusDigests, discovered.pidSnapshotDigest, sha256(finalTime.compact.bytes()),
+        )
+        trustCommitted = true
+        checkThat(finalTrust.issuedAt == TEARDOWN && finalTrust.expiresAt == TEARDOWN.plus(Duration.ofDays(31)),
+            "SVC-TRUST finalizes atomically using real HTTP final-publication discovery from SVC-STATUS")
+        println("PROOF R23-#1/#4/#15 http_final_discovery=live_tls13 lists=5 decoy_valid=0 prior_pid_head=verified trust_cas=committed")
+    } finally {
+        server.disposeNow()
+    }
 }
 
 private fun crashMatrixRealPostgres(postgres: EmbeddedPostgres) {
@@ -412,23 +553,24 @@ private fun crashMatrixRealPostgres(postgres: EmbeddedPostgres) {
 
 private fun postTeardownRoutingAndHorizon(postgres: EmbeddedPostgres) {
     val database = databaseHarness(postgres)
-    val trust = TestEnvironment.create()
-    val routingRun = trust.context.runId
-    trust.clock.now = RUN_START.plus(Duration.ofHours(24))
-    trust.projections.rotateIfDue()
-    val early = RUN_START.plus(Duration.ofHours(24)).plusSeconds(321)
-    trust.clock.now = early
+    val routingRun = RUN_ID
     listOf("final_status_publication", "final_pid_snapshot", "pair_snapshot_head", "status_run_publication").forEach { table ->
         database.database.sql("DELETE FROM $table WHERE profile_id=:profile AND run_id=:run")
             .bind("profile", PROFILE_ID).bind("run", routingRun).fetch().rowsUpdated().block()
     }
     database.database.sql("DELETE FROM status_outbox WHERE aggregate_id=:run AND event_type='FINAL_STATUS_PUBLICATION'")
         .bind("run", routingRun).fetch().rowsUpdated().block()
-    statusPairFixture(
+    val initialStatus = statusPairFixture(
         HarnessClock(RUN_START),
         runId = routingRun,
         snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, routingRun, database.database, database.transactions),
     )
+    val initialPidDigest = sha256(initialStatus.head.compact.bytes())
+    val trust = TestEnvironment.create(pidGenesisDigest = initialPidDigest)
+    trust.clock.now = RUN_START.plus(Duration.ofHours(24))
+    trust.projections.rotateIfDue()
+    val early = RUN_START.plus(Duration.ofHours(24)).plusSeconds(321)
+    trust.clock.now = early
     val fixture = finalFixture(routingRun, database, trust = trust)
     val routeClock = HarnessClock(RUN_START)
     val liveRoute = statusPairFixture(routeClock, runId = "routing-handler-run")
@@ -512,7 +654,12 @@ private fun postTeardownRoutingAndHorizon(postgres: EmbeddedPostgres) {
     val finalTime = trust.anchors.finalizeAtTeardown()
     val tombstone = fixture.service.createFinal(TEARDOWN, fixture.uris, fixture.coverages)
     val durableReader = R2dbcFinalPublicationReader(PROFILE_ID, routingRun, database.database)
-    trust.bindFinalStatusSource(strictFinalStatusSource(fixture.lists, fixture.uris, durableReader))
+    trust.bindFinalStatusSource(
+        strictFinalStatusSource(
+            fixture.lists, fixture.uris, durableReader,
+            PriorPidSnapshotHead(initialStatus.head.sequence, initialPidDigest),
+        ),
+    )
     val routingStatusRows = fixture.lists.map { list ->
         val uri = fixture.uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, sha256(tombstone.statusObjects.getValue(uri).bytes()))

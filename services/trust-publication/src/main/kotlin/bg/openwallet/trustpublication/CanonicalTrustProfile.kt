@@ -67,11 +67,18 @@ data class CanonicalTrustProfile(
     val signatureEncoding: String,
     val highSRule: String,
     val keyVersionFormula: String,
+    val trustRootLogicalKeyIds: Map<String, String>,
+    val requiredKeyHistoryIds: Set<String>,
+    val ed25519KeyHistoryIds: Set<String>,
 ) {
     init {
         require(rootCardinality == activeTrustDomainIds.size) { "bootstrap roots must derive from active templates" }
         require(activeTrustDomainIds == activeTrustDomainIds.sorted() && activeTrustDomainIds.toSet().size == rootCardinality)
         require(rootCardinality == 9) { "selected synthetic profile must contain nine active trust roots" }
+        require(trustRootLogicalKeyIds.keys == activeTrustDomainIds.toSet()) { "trust root keys must match active domains" }
+        require(requiredKeyHistoryIds.containsAll(trustRootLogicalKeyIds.values)) { "key catalog must cover every trust root CA" }
+        require(requiredKeyHistoryIds.containsAll(ed25519KeyHistoryIds) && ed25519KeyHistoryIds.isNotEmpty())
+        require(bootstrapLogicalKeyId in requiredKeyHistoryIds && projection.logicalKeyId in requiredKeyHistoryIds)
         require(rotationHours == 24L && finalTeardownValidityHours == 744L)
         require(jwsHeaderFields.toSet() == setOf("alg", "kid", "typ"))
         require(emptyChainValue == "0".repeat(64))
@@ -119,6 +126,21 @@ private class TrustYaml(rawLines: List<String>) {
         val projectionEnvelope = section(trustAndStatus, 2, "projection_envelope")
         val activeTemplates = section(trustPayload, 4, "active_trust_domain_templates")
         val domainIds = listItemScalars(activeTemplates, 6, "trust_domain_id")
+        val trustRootLogicalKeyIds = domainIds.associateWith { domainId ->
+            scalar(itemByScalar(activeTemplates, 6, "trust_domain_id", domainId), 8, "root_logical_key_id")
+        }
+        val keyCatalog = section(section(lines, 0, "key_management"), 2, "key_catalog")
+        val catalogKeyIds = listItemScalars(keyCatalog, 4, "key_id")
+        val asymmetricKeyClasses = setOf("synthetic_ca_p256", "online_signer_p256", "online_c2sp_cosigner_ed25519")
+        val requiredKeyHistoryIds = LinkedHashSet<String>()
+        val ed25519KeyHistoryIds = LinkedHashSet<String>()
+        catalogKeyIds.forEach { keyId ->
+            val keyClass = scalar(itemByScalar(keyCatalog, 4, "key_id", keyId), 6, "key_class")
+            if (keyClass in asymmetricKeyClasses) {
+                requiredKeyHistoryIds += keyId
+                if (keyClass == "online_c2sp_cosigner_ed25519") ed25519KeyHistoryIds += keyId
+            }
+        }
         val duration = Regex("^PLANNED_ENVIRONMENT_TEARDOWN_AT_STRICTLY_MORE_THAN_([0-9]+)_HOURS_AND_NO_MORE_THAN_([0-9]+)_DAYS_AFTER_RUN_START$")
             .matchEntire(scalar(horizon, 2, "duration_rule")) ?: error("unsupported run horizon")
         val runId = Regex("^BASE64URL_NO_PADDING_EXACTLY_([0-9]+)_OS_CSPRNG_OCTETS$")
@@ -168,6 +190,7 @@ private class TrustYaml(rawLines: List<String>) {
             if (scalar(sha, 4, "empty_chain_value") == "SIXTY_FOUR_ASCII_ZEROES") "0".repeat(64) else error("unsupported genesis"),
             list(section(compact, 4, "protected_header_exact_fields"), 6), scalar(compact, 4, "alg"),
             scalar(compact, 4, "signature_encoding"), scalar(compact, 4, "high_s_signature"), scalar(compact, 4, "key_version_id_formula"),
+            trustRootLogicalKeyIds, requiredKeyHistoryIds, ed25519KeyHistoryIds,
         )
     }
 

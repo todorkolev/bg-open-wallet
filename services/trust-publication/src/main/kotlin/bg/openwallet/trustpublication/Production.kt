@@ -131,11 +131,13 @@ class FileChainPersistence(private val path: Path) : ChainPersistence {
     private val shutdownPath = path.resolveSibling("${path.fileName}.shutdown")
     private val preparedFinalPath = path.resolveSibling("${path.fileName}.prepared-final")
     private val pendingPath = path.resolveSibling("${path.fileName}.pending")
+    private val brokerAckPath = path.resolveSibling("${path.fileName}.broker-ack")
+    private val missedTeardownPath = path.resolveSibling("${path.fileName}.missed-teardown")
 
     init {
         require(path.isAbsolute)
         Files.createDirectories(requireNotNull(path.parent))
-        require(listOf(path, lockPath, pendingPath).none(Files::isSymbolicLink))
+        require(listOf(path, lockPath, pendingPath, brokerAckPath, missedTeardownPath).none(Files::isSymbolicLink))
     }
 
     override fun load(namespace: ProjectionNamespace): PersistedChain? = locked { readArchive(path, namespace) }
@@ -195,6 +197,42 @@ class FileChainPersistence(private val path: Path) : ChainPersistence {
         if (existing != null) return@locked existing == encoded
         writeSidecar(preparedFinalPath, namespace, "compact", encoded)
         true
+    }
+
+    override fun acknowledgedTimeDigest(namespace: ProjectionNamespace): String? = locked {
+        readChainSidecar(brokerAckPath, namespace, "digest")?.also { digest ->
+            if (!digest.matches(Regex("[0-9a-f]{64}"))) invalidArchive()
+        }
+    }
+
+    override fun recordAcknowledgedTimeDigest(namespace: ProjectionNamespace, digest: String): Unit = locked {
+        require(digest.matches(Regex("[0-9a-f]{64}")))
+        writeSidecar(brokerAckPath, namespace, "digest", digest)
+    }
+
+    override fun missedTeardownFinding(namespace: ProjectionNamespace): MissedTeardownFinding? = locked {
+        val resolved = resolveContainedRegularFile(missedTeardownPath, allowContainedSymlink = false) ?: return@locked null
+        val raw = Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(16_385) }
+        if (raw.size > 16_384 || !raw.contentEquals(Jcs.encodeRaw(raw))) invalidArchive()
+        val obj = parseExactObject(raw, setOf("namespace", "planned_teardown", "recorded_at", "reason"))
+        if (obj["namespace"] != archiveNamespace(namespace)) invalidArchive()
+        MissedTeardownFinding(
+            plannedTeardown = obj.instant("planned_teardown"),
+            recordedAt = obj.instant("recorded_at"),
+            reason = obj.text("reason").also { if (it.isBlank() || it.length > 512) invalidArchive() },
+        )
+    }
+
+    override fun recordMissedTeardownFinding(namespace: ProjectionNamespace, finding: MissedTeardownFinding): Unit = locked {
+        if (resolveContainedRegularFile(missedTeardownPath, allowContainedSymlink = false) != null) return@locked
+        val reason = finding.reason.trim().take(512).ifEmpty { "TEARDOWN_SECOND_MISSED" }
+        atomicReplace(missedTeardownPath) {
+            it.write(Jcs.encode(JSON.createObjectNode()
+                .set("namespace", archiveNamespace(namespace))
+                .put("planned_teardown", finding.plannedTeardown.toString())
+                .put("recorded_at", finding.recordedAt.toString())
+                .put("reason", reason)))
+        }
     }
 
     private fun writeSidecar(sidecar: Path, namespace: ProjectionNamespace, field: String, value: String) {

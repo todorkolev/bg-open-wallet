@@ -101,6 +101,23 @@ class StatusList private constructor(
     @Synchronized fun decoySnapshot(): Map<Int, Int> = states.indices.filter { states[it] == IndexState.RESERVED_DECOY }
         .associateWith { values[it] }
 
+    @Synchronized fun finalLayout(): FinalListLayout {
+        val assigned = LinkedHashSet<Int>()
+        val decoyInvalid = LinkedHashSet<Int>()
+        val decoySuspended = LinkedHashSet<Int>()
+        for (index in states.indices) {
+            when (states[index]) {
+                IndexState.ASSIGNED -> assigned += index
+                IndexState.RESERVED_DECOY -> when (values[index]) {
+                    StatusCode.INVALID.code -> decoyInvalid += index
+                    StatusCode.SUSPENDED.code -> decoySuspended += index
+                }
+                IndexState.UNUSED_ALLOCATABLE -> Unit
+            }
+        }
+        return FinalListLayout(assigned, decoyInvalid, decoySuspended)
+    }
+
     companion object {
         fun create(id: String, type: StatusListType, random: SecureRandom): StatusList =
             createWithDecoys(id, type, random, emptySet())
@@ -259,7 +276,8 @@ class StatusListPublisher(
     ): Pair<List<PublishedStatusList>, PairSnapshotHead> = withRunLock {
         requireFinalCapacity(sources.map(StatusListSource::list))
         val prepared = sources.map { (list, uri) ->
-            prepare(list.stagedFinalization(), uri, at, epoch.sequence.takeIf { list.type.isPid }, expiry)
+            val staged = list.stagedFinalization()
+            prepare(staged, uri, at, epoch.sequence.takeIf { list.type.isPid }, expiry, layout = staged.finalLayout())
         }
         if (prepared.map { it.uri }.distinct().size != prepared.size) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         val bySigner = prepared.groupBy { it.signer.logicalKeyId }.toSortedMap()
@@ -288,6 +306,7 @@ class StatusListPublisher(
         at: Instant,
         epoch: Long?,
         expiry: Instant,
+        layout: FinalListLayout? = null,
     ): PreparedList {
         if (PidStatusLists.isPidListUri(uri) && (!list.authoritativePidLayout || list.id != uri)) {
             throw StatusRefusal(RefusalCode.INVALID_WIRE)
@@ -301,7 +320,7 @@ class StatusListPublisher(
             .put("profile_id", profileId).put("run_id", runId)
         epoch?.let { payload.put("pid_status_epoch", it) }
         val input = CompactJwsCodec(signer).signingInput(payload, "statuslist+jwt", statusHeader = true)
-        return PreparedList(list.type, uri, epoch, at, expiry, signer, input)
+        return PreparedList(list.type, uri, epoch, at, expiry, signer, input, layout)
     }
 
     internal data class PreparedList(
@@ -312,9 +331,10 @@ class StatusListPublisher(
         val expiry: Instant,
         val signer: ProjectionSigner,
         val signingInput: ByteArray,
+        val layout: FinalListLayout? = null,
     ) {
         fun complete(signature: ByteArray): PublishedStatusList =
-            PublishedStatusList(type, uri, epoch, at, expiry, assembleCompactJws(signingInput, signature))
+            PublishedStatusList(type, uri, epoch, at, expiry, assembleCompactJws(signingInput, signature), layout)
     }
 
     internal fun requireFinalCapacity(lists: Collection<StatusList>) {

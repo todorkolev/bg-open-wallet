@@ -556,10 +556,20 @@ class WalletProviderService(
                     it.accountHandle == unit.accountHandle && it.unitHandle == unit.unitHandle &&
                         it.sessionHandle == unit.sessionHandle && !it.consumed && now.isBefore(it.expiresAt) &&
                         statusExpiry.isAfter(it.maximumCredentialValidUntil)
-                } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                }
         } else null
+        val opaquePidNonce = if (signed == null && registered == null && isOpaquePoaNonce(nonceValue)) {
+            repository.findPidNonce(pidNonceDigest(config.runId, nonceValue))?.takeIf {
+                now.isBefore(it.expiresAt) && statusExpiry.isAfter(config.plannedTeardown)
+            }
+        } else null
+        if (signed == null && registered == null && opaquePidNonce == null) {
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
         val pidNonce = if (registered != null) {
             registered.issuanceKind != IssuanceKind.PROOF_OF_AGE
+        } else if (opaquePidNonce != null) {
+            true
         } else {
             config.expectedIssuers.filterKeys { it != IssuanceKind.PROOF_OF_AGE }.values.any { origin ->
                 canonicalHttpsOrigin(origin, allowTrailingSlash = false, label = "PID issuer") == signed?.issuer
@@ -605,11 +615,14 @@ class WalletProviderService(
             unit, registered, clock.instant(), signed, enrolledKeys, holderKeys = requested,
             holderAssurance = assurance.takeIf { pidNonce }, replaceHolderKey = replacement,
             currentTime = clock::instant, teardown = config.plannedTeardown,
+            pidNonce = opaquePidNonce,
+            pidNonceIssuer = config.expectedIssuers[IssuanceKind.PID_MDOC]
+                ?: config.expectedIssuers[IssuanceKind.PID_SD_JWT_VC],
         ) { reservations ->
             val status = allocateWalletStatus(WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations)
             val signingTime = clock.instant()
             if (signingTime >= minOf(config.plannedTeardown, unit.sessionExpiresAt,
-                    registered?.expiresAt ?: signed?.expiresAt ?: Instant.MAX)) {
+                    registered?.expiresAt ?: signed?.expiresAt ?: opaquePidNonce?.expiresAt ?: Instant.MAX)) {
                 throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
             }
             val ka = issueKa(targetKeys, nonceValue, signingTime, status, assurance)
@@ -672,8 +685,9 @@ class WalletProviderService(
         val json = authenticateIssuerCallback(payload, timestamp, signature)
         if (json.fields.keys == setOf("signed_nonce")) {
             val now = clock.instant()
+            requireIssuanceOpen(null)
             val nonce = verifySignedIssuerNonce(json.string("signed_nonce"), config.issuerNonceVerificationKeys, now)
-            repository.registerSignedNonce(nonce, now)
+            repository.registerSignedNonce(nonce, now, clock::instant, config.plannedTeardown)
             return nonce.replayId to nonce.expiresAt
         }
         if (json.fields.keys == setOf("poa_nonce", "run_id", "issued_at", "expires_at")) {
@@ -690,6 +704,20 @@ class WalletProviderService(
             repository.registerPoaNonce(nonce, now, clock::instant, config.plannedTeardown)
             return nonce.digest to nonce.expiresAt
         }
+        if (json.fields.keys == setOf("pid_nonce", "run_id", "issued_at", "expires_at")) {
+            val now = clock.instant()
+            requireIssuanceOpen(null)
+            val value = json.string("pid_nonce")
+            val issuedAt = runCatching { Instant.parse(json.string("issued_at")) }.getOrNull()
+            val expiresAt = runCatching { Instant.parse(json.string("expires_at")) }.getOrNull()
+            if (json.string("run_id") != config.runId || !isOpaquePoaNonce(value) ||
+                issuedAt == null || expiresAt == null || issuedAt > now.plusSeconds(5) ||
+                expiresAt != issuedAt.plusSeconds(300) || expiresAt <= now
+            ) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
+            val nonce = PidIssuerNonce(pidNonceDigest(config.runId, value), issuedAt, expiresAt)
+            repository.registerPidNonce(nonce, now, clock::instant, config.plannedTeardown)
+            return nonce.digest to nonce.expiresAt
+        }
         val nonce = registerIssuerNonce(json)
         return nonce.receiptId to nonce.expiresAt
     }
@@ -698,6 +726,7 @@ class WalletProviderService(
         registerIssuerNonce(authenticateIssuerCallback(payload, timestamp, signature))
 
     private fun registerIssuerNonce(json: JsonValue.Object): IssuerNonce {
+        requireIssuanceOpen(null)
         if (json.fields.keys != setOf(
                 "account_handle", "issuance_kind", "issuer", "maximum_credential_valid_until", "nonce",
                 "session_handle", "unit_handle",
@@ -726,7 +755,7 @@ class WalletProviderService(
             secureValues.id128(), unit.accountHandle, unit.unitHandle, unit.sessionHandle, kind, issuer, nonce,
             now, now.plus(Duration.ofMinutes(5)), maximumValidUntil,
         )
-        if (!repository.saveNonce(record)) throw WalletProviderException("WUA_ISSUER_NONCE_REPLAY")
+        if (!repository.saveNonce(record, clock::instant, config.plannedTeardown)) throw WalletProviderException("WUA_ISSUER_NONCE_REPLAY")
         return record
     }
 
@@ -1169,7 +1198,15 @@ class WalletProviderService(
             command.issuer == expectedIssuer && isOpaquePoaNonce(command.nonce)) {
             repository.findPoaNonce(poaNonceDigest(config.runId, command.nonce))
         } else null
+        val pidNonce = if (registered == null && poaNonce == null &&
+            command.kind in setOf(IssuanceKind.PID_MDOC, IssuanceKind.PID_SD_JWT_VC) &&
+            command.issuer == expectedIssuer && isOpaquePoaNonce(command.nonce)) {
+            repository.findPidNonce(pidNonceDigest(config.runId, command.nonce))
+        } else null
         val nonce = registered ?: poaNonce?.let {
+            IssuerNonce(it.digest, unit.accountHandle, unit.unitHandle, unit.sessionHandle, command.kind, command.issuer,
+                command.nonce, it.issuedAt, it.expiresAt, config.plannedTeardown)
+        } ?: pidNonce?.let {
             IssuerNonce(it.digest, unit.accountHandle, unit.unitHandle, unit.sessionHandle, command.kind, command.issuer,
                 command.nonce, it.issuedAt, it.expiresAt, config.plannedTeardown)
         } ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
@@ -1203,11 +1240,15 @@ class WalletProviderService(
             requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
             requireCommitOpen = {
                 requireIssuanceOpen(command.earliestResponseReleaseAt)
-                if (poaNonce != null && clock.instant() >= minOf(nonce.expiresAt, unit.sessionExpiresAt)) {
+                if (clock.instant() >= minOf(nonce.expiresAt, unit.sessionExpiresAt)) {
                     throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
                 }
             },
             poaNonce = poaNonce,
+            pidNonce = pidNonce,
+            requireReplayOpen = {
+                requireIssuanceOpen(command.earliestResponseReleaseAt)
+            },
         )
         return try {
             repository.commitIssuance(preparation) { existing, reservations ->
@@ -1577,3 +1618,6 @@ private fun isOpaquePoaNonce(value: String): Boolean =
 
 internal fun poaNonceDigest(runId: String, value: String): String =
     Encoding.sha256Hex("$runId:$value".toByteArray(Charsets.US_ASCII))
+
+internal fun pidNonceDigest(runId: String, value: String): String =
+    Encoding.sha256Hex("pid-nonce:$runId:$value".toByteArray(Charsets.US_ASCII))

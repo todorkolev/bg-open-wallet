@@ -159,7 +159,7 @@ private class PolicyTestFixture(
         val statusPort = object : StatusLifecycleCounterpart {
             private var allocs = 0
             override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus =
-                UpstreamStatus("https://status.bg-open-wallet.test/wia/v1/$runId/list-1", 5, now.plusSeconds(41L * 86_400))
+                UpstreamStatus("https://status.bg-open-wallet.test/wia/v1/$runId/list-1", 5, teardown.plusSeconds(31L * 86_400))
             override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
                 allocs++
                 val uri = "https://status.bg-open-wallet.test/poa/v1/$runId/list-$allocs"
@@ -300,7 +300,7 @@ private class PolicyTestFixture(
         val keyStorageArray = JSON.createArrayNode().also { arr -> keyStorage.forEach(arr::add) }
         val userAuthArray = JSON.createArrayNode().also { arr -> userAuthentication.forEach(arr::add) }
         val kaStatus = JSON.createObjectNode()
-            .put("exp", now.plusSeconds(41L * 86_400).epochSecond)
+            .put("exp", teardown.plusSeconds(31L * 86_400).epochSecond)
             .set(
                 "status",
                 JSON.createObjectNode().set(

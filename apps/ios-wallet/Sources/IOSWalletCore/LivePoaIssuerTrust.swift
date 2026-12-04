@@ -1,8 +1,8 @@
 import Foundation
 
 public protocol LivePoaCRLStore: Sendable {
-    func load() -> Data?
-    func save(_ der: Data)
+    func load() throws -> Data?
+    func save(_ der: Data) throws
 }
 
 public struct PartitionedLivePoaCRLStore: LivePoaCRLStore {
@@ -12,12 +12,12 @@ public struct PartitionedLivePoaCRLStore: LivePoaCRLStore {
         self.storage = storage
     }
 
-    public func load() -> Data? {
-        try? storage.load(.poaDocumentCRL)
+    public func load() throws -> Data? {
+        try storage.load(.poaDocumentCRL)
     }
 
-    public func save(_ der: Data) {
-        try? storage.save(der, partition: .poaDocumentCRL)
+    public func save(_ der: Data) throws {
+        try storage.save(der, partition: .poaDocumentCRL)
     }
 }
 
@@ -28,6 +28,7 @@ final class LivePoaCRLState: @unchecked Sendable {
     private var currentDigest: String
     private var currentNextUpdate: Date?
     private let store: (any LivePoaCRLStore)?
+    private let storeLoadFailed: Bool
 
     init(initialDER: Data, store: (any LivePoaCRLStore)?) {
         self.store = store
@@ -35,27 +36,44 @@ final class LivePoaCRLState: @unchecked Sendable {
         var chosenDER = initialDER
         var chosenNumber = initialMeta?.crlNumber
         var chosenNext = initialMeta?.nextUpdate
-        if let storedDER = store?.load(),
-           let storedMeta = try? LivePoaIssuerTrust.inspectCRLMetadata(storedDER),
-           let storedNumber = storedMeta.crlNumber,
-           chosenNumber == nil || LivePoaIssuerTrust.compareUnsignedBigInt(storedNumber, chosenNumber!) > 0 {
-            chosenDER = storedDER
-            chosenNumber = storedNumber
-            chosenNext = storedMeta.nextUpdate
+        var failed = (initialMeta?.crlNumber == nil)
+        if let store {
+            do {
+                if let storedDER = try store.load() {
+                    if let storedMeta = try? LivePoaIssuerTrust.inspectCRLMetadata(storedDER),
+                       let storedNumber = storedMeta.crlNumber {
+                        if chosenNumber == nil || LivePoaIssuerTrust.compareUnsignedBigInt(storedNumber, chosenNumber!) > 0 {
+                            chosenDER = storedDER
+                            chosenNumber = storedNumber
+                            chosenNext = storedMeta.nextUpdate
+                        }
+                    } else {
+                        failed = true
+                    }
+                }
+            } catch {
+                failed = true
+            }
         }
+        self.storeLoadFailed = failed
         self.currentDER = chosenDER
         self.currentNumber = chosenNumber
         self.currentNextUpdate = chosenNext
         self.currentDigest = (try? WalletEncoding.sha256Hex(chosenDER)) ?? ""
     }
 
-    func snapshotDER() -> Data {
-        lock.withLock { currentDER }
+    func snapshotDER() throws -> Data {
+        try lock.withLock {
+            guard !storeLoadFailed, currentNumber != nil else {
+                throw LiveWalletError.trustRequired
+            }
+            return currentDER
+        }
     }
 
     func isExpired(at now: Date) -> Bool {
         lock.withLock {
-            guard let next = currentNextUpdate else { return true }
+            guard !storeLoadFailed, let next = currentNextUpdate else { return true }
             return now >= next
         }
     }
@@ -63,17 +81,18 @@ final class LivePoaCRLState: @unchecked Sendable {
     func commitIfMonotonic(der: Data, number: Data, nextUpdate: Date) throws {
         let digest = try WalletEncoding.sha256Hex(der)
         try lock.withLock {
+            guard !storeLoadFailed else { throw LiveWalletError.trustRequired }
             if let prior = currentNumber {
                 let cmp = LivePoaIssuerTrust.compareUnsignedBigInt(number, prior)
                 guard cmp > 0 || (cmp == 0 && digest == currentDigest) else {
                     throw LiveWalletError.trustRequired
                 }
             }
+            try store?.save(der)
             currentDER = der
             currentNumber = number
             currentDigest = digest
             currentNextUpdate = nextUpdate
-            store?.save(der)
         }
     }
 }
@@ -112,11 +131,12 @@ public struct LivePoaIssuerTrust: Sendable {
                 statusSigner: WalletECPublicKey? = nil, pidRoots: [Data] = [],
                 plannedTeardown: Date? = nil, crlStore: (any LivePoaCRLStore)? = nil) {
         let normalizedOrigin = trustOrigin.hasSuffix("/") ? String(trustOrigin.dropLast()) : trustOrigin
+        let effectiveTeardown = plannedTeardown ?? history.plannedTeardown
         let state = LivePoaCRLState(initialDER: crl, store: crlStore)
         self.init(
             statusSigner: statusSigner,
             signerHistory: history,
-            plannedTeardown: plannedTeardown,
+            plannedTeardown: effectiveTeardown,
             roots: roots,
             trustOrigin: normalizedOrigin,
             crlState: state
@@ -124,11 +144,30 @@ public struct LivePoaIssuerTrust: Sendable {
             let pidSigners = Set(try pidRoots.map { try Certificate($0).spki })
             guard try roots.allSatisfy({ !pidSigners.contains(try Certificate($0).spki) })
             else { throw LiveWalletError.trustRequired }
-            let admitted = try MdocIssuerSignedVerifier.verify(encoded, trustedIssuerRoots: roots,
-                expectedDeviceKey: target, admittedDocTypes: [MdocIssuerSignedVerifier.ageDocType], now: now)
-            try history.requireAuthorized(runID: run, role: .poaMdoc, certificate: admitted.issuerSigningCertificate,
-                spki: admitted.issuerSigningKeySPKI, issuedAt: admitted.validFrom)
-            try Self.verifyCRL(state.snapshotDER(), roots: roots, leaf: admitted.issuerSigningCertificate, now: now, run: run,
+            let admitted = try MdocIssuerSignedVerifier.verify(
+                encoded,
+                trustedIssuerRoots: roots,
+                expectedDeviceKey: target,
+                admittedDocTypes: [MdocIssuerSignedVerifier.ageDocType],
+                now: now,
+                plannedTeardown: effectiveTeardown
+            )
+            let row = try history.requireAuthorizedRow(
+                runID: run,
+                role: .poaMdoc,
+                certificate: admitted.issuerSigningCertificate,
+                spki: admitted.issuerSigningKeySPKI,
+                issuedAt: admitted.validFrom
+            )
+            try MdocIssuerSignedVerifier.requireDeterministicValidity(
+                validFrom: admitted.validFrom,
+                validUntil: admitted.validUntil,
+                expectedActivation: row.signingNotBefore,
+                signerCertificate: admitted.issuerSigningCertificate,
+                rootCertificate: admitted.matchedRootCertificate,
+                plannedTeardown: effectiveTeardown
+            )
+            try Self.verifyCRL(try state.snapshotDER(), roots: roots, leaf: admitted.issuerSigningCertificate, now: now, run: run,
                           point: normalizedOrigin + "/mdoc/" + MdocIssuerSignedVerifier.ageDocType + "/crl/" + run + ".crl")
             return admitted
         }
@@ -161,9 +200,24 @@ public struct LivePoaIssuerTrust: Sendable {
                                   familyKey: WalletECPublicKey, statusOrigin: String, now: Date) throws {
         guard let statusSigner, let signerHistory else { throw LiveWalletError.trustRequired }
         let parts = receipt.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3 else { throw LiveWalletError.unexpectedResponse }
-        let header = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[0], field: "retirement header"))
-        let claims = try LiveResponseJSON.object(WalletEncoding.decodeBase64URL(parts[1], field: "retirement claims"))
+        guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && fullyMatches($0, "[A-Za-z0-9_-]+") }) else {
+            throw LiveWalletError.unexpectedResponse
+        }
+        let headerBytes = try WalletEncoding.decodeBase64URL(parts[0], field: "retirement header")
+        let payloadBytes = try WalletEncoding.decodeBase64URL(parts[1], field: "retirement claims")
+        let signature = try WalletEncoding.decodeBase64URL(parts[2], field: "retirement signature")
+        guard WalletEncoding.base64URL(headerBytes) == parts[0],
+              WalletEncoding.base64URL(payloadBytes) == parts[1],
+              WalletEncoding.base64URL(signature) == parts[2],
+              LivePIDPairActivation.isLowSRaw(signature) else {
+            throw LiveWalletError.unexpectedResponse
+        }
+        let header = try LiveResponseJSON.object(headerBytes)
+        let claims = try LiveResponseJSON.object(payloadBytes)
+        guard try CanonicalJSON.encode(header) == headerBytes,
+              try CanonicalJSON.encode(claims) == payloadBytes else {
+            throw LiveWalletError.unexpectedResponse
+        }
         let algorithm = header["alg"] as? String
         let keyID = header["kid"] as? String
         let signerID = "poa-status-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(statusSigner.spkiDER))
@@ -192,7 +246,6 @@ public struct LivePoaIssuerTrust: Sendable {
             }
         }
         try signerHistory.requireAuthorized(runID: run, role: .poaStatus, spki: statusSigner.spkiDER, issuedAt: issuedAt)
-        let signature = try WalletEncoding.decodeBase64URL(parts[2], field: "retirement signature")
         guard issuedAt <= now, now < expires, WalletECDSA.verifyRaw(signature,
                 data: Data(parts.prefix(2).joined(separator: ".").utf8), publicKey: statusSigner)
         else { throw LiveWalletError.unexpectedResponse }
@@ -338,7 +391,7 @@ public struct LivePoaIssuerTrust: Sendable {
             DerEncoding.value(tag: 0x86, Data(point.utf8))))
         guard leaf.extensions[DerEncoding.oid("2.5.29.31")] == DerEncoding.sequence(DerEncoding.sequence(fullName))
         else { throw LiveWalletError.trustRequired }
-        _ = try validateCRLEnvelope(encoded, roots: roots, now: now, run: run, point: point, requireNumber: false)
+        _ = try validateCRLEnvelope(encoded, roots: roots, now: now, run: run, point: point, requireNumber: true)
         var der = DERReader(encoded)
         var outer = DERReader(try der.read(tag: 0x30))
         let tbsDER = try outer.read(tag: 0x30)

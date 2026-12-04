@@ -38,6 +38,10 @@ internal class ChainEngine(
     @Synchronized fun all(): List<ProjectionHead> = heads
     fun earlyShutdownAt(): Instant? = persistence.earlyShutdownAt(namespace)
     fun recordEarlyShutdown(at: Instant) = persistence.recordEarlyShutdown(namespace, at)
+    fun acknowledgedTimeDigest(): String? = persistence.acknowledgedTimeDigest(namespace)
+    fun recordAcknowledgedTimeDigest(digest: String) = persistence.recordAcknowledgedTimeDigest(namespace, digest)
+    fun missedTeardownFinding(): MissedTeardownFinding? = persistence.missedTeardownFinding(namespace)
+    fun recordMissedTeardownFinding(finding: MissedTeardownFinding) = persistence.recordMissedTeardownFinding(namespace, finding)
 
     @Synchronized fun prepareFinalAnchor(signer: ProjectionSigner): ProjectionHead {
         requireHealthy()
@@ -358,6 +362,7 @@ internal class ChainPageVerifier(
 
     private fun verifyProjectionSigner(decision: ObjectNode, kid: String, issued: Instant, previous: ProjectionHead?) {
         val cutover = profile.cutoverAt(context)
+        val finalValidity = context.teardown.plus(Duration.ofHours(profile.finalTeardownValidityHours))
         fun signerRows(value: ObjectNode): List<ObjectNode> {
             val history = value["key_history"] as? ArrayNode ?: invalid()
             return history.toList().map { it as? ObjectNode ?: invalid() }.filter { it.text("logical_key_id") == contract.logicalKeyId }
@@ -373,12 +378,19 @@ internal class ChainPageVerifier(
         if (predecessor.instant("signing_not_after") != cutover || successor.instant("signing_not_before") != cutover ||
             successor.instant("signing_not_after") <= cutover ||
             successor.instant("signing_not_after") != context.teardown ||
+            successor.instant("valid_until") < finalValidity ||
             kid != signer.text("key_version_id") || issued < signer.instant("signing_not_before") ||
             issued > signer.instant("signing_not_after") ||
             issued != context.teardown && issued == signer.instant("signing_not_after") ||
-            issued < signer.instant("valid_from") || issued > signer.instant("valid_until") ||
-            issued == signer.instant("valid_until") && issued != context.teardown
+            issued < signer.instant("valid_from") || issued >= signer.instant("valid_until")
         ) invalid()
+        val finalPublication = decision["final_teardown_publication"] ?: invalid()
+        if (issued == context.teardown) {
+            val binding = finalPublication as? ObjectNode ?: invalid()
+            requireFinalTeardownBinding(binding, context)
+        } else if (!finalPublication.isString || finalPublication.asString() != "NONE") {
+            invalid()
+        }
         if (previous != null) {
             val priorDecision = JSON.readTree(previous.decisionPayload?.bytes() ?: invalid()) as? ObjectNode ?: invalid()
             val oldRows = signerRows(priorDecision).associateBy { it.text("key_version_id") }

@@ -1175,7 +1175,11 @@ class LiveCredentialIssuanceTest {
                 }
             },
             hasActivatedPair = pool::hasActivatedPair,
-            admitPoa = { instances, epoch, retire -> pool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire) },
+            admitPoa = { instances, epoch, retire, cutoverAt ->
+                pool.addBatch(instances, agePack = true, epochId = epoch, retirePoaBatch = retire, cutoverAt = cutoverAt)
+            },
+            poaCutoverAtLookup = pool::poaCutoverAt,
+            markPoaBlocked = pool::markPoaRetirementRecoveryBlocked,
             finishPoa = pool::finishPoaRetirement,
             removeFromPool = pool::removeCredentials,
             retryPoolKeyDeletions = pool::retryPendingKeyDeletions,
@@ -1530,7 +1534,7 @@ class LiveCredentialIssuanceTest {
         val pid = MdocTestPki.create(NOW, name = "Unrelated PID IACA")
         val key = TestX509.p256().public as ECPublicKey
         val encoded = MdocTestIssuer.issuerSigned(pki, doc, doc, listOf("age_over_18" to MdocTestIssuer.TRUE),
-            key, NOW.minusSeconds(20), NOW.plusSeconds(600))
+            key, NOW.minusSeconds(60), NOW.plusSeconds(600))
         val signer = "poa-mdoc-document-signer"
         fun trust(root: X509Certificate = pki.iaca, role: String = signer, revoked: Boolean = false, stale: Boolean = false):
             bg.openwallet.wallet.net.PoaIssuerTrust {
@@ -1540,7 +1544,10 @@ class LiveCredentialIssuanceTest {
             ))) else emptyArray()
             val tbs = TestX509.seq(TestX509.int(BigInteger.ONE), algorithm, pki.iaca.subjectX500Principal.encoded,
                 TestX509.utc(NOW.minusSeconds(120)), TestX509.utc(if (stale) NOW.minusSeconds(1) else NOW.plusSeconds(600)),
-                *revokedEntries, TestX509.tlv(0xa0, TestX509.seq(TestX509.ext("2.5.29.28", true, TestX509.seq(name)))))
+                *revokedEntries, TestX509.tlv(0xa0, TestX509.seq(
+                    TestX509.ext("2.5.29.28", true, TestX509.seq(name)),
+                    TestX509.ext("2.5.29.20", false, TestX509.int(BigInteger.ONE)),
+                )))
             val signature = Signature.getInstance("SHA256withECDSA").run {
                 initSign(pki.iacaKey.private)
                 update(tbs)
@@ -1548,7 +1555,7 @@ class LiveCredentialIssuanceTest {
             }
             val der = TestX509.seq(tbs, algorithm, TestX509.bits(signature))
             val spki = pki.ds.publicKey.encoded
-            val history = json(mapOf("run_id" to RUN, "key_history" to listOf(mapOf(
+            val history = json(mapOf("run_id" to RUN, "planned_teardown" to NOW.plusSeconds(600).toString(), "key_history" to listOf(mapOf(
                 "logical_key_id" to role, "key_version_id" to "$role.${url(LiveWalletCredentialAuthorization.sha256(spki))}",
                 "certificate_der_sha256" to LivePidPairActivation.sha256Hex(pki.ds.encoded),
                 "spki_sha256" to LivePidPairActivation.sha256Hex(spki), "state" to "CURRENT",
@@ -1557,6 +1564,7 @@ class LiveCredentialIssuanceTest {
             val b64 = Base64.getEncoder()
             return requireNotNull(bg.openwallet.wallet.net.PoaIssuerTrust.fromRelease(
                 b64.encodeToString(root.encoded), b64.encodeToString(history), b64.encodeToString(der), URI(domain), "",
+                plannedTeardown = NOW.plusSeconds(600),
             ))
         }
         assertEquals(doc, trust().verify(encoded, key, RUN, NOW).docType)

@@ -68,6 +68,12 @@ data class PersistedChain(val objects: List<ExactBytes>, val finalized: Boolean 
 
 data class PendingChainLink(val signingInput: ExactBytes, val previousDigest: String)
 
+data class MissedTeardownFinding(
+    val plannedTeardown: Instant,
+    val recordedAt: Instant,
+    val reason: String,
+)
+
 interface ChainPersistence {
     fun load(namespace: ProjectionNamespace): PersistedChain?
     fun pending(namespace: ProjectionNamespace): PendingChainLink?
@@ -78,6 +84,10 @@ interface ChainPersistence {
     fun preparedFinal(namespace: ProjectionNamespace): ExactBytes? = null
     fun storePreparedFinal(namespace: ProjectionNamespace, expectedPriorDigest: String, compact: ExactBytes): Boolean =
         throw TrustRefusal(RefusalCode.FINALIZED)
+    fun acknowledgedTimeDigest(namespace: ProjectionNamespace): String? = null
+    fun recordAcknowledgedTimeDigest(namespace: ProjectionNamespace, digest: String) {}
+    fun missedTeardownFinding(namespace: ProjectionNamespace): MissedTeardownFinding? = null
+    fun recordMissedTeardownFinding(namespace: ProjectionNamespace, finding: MissedTeardownFinding) {}
 
     fun compareAndSwap(
         namespace: ProjectionNamespace,
@@ -94,6 +104,8 @@ class InMemoryChainPersistence : ChainPersistence {
 
     private val earlyShutdown = mutableMapOf<ProjectionNamespace, Instant>()
     private val finalObjects = mutableMapOf<ProjectionNamespace, ExactBytes>()
+    private val acknowledgedTime = mutableMapOf<ProjectionNamespace, String>()
+    private val missedTeardowns = mutableMapOf<ProjectionNamespace, MissedTeardownFinding>()
 
     @Synchronized override fun earlyShutdownAt(namespace: ProjectionNamespace): Instant? = earlyShutdown[namespace]
 
@@ -108,6 +120,19 @@ class InMemoryChainPersistence : ChainPersistence {
         val state = states[namespace] ?: return false
         if (state.finalized || sha256Hex(state.objects.last().bytes()) != expectedPriorDigest) return false
         return finalObjects.putIfAbsent(namespace, compact)?.let { it == compact } ?: true
+    }
+
+    @Synchronized override fun acknowledgedTimeDigest(namespace: ProjectionNamespace): String? = acknowledgedTime[namespace]
+
+    @Synchronized override fun recordAcknowledgedTimeDigest(namespace: ProjectionNamespace, digest: String) {
+        acknowledgedTime[namespace] = digest
+    }
+
+    @Synchronized override fun missedTeardownFinding(namespace: ProjectionNamespace): MissedTeardownFinding? =
+        missedTeardowns[namespace]
+
+    @Synchronized override fun recordMissedTeardownFinding(namespace: ProjectionNamespace, finding: MissedTeardownFinding) {
+        missedTeardowns.putIfAbsent(namespace, finding)
     }
 
     @Synchronized override fun pending(namespace: ProjectionNamespace): PendingChainLink? = prepared[namespace]

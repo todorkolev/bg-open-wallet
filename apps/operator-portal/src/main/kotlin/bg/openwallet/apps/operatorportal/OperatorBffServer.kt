@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsExchange
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
+import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
@@ -13,11 +14,20 @@ import java.nio.charset.StandardCharsets.US_ASCII
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.nio.file.Files
+import java.security.KeyFactory
+import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Clock
+import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 
 internal const val OPERATOR_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; " +
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -25,6 +35,11 @@ private const val MAX_AUTH_RECORDS = 1_000
 private const val MAX_PENDING_LOGINS_PER_SOURCE = 20
 private const val LOGIN_TTL = 120L
 private const val FORM_MEDIA = "application/x-www-form-urlencoded"
+
+internal data class OperatorTlsConfig(
+    val sslContext: SSLContext,
+    val needClientAuth: Boolean,
+)
 
 internal class OperatorBffServer(
     address: InetSocketAddress,
@@ -35,6 +50,7 @@ internal class OperatorBffServer(
     trustedProxyCidrs: List<String> = loopbackProxyCidrs,
     staticRoot: Path? = null,
     tls: SSLContext? = null,
+    private val requireClientAuth: Boolean = false,
 ) : AutoCloseable {
     private class Session(val identity: OperatorIdentity, val csrf: String, val expiry: Long, val expiryReason: String) {
         val requests = OperatorRequests()
@@ -53,7 +69,10 @@ internal class OperatorBffServer(
     private val server = if (tls == null) HttpServer.create(address, 64) else HttpsServer.create(address, 64).apply {
         httpsConfigurator = object : HttpsConfigurator(tls) {
             override fun configure(parameters: HttpsParameters) {
-                parameters.setSSLParameters(tls.defaultSSLParameters.apply { protocols = arrayOf("TLSv1.3") })
+                parameters.setSSLParameters(tls.defaultSSLParameters.apply {
+                    protocols = arrayOf("TLSv1.3")
+                    needClientAuth = requireClientAuth
+                })
             }
         }
     }
@@ -434,6 +453,149 @@ private fun uniqueFields(fields: Map<String, List<String>>): Map<String, String>
     values.singleOrNull() ?: throw OperatorRefusal("INVALID_INPUT", 400)
 }
 
+private val pemBlockPattern = Regex(
+    "-----BEGIN ([A-Z0-9 ]+)-----\\s*([A-Za-z0-9+/=\\s]+?)\\s*-----END \\1-----",
+)
+
+private fun parsePemBlocks(text: String, expectedType: String): List<ByteArray> {
+    val decoder = Base64.getMimeDecoder()
+    val blocks = pemBlockPattern.findAll(text).mapNotNull { match ->
+        if (match.groupValues[1] != expectedType) null else decoder.decode(match.groupValues[2])
+    }.toList()
+    require(blocks.isNotEmpty()) { "Expected at least one PEM block of type $expectedType" }
+    return blocks
+}
+
+private fun loadPemCertificates(path: Path): List<X509Certificate> {
+    val factory = CertificateFactory.getInstance("X.509")
+    val pemText = Files.readString(path, UTF_8)
+    return parsePemBlocks(pemText, "CERTIFICATE").map { der ->
+        factory.generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+    }
+}
+
+private fun loadPkcs8PrivateKey(path: Path, keyAlgorithm: String): PrivateKey {
+    val pemText = Files.readString(path, UTF_8)
+    val blocks = parsePemBlocks(pemText, "PRIVATE KEY")
+    require(blocks.size == 1) { "Expected exactly one PKCS#8 PRIVATE KEY PEM block in $path" }
+    val spec = PKCS8EncodedKeySpec(blocks.single())
+    val algorithms = linkedSetOf(keyAlgorithm, "EC", "RSA", "EdDSA")
+    var lastError: Exception? = null
+    for (alg in algorithms) {
+        try {
+            return KeyFactory.getInstance(alg).generatePrivate(spec)
+        } catch (ex: Exception) {
+            lastError = ex
+        }
+    }
+    throw IllegalArgumentException("Failed to decode PKCS#8 private key from $path for algorithm $keyAlgorithm", lastError)
+}
+
+private fun readPassword(env: Map<String, String>, fileKey: String, directKey: String): CharArray {
+    val filePath = env[fileKey]?.trim().orEmpty()
+    if (filePath.isNotEmpty()) {
+        return Files.readString(Path.of(filePath), UTF_8).trimEnd('\r', '\n').toCharArray()
+    }
+    val direct = env[directKey]
+    require(!direct.isNullOrEmpty()) { "Missing password: set $fileKey or $directKey" }
+    return direct.toCharArray()
+}
+
+internal fun loadOperatorTls(env: Map<String, String>): OperatorTlsConfig {
+    val environment = env["BGOW_ENVIRONMENT"]?.trim()?.lowercase().orEmpty()
+    val clientAuthMode = env["OPERATOR_TLS_CLIENT_AUTH"]?.trim()?.lowercase()?.ifEmpty { null } ?: "require"
+    require(clientAuthMode in setOf("require", "none")) {
+        "OPERATOR_TLS_CLIENT_AUTH must be 'require' or 'none' (got '$clientAuthMode')"
+    }
+    val needClientAuth = clientAuthMode == "require"
+    if (!needClientAuth) {
+        require(environment in setOf("development", "test")) {
+            "OPERATOR_TLS_CLIENT_AUTH=none is prohibited outside development/test environments (BGOW_ENVIRONMENT='$environment')"
+        }
+    }
+
+    val certFile = env["OPERATOR_TLS_CERT_FILE"]?.trim().orEmpty()
+    val keyFile = env["OPERATOR_TLS_KEY_FILE"]?.trim().orEmpty()
+    val keystorePath = env["OPERATOR_TLS_KEYSTORE_PATH"]?.trim().orEmpty()
+    val hasPem = certFile.isNotEmpty() || keyFile.isNotEmpty()
+    val hasKeystore = keystorePath.isNotEmpty()
+    require(hasPem xor hasKeystore) {
+        "TLS enabled (--tls=true) requires either PEM (OPERATOR_TLS_CERT_FILE + OPERATOR_TLS_KEY_FILE) " +
+            "or PKCS12 (OPERATOR_TLS_KEYSTORE_PATH) server credentials, never SSLContext.getDefault()"
+    }
+
+    val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+    if (hasPem) {
+        require(certFile.isNotEmpty() && keyFile.isNotEmpty()) {
+            "PEM TLS requires both OPERATOR_TLS_CERT_FILE and OPERATOR_TLS_KEY_FILE"
+        }
+        val chain = loadPemCertificates(Path.of(certFile))
+        val privateKey = loadPkcs8PrivateKey(Path.of(keyFile), chain.first().publicKey.algorithm)
+        val ephemeral = randomCredential().toCharArray()
+        try {
+            val ks = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setKeyEntry("server", privateKey, ephemeral, chain.toTypedArray())
+            }
+            kmf.init(ks, ephemeral)
+        } finally {
+            ephemeral.fill('\u0000')
+        }
+    } else {
+        val password = readPassword(env, "OPERATOR_TLS_KEYSTORE_PASSWORD_FILE", "OPERATOR_TLS_KEYSTORE_PASSWORD")
+        try {
+            val ks = KeyStore.getInstance("PKCS12").apply {
+                Files.newInputStream(Path.of(keystorePath)).use { load(it, password) }
+            }
+            val aliases = ks.aliases().toList()
+            require(aliases.any { ks.isKeyEntry(it) }) { "PKCS12 keystore $keystorePath contains no private key entry" }
+            kmf.init(ks, password)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    val clientCaFile = env["OPERATOR_TLS_CLIENT_CA_FILE"]?.trim().orEmpty()
+    val truststorePath = env["OPERATOR_TLS_TRUSTSTORE_PATH"]?.trim().orEmpty()
+    require(!(clientCaFile.isNotEmpty() && truststorePath.isNotEmpty())) {
+        "Configure either OPERATOR_TLS_CLIENT_CA_FILE or OPERATOR_TLS_TRUSTSTORE_PATH, not both"
+    }
+    val trustManagers = when {
+        clientCaFile.isNotEmpty() -> {
+            val caCerts = loadPemCertificates(Path.of(clientCaFile))
+            val ts = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                caCerts.forEachIndexed { idx, cert -> setCertificateEntry("client-ca-$idx", cert) }
+            }
+            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(ts) }.trustManagers
+        }
+        truststorePath.isNotEmpty() -> {
+            val password = readPassword(env, "OPERATOR_TLS_TRUSTSTORE_PASSWORD_FILE", "OPERATOR_TLS_TRUSTSTORE_PASSWORD")
+            try {
+                val ts = KeyStore.getInstance("PKCS12").apply {
+                    Files.newInputStream(Path.of(truststorePath)).use { load(it, password) }
+                }
+                val aliases = ts.aliases().toList()
+                require(aliases.any { ts.isCertificateEntry(it) }) {
+                    "PKCS12 truststore $truststorePath contains no trusted CA certificate"
+                }
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(ts) }.trustManagers
+            } finally {
+                password.fill('\u0000')
+            }
+        }
+        needClientAuth -> throw IllegalArgumentException(
+            "mTLS client authentication (OPERATOR_TLS_CLIENT_AUTH=require) requires OPERATOR_TLS_CLIENT_CA_FILE or OPERATOR_TLS_TRUSTSTORE_PATH",
+        )
+        else -> null
+    }
+
+    val context = SSLContext.getInstance("TLSv1.3").apply {
+        init(kmf.keyManagers, trustManagers, null)
+    }
+    return OperatorTlsConfig(context, needClientAuth)
+}
+
 fun main(args: Array<String>) {
     val flags = args.associate {
         require(it in setOf("--serve-static=true", "--serve-static=false", "--tls=true", "--tls=false"))
@@ -447,6 +609,7 @@ fun main(args: Array<String>) {
     val port = (env["OPERATOR_PORT"] ?: "8080").toInt().also { require(it in 0..65535) }
     val clock = Clock.systemUTC()
     val peer = OperatorPeer()
+    val tlsConfig = if (flags["--tls"] == true) loadOperatorTls(env) else null
     val server = OperatorBffServer(
         InetSocketAddress(env["OPERATOR_BIND_ADDRESS"] ?: "0.0.0.0", port),
         config,
@@ -460,7 +623,8 @@ fun main(args: Array<String>) {
             if (cidrs.isBlank()) emptyList() else cidrs.split(',').map(String::trim)
         } ?: loopbackProxyCidrs,
         if (flags["--serve-static"] == true) Path.of(env["OPERATOR_STATIC_ROOT"] ?: "static") else null,
-        if (flags["--tls"] == true) SSLContext.getDefault() else null,
+        tlsConfig?.sslContext,
+        tlsConfig?.needClientAuth ?: false,
     )
     Runtime.getRuntime().addShutdownHook(Thread(server::close, "operator-shutdown"))
     if (port == 0) println("OPERATOR_PORT ${server.port}")

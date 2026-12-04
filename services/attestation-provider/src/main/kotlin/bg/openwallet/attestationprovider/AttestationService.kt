@@ -64,8 +64,11 @@ internal class AttestationService(
     private val pidIssuer: String = CanonicalAttestationProfile.pidIssuer,
     private val poaNonceCallback: IssuerNonceCallback? = null,
     private val requirePoaNonceCallback: Boolean = false,
+    private val statusRootNotAfter: Instant = teardown.plusSeconds(31L * 86_400L),
 ) {
     private val admittedKaSignerSpkis = admittedKaSignerSpkiSha256.toSet()
+    private val expectedStatusReferenceExpiry: Instant =
+        minOf(teardown.plusSeconds(31L * 86_400L), statusRootNotAfter).truncatedTo(ChronoUnit.SECONDS)
     private val issuanceLock = ReentrantLock()
 
     fun runId(): String = runId
@@ -214,7 +217,7 @@ internal class AttestationService(
 
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
         (store.expiredInFlight(now, dpopJkt) + store.unretiredTerminal(dpopJkt))
-            .distinctBy(BatchRecord::grantJti)
+            .distinctBy(BatchRecord::generationId)
             .sortedBy(BatchRecord::generationId)
             .forEach { terminalizeUnclaimed(it, rethrowOnFailure = true) }
         val nonceState = store.nonce(verified.nonce)
@@ -354,7 +357,7 @@ internal class AttestationService(
             }
             store.dueRetirements(now).sortedBy { it.batch.generationId }.forEach { (generation, unclaimed) ->
                 try {
-                    if (unclaimed && !store.terminalIfUnclaimed(generation.grantJti, generation.phase)) return@forEach
+                    if (unclaimed && !store.terminalIfUnclaimed(generation.generationId, generation.phase)) return@forEach
                     retireGeneration(generation)
                     count++
                 } catch (failure: Exception) {
@@ -372,7 +375,7 @@ internal class AttestationService(
     }
 
     private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {
-        if (record.phase != BatchPhase.TERMINAL && !store.terminalIfUnclaimed(record.grantJti, record.phase)) return
+        if (record.phase != BatchPhase.TERMINAL && !store.terminalIfUnclaimed(record.generationId, record.phase)) return
         if (record.retiredAt == null) {
             val outcome = runCatching { retireGeneration(record) }
             if (rethrowOnFailure) outcome.getOrThrow()
@@ -604,7 +607,9 @@ internal class AttestationService(
             throw InsufficientKeyAssurance()
         }
         val status = parseStatus(ka.payload["key_storage_status"], runId)
-        if (!status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
+        if (status.expiresAt != expectedStatusReferenceExpiry ||
+            !status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod)) ||
+            !status.expiresAt.isAfter(teardown)) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
         return VerifiedSingleKeyProof(
@@ -735,7 +740,9 @@ internal class AttestationService(
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val status = parseStatus(ka.payload["key_storage_status"], runId)
-        if (!status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
+        if (status.expiresAt != expectedStatusReferenceExpiry ||
+            !status.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod)) ||
+            !status.expiresAt.isAfter(teardown)) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
         return VerifiedProof(keys, nonce, sha256Hex(kaCompact.toByteArray(StandardCharsets.US_ASCII)),
@@ -923,7 +930,10 @@ internal class AttestationService(
         val template = if (kind == "wia") CanonicalAttestationProfile.wiaStatusUriTemplate
             else throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         if (!CanonicalAttestationProfile.statusUriMatches(template, runId, value.uri) ||
-            value.index !in 0..16383 || !value.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod))) {
+            value.index !in 0..16383 ||
+            value.expiresAt != expectedStatusReferenceExpiry ||
+            !value.expiresAt.isAfter(now.plusSeconds(CanonicalAttestationProfile.preferredStatusPeriod)) ||
+            !value.expiresAt.isAfter(teardown)) {
             throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         }
     }

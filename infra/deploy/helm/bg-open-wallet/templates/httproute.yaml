@@ -8,6 +8,7 @@ serve in-process TLS need a BackendTLSPolicy on the Gateway implementation (READ
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.ingress $svc.ingress.exposed }}
 {{- $host := required (printf "services.%s.ingress.host is required when ingress.exposed is true" $serviceName) $svc.ingress.host }}
+{{- $hosts := $svc.ingress.hosts | default (list $host) }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -26,7 +27,9 @@ spec:
       sectionName: {{ . | quote }}
       {{- end }}
   hostnames:
-    - {{ $host | quote }}
+    {{- range $routeHost := $hosts }}
+    - {{ $routeHost | quote }}
+    {{- end }}
   rules:
     {{- $paths := $svc.ingress.paths | default (list ($svc.ingress.path | default "/")) }}
     - matches:
@@ -47,6 +50,14 @@ spec:
                 value: DENY
               - name: Referrer-Policy
                 value: no-referrer
+      {{- if and $svc.ingress.sessionAffinity $svc.ingress.sessionAffinity.enabled }}
+      sessionPersistence:
+        sessionName: {{ $svc.ingress.sessionAffinity.cookieName | default (printf "__Host-bgow-%s-affinity" $serviceName) | quote }}
+        type: Cookie
+        absoluteTimeout: {{ printf "%ds" (int ($svc.ingress.sessionAffinity.maxAgeSeconds | default 900)) | quote }}
+        cookieConfig:
+          lifetimeType: {{ ternary "Permanent" "Session" (eq ($svc.ingress.sessionAffinity.mode | default "persistent") "persistent") | quote }}
+      {{- end }}
       backendRefs:
         - name: {{ include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) | quote }}
           port: {{ $svc.port }}

@@ -98,7 +98,10 @@ internal class LiveWalletHttpGateway(
     private val proofOfAge: LiveProofOfAgeTransport? = null,
     private val poaCover: LivePoaCoverClient? = null,
     private val poaIssuerTrust: PoaIssuerTrust? = null,
+    private val trustedTime: (() -> Instant?)? = null,
 ) : WalletFlowGateway, FullFlowGateway {
+    private val poaTrustedTime: () -> Instant? =
+        trustedTime ?: { if (clock == Clock.systemUTC()) null else clock.instant() }
     private val runId = settings.runId
     private val pidStatusOrigin = settings.pidStatusOrigin
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
@@ -247,14 +250,18 @@ internal class LiveWalletHttpGateway(
             } ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
             val policy = requireDeferredPolicy(current, pending, journal)
             if (pending.credentials.isEmpty()) {
+                // Enforce deferred membership expiry (<= 900s) BEFORE polling the server.
+                val authorizationExpiresAt = pending.authorizationExpiresAt
+                    ?: pending.nextPollAt + (MAX_MEMBERSHIP_TOKEN_SECONDS - pending.intervalSeconds) * 1_000
+                if (clock.millis() >= authorizationExpiresAt) {
+                    journal.remove(pending)
+                    throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+                }
                 if (clock.millis() < pending.nextPollAt) return@withLock pending.progress()
                 val destination = membershipRoutes(policy.issuer(), policy).deferred
                 val headers = authorizer.deferred(pending, destination)
                 requireRefusal(authorizer.accountBinding() == account)
                 requireDeferredPolicy(admission.current(), pending, journal)
-                // Older rows were last scheduled after token receipt. Fix the fallback before rescheduling.
-                val authorizationExpiresAt = pending.authorizationExpiresAt
-                    ?: pending.nextPollAt + (MAX_MEMBERSHIP_TOKEN_SECONDS - pending.intervalSeconds) * 1_000
                 pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds), authorizationExpiresAt = authorizationExpiresAt)
                 journal.put(pending)
                 val response = exchangeAt(destination, "POST", json(mapOf("transaction_id" to reference)),
@@ -1377,7 +1384,7 @@ internal class LiveWalletHttpGateway(
     private suspend fun autoBootstrapProofOfAgeAfterPidActivation(runId: String, issuanceId: String) {
         val authorization = credentialAuthorization as? LiveWalletCredentialAuthorization ?: return
         val grant = authorization.replenishmentGrant(runId, issuanceId) ?: return
-        armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = false)
+        armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = false, trustedTime = poaTrustedTime)
         val hasLane = proofOfAge != null || poaCover != null
         val trust = poaIssuerTrust
         if (!hasLane || trust == null) return
@@ -1385,7 +1392,7 @@ internal class LiveWalletHttpGateway(
             issueProofOfAgeLocked()
         } catch (_: Exception) {
             // If offline before first attempt, arm never-sent initial bootstrap for the next UTC 5-minute boundary.
-            armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = true)
+            armInitialPoaBootstrap(authorization, grant, clock, armOfflineSlot = true, trustedTime = poaTrustedTime)
         }
     }
 
@@ -1670,6 +1677,7 @@ internal class LiveWalletHttpGateway(
             clock = clock,
             trust = trust,
             refreshCrl = { targetRun -> refreshPoaDocumentSignerCrl(trust, targetRun) },
+            trustedTime = poaTrustedTime,
         )
     }
 

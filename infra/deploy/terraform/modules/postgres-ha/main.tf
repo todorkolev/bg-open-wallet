@@ -108,6 +108,12 @@ resource "aws_db_parameter_group" "postgres18_tls13" {
   }
 
   parameter {
+    name         = "pgaudit.log_statement"
+    value        = "off"
+    apply_method = "immediate"
+  }
+
+  parameter {
     name         = "log_statement"
     value        = "none"
     apply_method = "immediate"

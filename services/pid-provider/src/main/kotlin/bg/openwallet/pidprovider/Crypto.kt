@@ -300,6 +300,18 @@ internal object Jose {
         expectedJkt: String?,
         accessToken: String?,
         replaySeen: (ReplayReservation) -> Boolean,
+    ): ReplayReservation = verifyDpop(compact, method, endpoint, now, expectedJkt, accessToken, replaySeen, false, null)
+
+    fun verifyDpop(
+        compact: String,
+        method: String,
+        endpoint: String,
+        now: Instant,
+        expectedJkt: String?,
+        accessToken: String?,
+        replaySeen: (ReplayReservation) -> Boolean,
+        allowServerNonce: Boolean,
+        validateServerNonce: ((String?) -> Unit)?,
     ): ReplayReservation {
         val jws = decode(compact)
         exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
@@ -312,8 +324,12 @@ internal object Jose {
         }
         if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         verify(jws, jwk.publicKey())
-        val expected = if (accessToken == null) setOf("htm", "htu", "iat", "jti") else setOf("ath", "htm", "htu", "iat", "jti")
-        exact(jws.payload, expected, FailureReason.WRONG_BODY)
+        val baseExpected = if (accessToken == null) setOf("htm", "htu", "iat", "jti") else setOf("ath", "htm", "htu", "iat", "jti")
+        val payloadKeys = jws.payload.propertyNames().toSet()
+        val hasNonce = "nonce" in payloadKeys
+        if (payloadKeys != baseExpected && !(allowServerNonce && payloadKeys == baseExpected + "nonce")) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
         if (jws.payload["htm"].requireText(FailureReason.WRONG_ENDPOINT) != method ||
             jws.payload["htu"].requireText(FailureReason.WRONG_ENDPOINT) != endpoint) {
             throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
@@ -328,6 +344,10 @@ internal object Jose {
         val jti = jws.payload["jti"].requireProofJti()
         val thumbprint = jwk.thumbprint()
         if (expectedJkt != null && thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
+        val presentedNonce = if (hasNonce) jws.payload["nonce"].requireText(FailureReason.WRONG_BODY) else null
+        if (allowServerNonce) {
+            validateServerNonce?.invoke(presentedNonce)
+        }
         val reservation = ReplayReservation(thumbprint, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return reservation

@@ -55,52 +55,18 @@ class VerifierTrustedTime(
     signers: List<TrustedTimeSigner>,
     private val genesisDigest: String,
     private val monotonicMillis: () -> Long,
-    private val plannedTeardown: Instant? = null,
+    val plannedTeardown: Instant? = null,
 ) {
-    constructor(
-        runId: String,
-        signer: ECPublicKey,
-        genesisDigest: String,
-        monotonicMillis: () -> Long,
-    ) : this(
-        runId = runId,
-        signers = listOf(
-            TrustedTimeSigner(
-                publicKey = signer,
-                state = TrustedTimeSigner.STATE_CURRENT,
-                signingNotBefore = Instant.EPOCH,
-                signingNotAfter = Instant.parse("9999-12-31T23:59:59Z"),
-            ),
-        ),
-        genesisDigest = genesisDigest,
-        monotonicMillis = monotonicMillis,
-        plannedTeardown = null,
-    )
-
-    constructor(
-        runId: String,
-        signer: ECPublicKey,
-        genesisDigest: String,
-        plannedTeardown: Instant?,
-        monotonicMillis: () -> Long,
-    ) : this(
-        runId = runId,
-        signers = listOf(
-            TrustedTimeSigner(
-                publicKey = signer,
-                state = TrustedTimeSigner.STATE_CURRENT,
-                signingNotBefore = Instant.EPOCH,
-                signingNotAfter = Instant.parse("9999-12-31T23:59:59Z"),
-            ),
-        ),
-        genesisDigest = genesisDigest,
-        monotonicMillis = monotonicMillis,
-        plannedTeardown = plannedTeardown,
-    )
-
     private data class VerifiedAnchor(
         val head: Head,
-        val signer: TrustedTimeSigner,
+        val signerKid: String,
+        val signerSpki: ByteArray,
+    )
+
+    private data class AnchorSignerBinding(
+        val signerKid: String,
+        val signerSpki: ByteArray,
+        val signedAt: Instant,
     )
 
     private data class CapturedChain(
@@ -116,7 +82,14 @@ class VerifierTrustedTime(
     )
 
     private data class Head(val sequence: Long, val digest: String, val from: Instant, val until: Instant)
-    private data class Binding(val head: Head, val signedUtc: Instant, val received: Long)
+    private data class Binding(
+        val head: Head,
+        val signedUtc: Instant,
+        val received: Long,
+        val proofSignerKid: String,
+        val proofSignerSpki: ByteArray,
+        val anchorBindings: List<AnchorSignerBinding>,
+    )
 
     private var signerHistory: Map<String, TrustedTimeSigner> = indexSigners(signers)
     private var capturedChain: CapturedChain? = null
@@ -129,10 +102,66 @@ class VerifierTrustedTime(
         require(genesisDigest.matches(digestPattern))
     }
 
-    /** Updates the authorized signer history (e.g. after a verified trust projection refresh). */
+    /**
+     * Updates the authorized signer history (e.g. after a verified trust projection refresh),
+     * invalidating any captured chain, pending request, or accepted time binding whose signer
+     * was removed, revoked, or retired outside its signing interval.
+     */
     @Synchronized
     fun updateSigners(signers: List<TrustedTimeSigner>) {
         signerHistory = indexSigners(signers)
+        capturedChain?.let { captured ->
+            if (!capturedSignersStillValid(captured)) {
+                capturedChain = null
+            }
+        }
+        request?.let { pending ->
+            if (!capturedSignersStillValid(pending.captured)) {
+                request = null
+            }
+        }
+        binding?.let { current ->
+            val proofValid = signerStillAuthorizedForTime(
+                kid = current.proofSignerKid,
+                spki = current.proofSignerSpki,
+                signedAt = current.signedUtc,
+                allowRetired = true,
+            )
+            val anchorsValid = current.anchorBindings.all { anchor ->
+                signerStillAuthorizedForTime(
+                    kid = anchor.signerKid,
+                    spki = anchor.signerSpki,
+                    signedAt = anchor.signedAt,
+                    allowRetired = true,
+                )
+            }
+            if (!proofValid || !anchorsValid) {
+                binding = null
+            }
+        }
+    }
+
+    private fun capturedSignersStillValid(captured: CapturedChain): Boolean =
+        captured.anchors.all { entry ->
+            val signer = signerHistory[entry.signerKid] ?: return@all false
+            signer.publicKey.encoded.contentEquals(entry.signerSpki) &&
+                (signer.state == TrustedTimeSigner.STATE_CURRENT || signer.state == TrustedTimeSigner.STATE_RETIRED_VALIDATION_ONLY) &&
+                !entry.head.from.isBefore(signer.signingNotBefore) &&
+                entry.head.from.isBefore(signer.signingNotAfter)
+        }
+
+    private fun signerStillAuthorizedForTime(
+        kid: String,
+        spki: ByteArray,
+        signedAt: Instant,
+        allowRetired: Boolean,
+    ): Boolean {
+        val signer = signerHistory[kid] ?: return false
+        if (!signer.publicKey.encoded.contentEquals(spki)) return false
+        val stateAllowed = signer.state == TrustedTimeSigner.STATE_CURRENT ||
+            (allowRetired && signer.state == TrustedTimeSigner.STATE_RETIRED_VALIDATION_ONLY)
+        if (!stateAllowed) return false
+        return !signedAt.isBefore(signer.signingNotBefore) && signedAt.isBefore(signer.signingNotAfter)
     }
 
     /**
@@ -169,7 +198,7 @@ class VerifierTrustedTime(
                 require(head.sequence == previous.sequence + 1 && previousDigest == previous.digest)
             }
             if (head == cached) sawCurrent = true
-            verified.add(VerifiedAnchor(head, signer))
+            verified.add(VerifiedAnchor(head, signer.kid, signer.publicKey.encoded))
             prior = head
         }
         require(sawCurrent) { "Captured trusted-time chain does not link to accepted head" }
@@ -241,11 +270,24 @@ class VerifierTrustedTime(
         val maxFutureIssuedAt = signedUtc.plusSeconds(MAX_SKEW_SECONDS)
         var priorFrom: Instant? = if (captured.anchors.first().head.sequence > 0L) captured.baseHead?.from else null
         var sawFinalTeardown = false
+        val anchorBindings = ArrayList<AnchorSignerBinding>(captured.anchors.size)
         for ((index, entry) in captured.anchors.withIndex()) {
             val anchor = entry.head
             val isLast = index == captured.anchors.lastIndex
             require(!sawFinalTeardown) { "No anchor may follow a final teardown anchor" }
-            require(!anchor.from.isBefore(entry.signer.signingNotBefore) && anchor.from.isBefore(entry.signer.signingNotAfter)) {
+            val currentAnchorSigner = signerHistory[entry.signerKid]
+                ?: throw IllegalArgumentException("Captured anchor signer is no longer in signer history")
+            require(currentAnchorSigner.publicKey.encoded.contentEquals(entry.signerSpki)) {
+                "Captured anchor signer key mismatch"
+            }
+            require(
+                currentAnchorSigner.state == TrustedTimeSigner.STATE_CURRENT ||
+                    currentAnchorSigner.state == TrustedTimeSigner.STATE_RETIRED_VALIDATION_ONLY,
+            ) { "Captured anchor signer state is no longer authorized: ${currentAnchorSigner.state}" }
+            require(
+                !anchor.from.isBefore(currentAnchorSigner.signingNotBefore) &&
+                    anchor.from.isBefore(currentAnchorSigner.signingNotAfter),
+            ) {
                 "Trusted-time anchor outside signer interval"
             }
             require(!anchor.from.isAfter(maxFutureIssuedAt)) { "Trusted-time anchor issued beyond allowed clock skew" }
@@ -263,17 +305,26 @@ class VerifierTrustedTime(
                 anchor.from.plusSeconds(ORDINARY_LIFETIME_SECONDS)
             }
             require(anchor.until == expectedUntil) { "Trusted-time anchor lifetime does not match profile contract" }
+            anchorBindings += AnchorSignerBinding(entry.signerKid, entry.signerSpki, anchor.from)
             priorFrom = anchor.from
         }
 
         val head = captured.head
         require(signedUtc.isBefore(head.until)) { "Captured trusted-time head has expired" }
         binding?.let { old ->
-            require(!signedUtc.isBefore(old.signedUtc) && head.sequence >= old.head.sequence) {
+            val currentMonotonicNow = old.signedUtc.plusMillis(received - old.received)
+            require(!signedUtc.isBefore(currentMonotonicNow) && head.sequence >= old.head.sequence) {
                 "Trusted time or sequence regressed"
             }
         }
-        binding = Binding(head, signedUtc, received)
+        binding = Binding(
+            head = head,
+            signedUtc = signedUtc,
+            received = received,
+            proofSignerKid = proofSigner.kid,
+            proofSignerSpki = proofSigner.publicKey.encoded,
+            anchorBindings = anchorBindings,
+        )
     }
 
     /** Returns true when a challenge has been generated and is awaiting a refresh proof. */
@@ -321,7 +372,14 @@ class VerifierTrustedTime(
                 "Trusted-time anchor signer state is not authorized for validation: ${signer.state}"
             }
         }
-        require(EcdsaP1363.verify(signer.publicKey, "${pieces[0]}.${pieces[1]}".toByteArray(Charsets.US_ASCII), decoded[2])) {
+        require(
+            EcdsaP1363.verify(
+                signer.publicKey,
+                "${pieces[0]}.${pieces[1]}".toByteArray(Charsets.US_ASCII),
+                decoded[2],
+                requireLowS = true,
+            ),
+        ) {
             "Trusted-time signature verification failed"
         }
         val claims = (CanonicalJson.parseCanonical(decoded[1], "time claims") as JsonObject).also {
@@ -377,14 +435,17 @@ class VerifierTrustedTime(
                 }
             } else {
                 require(pins.values.keys.all { it in setOf("run_id", "signer_spki", "genesis_sha256", "signing_not_before", "signing_not_after", "planned_teardown") })
+                require("signing_not_before" in pins.values && "signing_not_after" in pins.values) {
+                    "Trusted-time release pins must declare explicit signing_not_before and signing_not_after"
+                }
                 val key = KeyFactory.getInstance("EC")
                     .generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(text("signer_spki")))) as ECPublicKey
                 listOf(
                     TrustedTimeSigner(
                         publicKey = key,
                         state = TrustedTimeSigner.STATE_CURRENT,
-                        signingNotBefore = optText("signing_not_before")?.let(Instant::parse) ?: Instant.EPOCH,
-                        signingNotAfter = optText("signing_not_after")?.let(Instant::parse) ?: Instant.parse("9999-12-31T23:59:59Z"),
+                        signingNotBefore = Instant.parse(text("signing_not_before")),
+                        signingNotAfter = Instant.parse(text("signing_not_after")),
                     ),
                 )
             }

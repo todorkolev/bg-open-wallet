@@ -84,6 +84,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testSignedNonceReplayPreservedAcrossDefaultPortUpgrade(database)
         reset(database)
         testOpaquePoaNonceAndMobileLockDeadlines(database)
+        reset(database)
+        testR23PidNonceFreshnessTeardownAndV21LineageUpgrade(database)
     }
 }
 
@@ -136,8 +138,8 @@ private fun testFlywayUpgradeRetiresLegacySecondaryKeys(database: EmbeddedPostgr
     v15.validate()
     check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-    val current = flyway("20").migrate()
-    check(current.targetSchemaVersion == "20" && current.migrationsExecuted == 5)
+    val current = flyway("22").migrate()
+    check(current.targetSchemaVersion == "22" && current.migrationsExecuted == 7)
 
     val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
     val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -269,8 +271,8 @@ private fun testFlywayUpgradeFromUnreleasedV14ViaRepairAndMigrate(database: Embe
         repositoryFlyway.validate()
         check(history() == setOf(fingerprint(secondary), fingerprint(fallbackPop)))
 
-        val current = flywayAt(migrations, "20").migrate()
-        check(current.targetSchemaVersion == "20" && current.migrationsExecuted == 5)
+        val current = flywayAt(migrations, "22").migrate()
+        check(current.targetSchemaVersion == "22" && current.migrationsExecuted == 7)
 
         val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock)
         val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
@@ -1480,6 +1482,261 @@ private fun testOpaquePoaNonceAndMobileLockDeadlines(database: EmbeddedPostgres)
     }
 }
 
+/** R23 #2, #9, #10, #11: Ordinary PID nonce handoff, final registered-nonce freshness, post-erasure nonce callback blocking, and V21 pre-upgrade mobile lineage isolation. */
+private fun testR23PidNonceFreshnessTeardownAndV21LineageUpgrade(database: EmbeddedPostgres) {
+    // 1. Finding #2: Ordinary PID opaque nonce callback -> issue (PID_MDOC & PID_SD_JWT_VC) + mobileKeyAttestation, single-use & domain-isolated.
+    run {
+        val fixture = seedFixture(database)
+        val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
+        val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock, config = config)
+        val now = fixture.clock.instant()
+        fun registerPidOpaque(value: String): Pair<String, Instant> {
+            val expiresAt = now.plusSeconds(300)
+            val body = Json.objectOf(
+                "pid_nonce" to Json.quote(value), "run_id" to Json.quote(config.runId),
+                "issued_at" to Json.quote(now.toString()), "expires_at" to Json.quote(expiresAt.toString()),
+            ).toByteArray(Charsets.UTF_8)
+            val ts = now.epochSecond.toString()
+            val sig = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                init(javax.crypto.spec.SecretKeySpec(config.issuerCallbackSecret, "HmacSHA256"))
+                doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body)
+            }
+            return wallet.handleIssuerNonceCallback(body, ts, sig)
+        }
+        val mdocNonce = SecureValues().challenge256()
+        val (digest1, exp1) = registerPidOpaque(mdocNonce)
+        check(exp1 == now.plusSeconds(300) && fixture.repository.findPidNonce(digest1) != null)
+        val processId = SecureValues().id128()
+        val mdocKey = p256Jwk()
+        val mdocEvidence = targetKeyEvidence(postgresDeviceAdapter, config.runId, fixture.unit.unitHandle, processId, mdocNonce, listOf(mdocKey), now)
+        // Cross-domain: PID opaque nonce MUST NOT be accepted for PROOF_OF_AGE!
+        val poaProcessId = SecureValues().id128()
+        val poaKeys = List(30) { p256Jwk() }
+        val poaCross = runCatching {
+            wallet.issue(IssueCommand(fixture.token, poaProcessId, IssuanceKind.PROOF_OF_AGE,
+                config.expectedIssuers.getValue(IssuanceKind.PROOF_OF_AGE), mdocNonce, poaKeys, "a".repeat(64),
+                targetKeyEvidence(postgresDeviceAdapter, config.runId, fixture.unit.unitHandle, poaProcessId, mdocNonce, poaKeys, now)))
+        }.exceptionOrNull() as? WalletProviderException
+        check(poaCross?.code == "WUA_NONCE_BINDING_MISMATCH") {
+            "PID opaque nonce must be rejected for PROOF_OF_AGE with WUA_NONCE_BINDING_MISMATCH, got $poaCross"
+        }
+        // PID_MDOC succeeds without any external driver callback!
+        val issuedMdoc = wallet.issue(IssueCommand(fixture.token, processId, IssuanceKind.PID_MDOC,
+            config.expectedIssuers.getValue(IssuanceKind.PID_MDOC), mdocNonce, listOf(mdocKey), "b".repeat(64), mdocEvidence))
+        check(issuedMdoc.ka.compactJwt.isNotBlank() && fixture.repository.findPidNonce(digest1) == null)
+        // Replay rejected!
+        val replayProcessId = SecureValues().id128()
+        val replayKey = p256Jwk()
+        val replayEvidence = targetKeyEvidence(postgresDeviceAdapter, config.runId, fixture.unit.unitHandle, replayProcessId, mdocNonce, listOf(replayKey), now)
+        val replay = runCatching {
+            wallet.issue(IssueCommand(fixture.token, replayProcessId, IssuanceKind.PID_MDOC,
+                config.expectedIssuers.getValue(IssuanceKind.PID_MDOC), mdocNonce, listOf(replayKey), "c".repeat(64), replayEvidence))
+        }.exceptionOrNull() as? WalletProviderException
+        check(replay?.code == "WUA_NONCE_BINDING_MISMATCH") {
+            "replayed PID opaque nonce must fail with WUA_NONCE_BINDING_MISMATCH, got $replay"
+        }
+        // PID_SD_JWT_VC leg with second PID opaque nonce reuses same one-process WIA!
+        val sdNonce = SecureValues().challenge256()
+        registerPidOpaque(sdNonce)
+        val sdKey = p256Jwk()
+        val sdEvidence = targetKeyEvidence(postgresDeviceAdapter, config.runId, fixture.unit.unitHandle, processId, sdNonce, listOf(sdKey), now)
+        val issuedSd = wallet.issue(IssueCommand(fixture.token, processId, IssuanceKind.PID_SD_JWT_VC,
+            config.expectedIssuers.getValue(IssuanceKind.PID_SD_JWT_VC), sdNonce, listOf(sdKey), "d".repeat(64), sdEvidence))
+        check(issuedSd.wia.compactJwt == issuedMdoc.wia.compactJwt)
+        // Mobile KA path also accepts PID opaque nonce!
+        val mobileNonce = SecureValues().challenge256()
+        registerPidOpaque(mobileNonce)
+        val unit = wallet.authenticateMobileCredentialAttestation("Bearer ${fixture.token}")
+        val mobileKey = postgresKeyPair()
+        val mobileProof = mobileKeyProofForPostgres(mobileKey, fixture.token, mobileNonce, now)
+        val mobileKa = wallet.mobileKeyAttestation(unit, mobileNonce, listOf(mobileKey.public.toPostgresJwk()), listOf(mobileProof))
+        check(mobileKa.isNotBlank())
+    }
+
+    // 2. Finding #9: Registered issuer nonce that expires inside commitIssuance before commit MUST be rejected!
+    reset(database)
+    run {
+        val fixture = seedFixture(database)
+        val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
+        val regNonce = nonce(fixture.unit, fixture.clock, "r23-freshness-check").copy(expiresAt = fixture.clock.instant().plusSeconds(10))
+        check(fixture.repository.saveNonce(regNonce))
+        val hookedRepo = JdbcWalletRepository(
+            database.jdbcUrl, database.user, database.password,
+            lifecycleStore = fixture.lifecycleStore,
+            issuanceCommitHook = { fixture.clock.advance(Duration.ofSeconds(15)) },
+        )
+        val wallet = service(hookedRepo, fixture.lifecycleStore, TestKeyOperations(), fixture.clock, config = config)
+        val processId = SecureValues().id128()
+        val targetKey = p256Jwk()
+        val cmd = issueCommand(fixture.token, processId, regNonce, targetKey)
+        val failure = runCatching { wallet.issue(cmd) }.exceptionOrNull() as? WalletProviderException
+        check(failure?.code == "WUA_ATTESTATION_EXPIRED") {
+            "registered nonce expiring before commit must fail closed with WUA_ATTESTATION_EXPIRED, got $failure"
+        }
+        check(fixture.repository.findProcess(processId) == null && fixture.repository.findNonce(regNonce.receiptId)?.consumed == false)
+    }
+
+    // 3. Finding #10: Ordinary, signed, and PID opaque issuer nonce callbacks MUST all be blocked after teardown erasure!
+    reset(database)
+    run {
+        val fixture = seedFixture(database)
+        val nonceSigner = postgresKeyPair()
+        val config = testWalletProviderConfig(
+            fixture.clock, postgresPidWorkload.public,
+            issuerNonceVerificationKeys = mapOf("https://pid.bg-open-wallet.test" to nonceSigner.public),
+        )
+        val wallet = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock, config = config)
+        val now = fixture.clock.instant()
+        fixture.repository.eraseAttestationRecovery()
+
+        fun signCallback(body: ByteArray): Pair<String, ByteArray> {
+            val ts = now.epochSecond.toString()
+            val sig = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                init(javax.crypto.spec.SecretKeySpec(config.issuerCallbackSecret, "HmacSHA256"))
+                doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body)
+            }
+            return ts to sig
+        }
+        // Ordinary issuer nonce callback -> blocked!
+        val ordinaryBody = Json.objectOf(
+            "account_handle" to Json.quote(fixture.unit.accountHandle),
+            "issuance_kind" to Json.quote(IssuanceKind.PID_MDOC.name),
+            "issuer" to Json.quote(config.expectedIssuers.getValue(IssuanceKind.PID_MDOC)),
+            "maximum_credential_valid_until" to Json.quote(now.plusSeconds(3600).toString()),
+            "nonce" to Json.quote(SecureValues().challenge256()),
+            "session_handle" to Json.quote(fixture.unit.sessionHandle),
+            "unit_handle" to Json.quote(fixture.unit.unitHandle),
+        ).toByteArray(Charsets.UTF_8)
+        val (ts1, sig1) = signCallback(ordinaryBody)
+        check((runCatching { wallet.handleIssuerNonceCallback(ordinaryBody, ts1, sig1) }.exceptionOrNull() as? WalletProviderException)?.code == "WUA_ATTESTATION_EXPIRED")
+
+        // Signed issuer nonce callback -> blocked!
+        val signedToken = signJwsForPostgres(
+            nonceSigner,
+            Json.objectOf("alg" to Json.quote("ES256"), "typ" to Json.quote("bgow-issuer-nonce+jwt")),
+            Json.objectOf(
+                "iss" to Json.quote("https://pid.bg-open-wallet.test"),
+                "jti" to Json.quote(SecureValues().id128()),
+                "iat" to now.epochSecond.toString(),
+                "exp" to now.plusSeconds(300).epochSecond.toString(),
+            ),
+        )
+        val signedBody = Json.objectOf("signed_nonce" to Json.quote(signedToken)).toByteArray(Charsets.UTF_8)
+        val (ts2, sig2) = signCallback(signedBody)
+        check((runCatching { wallet.handleIssuerNonceCallback(signedBody, ts2, sig2) }.exceptionOrNull() as? WalletProviderException)?.code == "WUA_ATTESTATION_EXPIRED")
+
+        // PID opaque nonce callback -> blocked!
+        val pidBody = Json.objectOf(
+            "pid_nonce" to Json.quote(SecureValues().challenge256()), "run_id" to Json.quote(config.runId),
+            "issued_at" to Json.quote(now.toString()), "expires_at" to Json.quote(now.plusSeconds(300).toString()),
+        ).toByteArray(Charsets.UTF_8)
+        val (ts3, sig3) = signCallback(pidBody)
+        check((runCatching { wallet.handleIssuerNonceCallback(pidBody, ts3, sig3) }.exceptionOrNull() as? WalletProviderException)?.code == "WUA_ATTESTATION_EXPIRED")
+
+        check(count(database, "wp_issuer_nonce") == 0L && count(database, "wp_signed_issuer_nonce") == 0L && count(database, "wp_pid_issuer_nonce") == 0L)
+    }
+
+    // 4. Finding #11: Flyway V19 -> V20 -> V21 upgrade isolates pre-upgrade mobile issuance rows cleanly.
+    run {
+        val migrations = Path.of("src/main/resources/db/migration").toAbsolutePath()
+        val schema = "wallet_v21_lineage_upgrade"
+        fun flyway(target: String) = Flyway.configure()
+            .dataSource(database.jdbcUrl, database.user, database.password)
+            .locations("filesystem:$migrations")
+            .schemas(schema).defaultSchema(schema).createSchemas(true).target(target).load()
+        DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { conn ->
+            conn.createStatement().use { it.execute("DROP SCHEMA IF EXISTS $schema CASCADE") }
+        }
+        flyway("19").migrate()
+        val schemaJdbc = "${database.jdbcUrl}?currentSchema=$schema"
+        val clock = PostgresClock()
+        val now = clock.instant()
+        val oldReplacedKey = postgresKeyPair()
+        val oldUnusedKey = postgresKeyPair()
+        val legacyUnitHandle = SecureValues().id128()
+        val legacySessionHandle = SecureValues().id128()
+        val legacyToken = SecureValues().sessionToken()
+        val legacyPopKey = postgresKeyPair()
+        val legacyWiaKey = DeviceKey(WalletProviderService.WIA_POP_HANDLE, legacyPopKey.public.toPostgresJwk())
+        val legacyTarget1 = DeviceKey(MOBILE_TARGET_PREFIX + Encoding.sha256Hex(oldReplacedKey.public.toPostgresJwk().canonicalJson().toByteArray()), oldReplacedKey.public.toPostgresJwk(), now.plusSeconds(900))
+        val legacyTarget2 = DeviceKey(MOBILE_TARGET_PREFIX + Encoding.sha256Hex(oldUnusedKey.public.toPostgresJwk().canonicalJson().toByteArray()), oldUnusedKey.public.toPostgresJwk(), now.plusSeconds(900))
+        val encodedLegacyKeys = listOf(legacyWiaKey, legacyTarget1, legacyTarget2).joinToString(";") { k ->
+            (listOf(k.handle, k.publicKey.x, k.publicKey.y) + listOfNotNull(k.expiresAt?.epochSecond?.toString())).joinToString(",")
+        }
+        DriverManager.getConnection(schemaJdbc, database.user, database.password).use { conn ->
+            conn.prepareStatement(
+                """INSERT INTO wp_unit(unit_handle,account_handle,state,credential_id,webauthn_x,webauthn_y,
+                   sign_count,device_keys,session_handle,session_token_hash,activated_at,session_expires_at)
+                   VALUES (?,?,'OPERATIONAL',?,?,?,1,?,?,?,?,?)""",
+            ).use { st ->
+                val web = p256Jwk()
+                st.setString(1, legacyUnitHandle); st.setString(2, SecureValues().id128())
+                st.setString(3, SecureValues().id128()); st.setString(4, web.x); st.setString(5, web.y)
+                st.setString(6, encodedLegacyKeys); st.setString(7, legacySessionHandle)
+                st.setString(8, Encoding.sha256Hex(legacyToken.toByteArray(Charsets.US_ASCII)))
+                st.setString(9, now.toString()); st.setString(10, now.plusSeconds(3600).toString())
+                st.executeUpdate()
+            }
+            for ((idx, pair) in listOf(oldReplacedKey to true, oldUnusedKey to false).withIndex()) {
+                val (kp, used) = pair
+                val canonical = kp.public.toPostgresJwk().canonicalJson()
+                conn.prepareStatement(
+                    """INSERT INTO wp_target_key(public_jwk,process_id,issuance_kind,mobile_unit,mobile_session,
+                       mobile_issuer,mobile_nonce_lane,mobile_key_storage,mobile_user_authentication,replacement_used)
+                       VALUES (?,?,'MOBILE_KA',?,?,'https://pid.bg-open-wallet.test','PID_MDOC','iso_18045_high','iso_18045_high',?)""",
+                ).use { st ->
+                    st.setString(1, canonical); st.setString(2, "legacy-proc-$idx")
+                    st.setString(3, legacyUnitHandle); st.setString(4, legacySessionHandle); st.setBoolean(5, used)
+                    st.executeUpdate()
+                }
+                conn.prepareStatement("INSERT INTO wp_mobile_holder_key_history(fingerprint) VALUES (?)").use { st ->
+                    st.setString(1, Encoding.sha256Hex(canonical.toByteArray(Charsets.UTF_8))); st.executeUpdate()
+                }
+            }
+        }
+        // Apply V20 + V21 + V22!
+        flyway("latest").migrate()
+        DriverManager.getConnection(schemaJdbc, database.user, database.password).use { conn ->
+            val epochs = mutableListOf<Long>()
+            conn.createStatement().use { st ->
+                st.executeQuery("SELECT mobile_issuance_epoch FROM wp_target_key WHERE issuance_kind='MOBILE_KA' ORDER BY mobile_issuance_epoch").use { rs ->
+                    while (rs.next()) epochs += rs.getLong(1)
+                }
+            }
+            check(epochs.size == 2 && epochs.all { it < 0L } && epochs.distinct().size == 2) {
+                "V21 must assign distinct negative epochs to pre-upgrade MOBILE_KA rows, got $epochs"
+            }
+        }
+        val lifecycleStore = JdbcLifecycleStore(schemaJdbc, database.user, database.password, clock)
+        val repo = JdbcWalletRepository(schemaJdbc, database.user, database.password, lifecycleStore = lifecycleStore)
+        val migratedUnit = checkNotNull(
+            repo.findUnitBySessionTokenHash(Encoding.sha256Hex(legacyToken.toByteArray(Charsets.US_ASCII))),
+        )
+        WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { 7 }))
+            .registerActivatedUnit(migratedUnit)
+        val wallet = service(repo, lifecycleStore, TestKeyOperations(), clock)
+        val unit = wallet.authenticateMobileCredentialAttestation("Bearer $legacyToken")
+        // Pre-upgrade unused key cannot be replaced across the V21 upgrade boundary!
+        val legacyReplaceNonce = nonce(unit, clock, "legacy-replace-blocked").also { check(repo.saveNonce(it)) }
+        val legacyBlocked = runCatching {
+            wallet.mobileKeyAttestation(unit, legacyReplaceNonce.nonce, listOf(oldUnusedKey.public.toPostgresJwk()),
+                listOf(mobileKeyProofForPostgres(oldUnusedKey, legacyToken, legacyReplaceNonce.nonce, now)))
+        }.exceptionOrNull() as? WalletProviderException
+        check(legacyBlocked?.code == "WUA_KEY_BINDING_MISMATCH")
+        // Post-upgrade fresh key CAN be enrolled and replaced once despite the pre-upgrade replacement_used=true row!
+        val freshKey = postgresKeyPair()
+        val n1 = nonce(unit, clock, "post-v21-first").also { check(repo.saveNonce(it)) }
+        val ka1 = wallet.mobileKeyAttestation(unit, n1.nonce, listOf(freshKey.public.toPostgresJwk()),
+            listOf(mobileKeyProofForPostgres(freshKey, legacyToken, n1.nonce, now)))
+        val refreshedUnit = wallet.authenticateMobileCredentialAttestation("Bearer $legacyToken")
+        val n2 = nonce(refreshedUnit, clock, "post-v21-replace").also { check(repo.saveNonce(it)) }
+        val ka2 = wallet.mobileKeyAttestation(refreshedUnit, n2.nonce, listOf(freshKey.public.toPostgresJwk()),
+            listOf(mobileKeyProofForPostgres(freshKey, legacyToken, n2.nonce, now)))
+        check(ka1.isNotBlank() && ka2.isNotBlank() && ka1 != ka2)
+    }
+    println("PROOF R23-#2/#9/#10/#11 pid_nonce=verified registered_freshness=enforced post_erasure_callbacks=blocked v21_lineage=isolated")
+}
+
 private fun seedFixture(
     database: EmbeddedPostgres,
     secondaryKeys: List<DeviceKey> = emptyList(),
@@ -1647,7 +1904,7 @@ private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = t
             val hardwareTables = if (includeHardwareTables) {
                 ",wallet_app_attest_challenges,wallet_app_attest_credentials,wp_unit_session_challenge"
             } else ""
-            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status,wp_signed_issuer_nonce,wp_poa_issuer_nonce,wp_teardown_erasure" else ""
+            val mobileTables = if (includeHardwareTables) ",wp_mobile_holder_key_history,wp_mobile_wia_status,wp_signed_issuer_nonce,wp_poa_issuer_nonce,wp_pid_issuer_nonce,wp_teardown_erasure" else ""
             it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables$mobileTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
@@ -1662,5 +1919,29 @@ private fun count(database: EmbeddedPostgres, table: String, where: String? = nu
 
 private fun jwtPartForPostgres(compact: String, index: Int): JsonValue.Object =
     Json.parse(Encoding.decodeBase64Url(compact.split('.')[index]).toString(StandardCharsets.UTF_8)) as JsonValue.Object
+
+private fun signJwsForPostgres(key: java.security.KeyPair, headerJson: String, payloadJson: String): String {
+    val header = Encoding.base64Url(headerJson.toByteArray(StandardCharsets.UTF_8))
+    val payload = Encoding.base64Url(payloadJson.toByteArray(StandardCharsets.UTF_8))
+    val input = "$header.$payload"
+    val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+        initSign(key.private)
+        update(input.toByteArray(Charsets.US_ASCII))
+        Encoding.base64Url(sign())
+    }
+    return "$input.$signature"
+}
+
+private fun mobileKeyProofForPostgres(key: java.security.KeyPair, token: String, nonce: String, now: Instant): String =
+    signJwsForPostgres(
+        key,
+        """{"alg":"ES256","typ":"bgow-wallet-key-proof+jwt"}""",
+        Json.objectOf(
+            "ath" to Json.quote(Encoding.base64Url(Encoding.sha256(token.toByteArray(Charsets.US_ASCII)))),
+            "iat" to now.epochSecond.toString(),
+            "exp" to (now.epochSecond + 60).toString(),
+            "nonce" to Json.quote(nonce),
+        ),
+    )
 
 fun main(args: Array<String>) = walletProviderPostgresTest(args)

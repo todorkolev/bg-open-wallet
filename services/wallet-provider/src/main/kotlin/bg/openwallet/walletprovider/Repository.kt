@@ -66,7 +66,17 @@ interface WalletRepository {
     fun advanceAppleAppAttestCounter(unitHandle: String, keyId: String, count: Long, now: Instant): Boolean =
         throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
     fun saveNonce(nonce: IssuerNonce): Boolean
-    fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit =
+    fun saveNonce(
+        nonce: IssuerNonce,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ): Boolean = saveNonce(nonce)
+    fun registerSignedNonce(
+        nonce: VerifiedIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant = { now },
+        teardown: Instant = Instant.MAX,
+    ): Unit =
         throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
     fun registerPoaNonce(
         nonce: PoaIssuerNonce,
@@ -76,6 +86,14 @@ interface WalletRepository {
     ): Unit =
         throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
     fun findPoaNonce(digest: String): PoaIssuerNonce? = null
+    fun registerPidNonce(
+        nonce: PidIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant = { now },
+        teardown: Instant = Instant.MAX,
+    ): Unit =
+        throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+    fun findPidNonce(digest: String): PidIssuerNonce? = null
     fun findNonce(receiptId: String): IssuerNonce?
     fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
     fun consumeNonce(receiptId: String): Boolean
@@ -96,6 +114,8 @@ interface WalletRepository {
         replaceHolderKey: Boolean = false,
         currentTime: () -> Instant = { now },
         teardown: Instant = Instant.MAX,
+        pidNonce: PidIssuerNonce? = null,
+        pidNonceIssuer: String? = null,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
     fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? = null
@@ -122,6 +142,7 @@ class InMemoryWalletRepository internal constructor(
     private val appAttestChallenges = mutableMapOf<String, AppleAppAttestChallenge>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
     private val poaNonces = linkedMapOf<String, Pair<PoaIssuerNonce, Boolean>>()
+    private val pidNonces = linkedMapOf<String, Pair<PidIssuerNonce, Boolean>>()
     private val statusIndices = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
     private val processes = linkedMapOf<String, IssuanceProcess>()
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
@@ -344,7 +365,13 @@ class InMemoryWalletRepository internal constructor(
             appAttestCredentials[mapKey] = credential.withSignCount(count)
             true
         }
-    override fun saveNonce(nonce: IssuerNonce): Boolean = synchronized(this) {
+    override fun saveNonce(nonce: IssuerNonce): Boolean = saveNonce(nonce, { Instant.MIN }, Instant.MAX)
+    override fun saveNonce(
+        nonce: IssuerNonce,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ): Boolean = synchronized(this) {
+        requireOpen { requireBeforeTeardown(currentTime(), teardown) }
         if (nonces.containsKey(nonce.receiptId) || nonces.values.any { it.issuer == nonce.issuer && it.nonce == nonce.nonce }) false else {
             nonces[nonce.receiptId] = nonce
             true
@@ -364,6 +391,22 @@ class InMemoryWalletRepository internal constructor(
 
     override fun findPoaNonce(digest: String): PoaIssuerNonce? = synchronized(this) {
         poaNonces[digest]?.takeUnless { it.second }?.first
+    }
+
+    override fun registerPidNonce(
+        nonce: PidIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ): Unit = synchronized(this) {
+        val lockedNow = currentTime()
+        requireOpen { requireBeforeTeardown(lockedNow, teardown) }
+        pidNonces.values.removeIf { it.first.expiresAt <= lockedNow }
+        pidNonces.putIfAbsent(nonce.digest, nonce to false)
+    }
+
+    override fun findPidNonce(digest: String): PidIssuerNonce? = synchronized(this) {
+        pidNonces[digest]?.takeUnless { it.second }?.first
     }
 
     override fun findNonce(receiptId: String): IssuerNonce? = synchronized(this) { nonces[receiptId] }
@@ -387,7 +430,10 @@ class InMemoryWalletRepository internal constructor(
 
     override fun eraseAttestationRecovery() = synchronized(this) {
         recoveryErased = true
+        nonces.clear()
+        signedNonces.clear()
         poaNonces.clear()
+        pidNonces.clear()
         processes.replaceAll { _, process -> process.copy(wia = process.wia.copy(compactJwt = "")) }
         issuances.replaceAll { _, stored ->
             val result = stored.result
@@ -406,7 +452,7 @@ class InMemoryWalletRepository internal constructor(
             if (existing.requestDigest != preparation.requestDigest || existing.invalidated) {
                 throw WalletProviderException("WUA_ATTESTATION_REPLAY")
             }
-            requireOpen(preparation.requireCommitOpen)
+            requireOpen(preparation.requireReplayOpen)
             return@synchronized existing.result
         }
         if (issuances.any { (leg, stored) -> leg.first == preparation.processId && stored.invalidated }) {
@@ -415,8 +461,13 @@ class InMemoryWalletRepository internal constructor(
         lifecycleStore?.load()?.requireIssuanceEligible(preparation.unit.unitHandle)
         val nonce = preparation.nonce
         val poaNonce = preparation.poaNonce
+        val pidNonce = preparation.pidNonce
         if (poaNonce != null) {
             if (poaNonces[poaNonce.digest] != (poaNonce to false)) {
+                throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            }
+        } else if (pidNonce != null) {
+            if (pidNonces[pidNonce.digest] != (pidNonce to false)) {
                 throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
             }
         } else if (nonces[nonce.receiptId] != nonce || nonce.consumed) {
@@ -459,8 +510,11 @@ class InMemoryWalletRepository internal constructor(
         lifecycleStore?.let { store ->
             store.save(store.load().registerIssued(preparation.unit.unitHandle, commit.result.wia, commit.result.ka))
         }
-        if (poaNonce == null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
-        else poaNonces[poaNonce.digest] = poaNonce to true
+        when {
+            poaNonce != null -> poaNonces[poaNonce.digest] = poaNonce to true
+            pidNonce != null -> pidNonces[pidNonce.digest] = pidNonce to true
+            else -> nonces[nonce.receiptId] = nonce.copy(consumed = true)
+        }
         stagedStatus.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
         targetKeys += canonicalKeys
         mobileHolderFingerprints += holderFingerprints
@@ -471,9 +525,16 @@ class InMemoryWalletRepository internal constructor(
 
     private val signedNonces = mutableMapOf<String, Pair<Instant, Boolean>>()
 
-    override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant): Unit = synchronized(this) {
-        if (nonce.expiresAt <= now) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
-        signedNonces.values.removeIf { it.first <= now }
+    override fun registerSignedNonce(
+        nonce: VerifiedIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ): Unit = synchronized(this) {
+        val lockedNow = currentTime()
+        requireOpen { requireBeforeTeardown(lockedNow, teardown) }
+        if (nonce.expiresAt <= lockedNow) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        signedNonces.values.removeIf { it.first <= lockedNow }
         val legacyConsumedExpiry = nonce.legacyReplayIds.mapNotNull { id ->
             signedNonces[id]?.takeIf { it.second }?.first
         }.maxOrNull()
@@ -488,9 +549,10 @@ class InMemoryWalletRepository internal constructor(
     }
 
     override fun mobileTargetAssurance(unit: UnitRecord, key: P256PublicJwk): Pair<String, String>? = synchronized(this) {
-        val currentEpoch = mobileIssuanceEpochs[unit.unitHandle] ?: 0L
+        val currentEpoch = mobileIssuanceEpochs[unit.unitHandle] ?: 1L
         mobileTargetEnrollments[holderFingerprint(key)]?.takeIf {
-            it.unit == unit.unitHandle && it.session == unit.sessionHandle && it.issuanceEpoch == currentEpoch && !it.replacementUsed
+            it.issuanceEpoch > 0L && it.unit == unit.unitHandle && it.session == unit.sessionHandle &&
+                it.issuanceEpoch == currentEpoch && !it.replacementUsed
         }?.assurance
     }
 
@@ -503,14 +565,19 @@ class InMemoryWalletRepository internal constructor(
         replaceHolderKey: Boolean,
         currentTime: () -> Instant,
         teardown: Instant,
+        pidNonce: PidIssuerNonce?,
+        pidNonceIssuer: String?,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = synchronized(this) {
         val lockedAt = currentTime()
-        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown) }
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, lockedAt, teardown) }
         if (units[unit.unitHandle] != unit || !unit.state.occupiesUnitSlot()) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
         if (nonce != null && (nonces[nonce.receiptId] != nonce || nonce.consumed || !lockedAt.isBefore(nonce.expiresAt))) {
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+        if (pidNonce != null && (pidNonces[pidNonce.digest] != (pidNonce to false) || !lockedAt.isBefore(pidNonce.expiresAt))) {
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
         signedNonces.values.removeIf { it.first <= lockedAt }
@@ -529,12 +596,14 @@ class InMemoryWalletRepository internal constructor(
             }
         }
         val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
-        val currentIssuanceEpoch = mobileIssuanceEpochs[unit.unitHandle] ?: 0L
-        val enrollment = holderAssurance?.let { mobileTargetEnrollment(unit, nonce, signedNonce, it, currentIssuanceEpoch) }
+        val currentIssuanceEpoch = mobileIssuanceEpochs[unit.unitHandle] ?: 1L
+        val enrollment = holderAssurance?.let {
+            mobileTargetEnrollment(unit, nonce, signedNonce, pidNonce, pidNonceIssuer, it, currentIssuanceEpoch)
+        }
         val replacement = requireReplacement(unit, lockedAt, reusedKeys, holderKeys, replaceHolderKey)
         replacement?.let { key ->
             val original = mobileTargetEnrollments[holderFingerprint(key)]
-            if (original == null || enrollment == null || original.replacementUsed ||
+            if (original == null || enrollment == null || original.replacementUsed || enrollment.issuanceEpoch <= 0L ||
                 original.copy(originalNonce = enrollment.originalNonce) != enrollment ||
                 original.originalNonce == enrollment.originalNonce ||
                 mobileTargetEnrollments.values.any { it.sameIssuance(enrollment) && it.replacementUsed }
@@ -556,7 +625,7 @@ class InMemoryWalletRepository internal constructor(
                     }
             }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         val staged = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
-        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, currentTime(), teardown) }
         val attestation = build(object : WalletStatusReservations {
             override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
                 statusIndices[kind to listUri].orEmpty().size + staged[kind to listUri].orEmpty().size
@@ -564,9 +633,10 @@ class InMemoryWalletRepository internal constructor(
             override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean =
                 index !in statusIndices[kind to listUri].orEmpty() && staged.getOrPut(kind to listUri, ::mutableSetOf).add(index)
         })
-        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, currentTime(), teardown) }
         lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
         if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
+        if (pidNonce != null) pidNonces[pidNonce.digest] = pidNonce to true
         if (signedNonce != null) {
             signedNonces[signedNonce.replayId] = signedNonce.expiresAt to true
             signedNonce.legacyReplayIds.forEach { legacyId ->
@@ -1120,19 +1190,36 @@ class JdbcWalletRepository internal constructor(
             }
         }
 
-    override fun saveNonce(nonce: IssuerNonce): Boolean = connection().use { connection ->
-        connection.prepareStatement(
-            """INSERT INTO wp_issuer_nonce(receipt_id,account_handle,unit_handle,session_handle,issuance_kind,issuer,
-                nonce_value,issued_at,expires_at,max_credential_valid_until,consumed)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
-        ).use { statement ->
-            statement.setString(1, nonce.receiptId); statement.setString(2, nonce.accountHandle)
-            statement.setString(3, nonce.unitHandle); statement.setString(4, nonce.sessionHandle)
-            statement.setString(5, nonce.issuanceKind.name); statement.setString(6, nonce.issuer)
-            statement.setString(7, nonce.nonce); statement.setString(8, nonce.issuedAt.toString())
-            statement.setString(9, nonce.expiresAt.toString()); statement.setString(10, nonce.maximumCredentialValidUntil.toString())
-            statement.setBoolean(11, nonce.consumed)
-            statement.executeUpdate() == 1
+    override fun saveNonce(nonce: IssuerNonce): Boolean = saveNonce(nonce, { Instant.MIN }, Instant.MAX)
+    override fun saveNonce(
+        nonce: IssuerNonce,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ): Boolean = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            lockRecoveryKeys(connection)
+            requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
+            val inserted = connection.prepareStatement(
+                """INSERT INTO wp_issuer_nonce(receipt_id,account_handle,unit_handle,session_handle,issuance_kind,issuer,
+                    nonce_value,issued_at,expires_at,max_credential_valid_until,consumed)
+                    SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM wp_teardown_erasure)
+                    ON CONFLICT DO NOTHING""",
+            ).use { statement ->
+                statement.setString(1, nonce.receiptId); statement.setString(2, nonce.accountHandle)
+                statement.setString(3, nonce.unitHandle); statement.setString(4, nonce.sessionHandle)
+                statement.setString(5, nonce.issuanceKind.name); statement.setString(6, nonce.issuer)
+                statement.setString(7, nonce.nonce); statement.setString(8, nonce.issuedAt.toString())
+                statement.setString(9, nonce.expiresAt.toString()); statement.setString(10, nonce.maximumCredentialValidUntil.toString())
+                statement.setBoolean(11, nonce.consumed)
+                statement.executeUpdate() == 1
+            }
+            requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
+            connection.commit()
+            inserted
+        } catch (failure: Exception) {
+            connection.rollback()
+            throw failure
         }
     }
     override fun registerPoaNonce(
@@ -1177,6 +1264,48 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
+    override fun registerPidNonce(
+        nonce: PidIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ) {
+        connection().use { connection ->
+            connection.autoCommit = false
+            try {
+                lockRecoveryKeys(connection)
+                val lockedNow = currentTime()
+                requireOpen(connection) { requireBeforeTeardown(lockedNow, teardown) }
+                connection.prepareStatement("DELETE FROM wp_pid_issuer_nonce WHERE expires_at <= ?").use {
+                    it.setTimestamp(1, Timestamp.from(lockedNow))
+                    it.executeUpdate()
+                }
+                connection.prepareStatement(
+                    """INSERT INTO wp_pid_issuer_nonce(nonce_digest,issued_at,expires_at)
+                       SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM wp_teardown_erasure)
+                       ON CONFLICT (nonce_digest) DO NOTHING""",
+                ).use {
+                    it.setString(1, nonce.digest)
+                    it.setString(2, nonce.issuedAt.toString())
+                    it.setTimestamp(3, Timestamp.from(nonce.expiresAt))
+                    it.executeUpdate()
+                }
+                requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
+                connection.commit()
+            } catch (failure: Exception) {
+                connection.rollback()
+                throw failure
+            }
+        }
+    }
+
+    override fun findPidNonce(digest: String): PidIssuerNonce? = connection().use { connection ->
+        queryOne(connection, "SELECT * FROM wp_pid_issuer_nonce WHERE nonce_digest=? AND NOT consumed", digest) { row ->
+            val issuedAt = Instant.parse(row.getString("issued_at"))
+            PidIssuerNonce(digest, issuedAt, issuedAt.plusSeconds(300))
+        }
+    }
+
     override fun findNonce(receiptId: String): IssuerNonce? = connection().use {
         queryOne(it, "SELECT * FROM wp_issuer_nonce WHERE receipt_id = ?", receiptId, mapper = ::nonce)
     }
@@ -1208,7 +1337,10 @@ class JdbcWalletRepository internal constructor(
                        WHERE padded_response IS NOT NULL OR ka_jwt IS NOT NULL""",
                 )
                 statement.executeUpdate("UPDATE wp_issuance_process SET wia_jwt='' WHERE wia_jwt<>''")
+                statement.executeUpdate("DELETE FROM wp_issuer_nonce")
+                statement.executeUpdate("DELETE FROM wp_signed_issuer_nonce")
                 statement.executeUpdate("DELETE FROM wp_poa_issuer_nonce")
+                statement.executeUpdate("DELETE FROM wp_pid_issuer_nonce")
                 statement.executeUpdate(
                     "INSERT INTO wp_teardown_erasure(singleton, erased_at) VALUES (true, now()) ON CONFLICT (singleton) DO NOTHING",
                 )
@@ -1243,7 +1375,7 @@ class JdbcWalletRepository internal constructor(
                 if (stored.requestDigest != preparation.requestDigest || stored.invalidated) {
                     throw WalletProviderException("WUA_ATTESTATION_REPLAY")
                 }
-                requireOpen(connection, preparation.requireCommitOpen)
+                requireOpen(connection, preparation.requireReplayOpen)
                 connection.commit()
                 return@use stored.result
             }
@@ -1259,19 +1391,29 @@ class JdbcWalletRepository internal constructor(
             }
             requireKeysNotUsedByOtherUnits(connection, preparation.targetKeys, currentUnit.unitHandle)
             val poaNonce = preparation.poaNonce
+            val pidNonce = preparation.pidNonce
             val nonce = preparation.nonce
-            if (poaNonce == null) {
-                val currentNonce = queryOne(
-                    connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE",
-                    nonce.receiptId, mapper = ::nonce,
-                )
-                if (currentNonce != nonce || nonce.consumed) {
-                    throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            when {
+                poaNonce != null -> {
+                    connection.prepareStatement("UPDATE wp_poa_issuer_nonce SET consumed=true WHERE nonce_digest=? AND NOT consumed").use {
+                        it.setString(1, poaNonce.digest)
+                        if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                    }
                 }
-            } else {
-                connection.prepareStatement("UPDATE wp_poa_issuer_nonce SET consumed=true WHERE nonce_digest=? AND NOT consumed").use {
-                    it.setString(1, poaNonce.digest)
-                    if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                pidNonce != null -> {
+                    connection.prepareStatement("UPDATE wp_pid_issuer_nonce SET consumed=true WHERE nonce_digest=? AND NOT consumed").use {
+                        it.setString(1, pidNonce.digest)
+                        if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                    }
+                }
+                else -> {
+                    val currentNonce = queryOne(
+                        connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE",
+                        nonce.receiptId, mapper = ::nonce,
+                    )
+                    if (currentNonce != nonce || nonce.consumed) {
+                        throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                    }
                 }
             }
             val existing = queryOne(
@@ -1292,7 +1434,7 @@ class JdbcWalletRepository internal constructor(
             require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
             saveProcess(connection, commit.process)
             saveLeg(connection, preparation, commit.result)
-            if (poaNonce == null) {
+            if (poaNonce == null && pidNonce == null) {
                 connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=? AND consumed=false").use {
                     it.setString(1, nonce.receiptId)
                     if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
@@ -1323,11 +1465,20 @@ class JdbcWalletRepository internal constructor(
         }
     }
 
-    override fun registerSignedNonce(nonce: VerifiedIssuerNonce, now: Instant) {
+    override fun registerSignedNonce(
+        nonce: VerifiedIssuerNonce,
+        now: Instant,
+        currentTime: () -> Instant,
+        teardown: Instant,
+    ) {
         connection().use { connection ->
             connection.autoCommit = false
             try {
-                writeSignedNonce(connection, nonce, now, consume = false)
+                lockRecoveryKeys(connection)
+                val lockedNow = currentTime()
+                requireOpen(connection) { requireBeforeTeardown(lockedNow, teardown) }
+                writeSignedNonce(connection, nonce, lockedNow, consume = false)
+                requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
                 connection.commit()
             } catch (failure: Exception) {
                 connection.rollback()
@@ -1394,7 +1545,7 @@ class JdbcWalletRepository internal constructor(
             """SELECT k.mobile_key_storage, k.mobile_user_authentication
                FROM wp_target_key k JOIN wp_unit u ON u.unit_handle = k.mobile_unit
                WHERE k.public_jwk=? AND k.issuance_kind='MOBILE_KA' AND k.mobile_unit=? AND k.mobile_session=?
-                 AND k.mobile_issuance_epoch = u.mobile_issuance_epoch AND NOT k.replacement_used""",
+                 AND k.mobile_issuance_epoch > 0 AND k.mobile_issuance_epoch = u.mobile_issuance_epoch AND NOT k.replacement_used""",
         ).use { statement ->
             statement.setString(1, key.canonicalJson())
             statement.setString(2, unit.unitHandle)
@@ -1410,6 +1561,7 @@ class JdbcWalletRepository internal constructor(
         }
 
     private fun consumeMobileReplacement(connection: Connection, key: P256PublicJwk, binding: MobileTargetEnrollment) {
+        if (binding.issuanceEpoch <= 0L) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         connection.prepareStatement(
             """UPDATE wp_target_key SET replacement_used=true
                WHERE public_jwk=? AND issuance_kind='MOBILE_KA' AND NOT replacement_used AND process_id<>?
@@ -1462,6 +1614,8 @@ class JdbcWalletRepository internal constructor(
         replaceHolderKey: Boolean,
         currentTime: () -> Instant,
         teardown: Instant,
+        pidNonce: PidIssuerNonce?,
+        pidNonceIssuer: String?,
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = connection().use { connection ->
         connection.autoCommit = false
@@ -1481,7 +1635,7 @@ class JdbcWalletRepository internal constructor(
                 }
             }
             val lockedAt = currentTime()
-            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown) }
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, lockedAt, teardown) }
             // Check and consume/backfill signedNonce BEFORE any issuance writes so a consumed legacy row
             // can commit its canonical backfill atomically while holding FOR UPDATE with zero issuance mutations.
             if (signedNonce != null) writeSignedNonce(connection, signedNonce, lockedAt, consume = true)
@@ -1491,16 +1645,24 @@ class JdbcWalletRepository internal constructor(
                     check(it.executeUpdate() == 1)
                 }
             }
+            if (pidNonce != null) {
+                connection.prepareStatement("UPDATE wp_pid_issuer_nonce SET consumed=true WHERE nonce_digest=? AND NOT consumed").use {
+                    it.setString(1, pidNonce.digest)
+                    if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+                }
+            }
             if (enrolledKeys.isNotEmpty()) {
                 requireSeparateWalletKeys(connection, enrolledKeys.values)
                 requireFreshUnitKeys(connection, enrolledKeys.values)
             }
             val currentIssuanceEpoch = currentMobileIssuanceEpoch(connection, unit.unitHandle)
             if (holderKeys.isNotEmpty()) {
-                val requestId = nonce?.receiptId ?: signedNonce?.replayId
+                val requestId = nonce?.receiptId ?: signedNonce?.replayId ?: pidNonce?.digest
                     ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
                 val (reusedKeys, freshKeys) = holderKeys.partition(unit::hasMobileTargetKey)
-                val binding = holderAssurance?.let { mobileTargetEnrollment(unit, nonce, signedNonce, it, currentIssuanceEpoch) }
+                val binding = holderAssurance?.let {
+                    mobileTargetEnrollment(unit, nonce, signedNonce, pidNonce, pidNonceIssuer, it, currentIssuanceEpoch)
+                }
                 requireReplacement(unit, lockedAt, reusedKeys, holderKeys, replaceHolderKey)?.let { key ->
                     val allowed = binding ?: throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
                     consumeMobileReplacement(connection, key, allowed)
@@ -1520,7 +1682,7 @@ class JdbcWalletRepository internal constructor(
                     check(it.executeUpdate() == 1)
                 }
             }
-            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, currentTime(), teardown) }
             val attestation = build(JdbcWalletStatusReservations(connection))
             lifecycleStore?.registerMobileAttestation(connection, unit.unitHandle, attestation)
             if (attestation.kind == StatusIndexKind.WIA_CLIENT_STATUS) {
@@ -1541,7 +1703,7 @@ class JdbcWalletRepository internal constructor(
                     check(it.executeUpdate() == 1)
                 }
             }
-            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, pidNonce, currentTime(), teardown) }
             connection.commit()
             attestation.compact
         } catch (_: LegacyConsumedNonceException) {
@@ -1907,11 +2069,16 @@ private fun requireBeforeTeardown(now: Instant, teardown: Instant) {
 }
 
 private fun requireMobileAttestationOpen(
-    unit: UnitRecord, nonce: IssuerNonce?, signedNonce: VerifiedIssuerNonce?, now: Instant, teardown: Instant,
+    unit: UnitRecord,
+    nonce: IssuerNonce?,
+    signedNonce: VerifiedIssuerNonce?,
+    pidNonce: PidIssuerNonce?,
+    now: Instant,
+    teardown: Instant,
 ) {
     if (now >= teardown) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
     if (now >= unit.sessionExpiresAt) throw WalletProviderException("WUA_BINDING_FAILED")
-    if (now >= (nonce?.expiresAt ?: signedNonce?.expiresAt ?: Instant.MAX)) {
+    if (now >= (nonce?.expiresAt ?: signedNonce?.expiresAt ?: pidNonce?.expiresAt ?: Instant.MAX)) {
         throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
     }
 }
@@ -1920,14 +2087,19 @@ private fun mobileTargetEnrollment(
     unit: UnitRecord,
     nonce: IssuerNonce?,
     signedNonce: VerifiedIssuerNonce?,
+    pidNonce: PidIssuerNonce?,
+    pidNonceIssuer: String?,
     assurance: Pair<String, String>,
-    issuanceEpoch: Long = 0L,
+    issuanceEpoch: Long = 1L,
 ): MobileTargetEnrollment? {
     if (nonce != null && nonce.issuanceKind != IssuanceKind.PROOF_OF_AGE) {
         return MobileTargetEnrollment(unit.unitHandle, unit.sessionHandle, issuanceEpoch, nonce.issuer, nonce.issuanceKind.name, nonce.receiptId, assurance)
     }
     if (signedNonce != null) {
         return MobileTargetEnrollment(unit.unitHandle, unit.sessionHandle, issuanceEpoch, signedNonce.issuer, "signed", signedNonce.replayId, assurance)
+    }
+    if (pidNonce != null && pidNonceIssuer != null) {
+        return MobileTargetEnrollment(unit.unitHandle, unit.sessionHandle, issuanceEpoch, pidNonceIssuer, "pid-opaque", pidNonce.digest, assurance)
     }
     return null
 }

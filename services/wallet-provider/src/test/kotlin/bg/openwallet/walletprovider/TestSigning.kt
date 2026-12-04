@@ -77,6 +77,7 @@ internal fun testWalletProviderConfig(
     clock: java.time.Clock,
     pidCleanupKey: PublicKey? = null,
     plannedTeardown: java.time.Instant = clock.instant().plusSeconds(86_400),
+    issuerNonceVerificationKeys: Map<String, PublicKey> = emptyMap(),
 ) = WalletProviderConfig(
     profileId = "onboarding-synthetic-v1",
     clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
@@ -97,5 +98,6 @@ internal fun testWalletProviderConfig(
     },
     issuerCallbackSecret = ByteArray(32),
     pidCleanupWorkloadKey = pidCleanupKey,
+    issuerNonceVerificationKeys = issuerNonceVerificationKeys,
     syntheticWireHighCompat = true,
 )

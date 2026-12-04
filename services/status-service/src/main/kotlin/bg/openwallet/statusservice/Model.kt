@@ -53,6 +53,12 @@ class ExactBytes(bytes: ByteArray) {
     override fun hashCode(): Int = stored.contentHashCode()
 }
 
+data class FinalListLayout(
+    val assignedIndices: Set<Int>,
+    val decoyInvalidIndices: Set<Int>,
+    val decoySuspendedIndices: Set<Int> = emptySet(),
+)
+
 data class StatusReference(val listUri: String, val statusIndex: Int)
 data class PublishedStatusList(
     val type: StatusListType,
@@ -61,6 +67,7 @@ data class PublishedStatusList(
     val issuedAt: Instant,
     val expiresAt: Instant,
     val compact: ExactBytes,
+    val layout: FinalListLayout? = null,
 )
 
 data class SnapshotListRow(val uri: String, val compactJwsSha256: String)

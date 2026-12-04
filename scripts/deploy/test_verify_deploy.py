@@ -2,15 +2,22 @@ import copy
 import re
 import shutil
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
 import yaml
 
 from verify_deploy import (
+    CANONICAL_OPERATOR_AUTHORITIES,
     CHART,
     CHART_README,
     CI_FIXTURE,
+    EBS_CSI_IAM_KMS_PROFILE,
     Findings,
+    HSM_SLOTS,
+    HclEvaluator,
+    HclFailure,
+    HclUnknown,
     PLATFORM_POLICIES,
     PRODUCTION_VALUES,
     TERRAFORM,
@@ -18,7 +25,9 @@ from verify_deploy import (
     _declared_ingress_failures,
     _range_analysis,
     _rendered_ingress_failures,
+    _resolved_ingress_rule_ports,
     _trust_reader_rendered_failures,
+    check_hsm_manifest,
     check_platform_policies,
     check_render_guards,
     cross_module_witness_rule_failures,
@@ -27,8 +36,10 @@ from verify_deploy import (
     helm_suffixed_name,
     helm_template,
     helm_template_source_failures,
+    iam_role_failures,
     infrastructure_failures,
     is_internal_ip_block,
+    kms_policy_valid,
     load_yaml,
     load_yaml_documents,
     permits_external_https,
@@ -38,6 +49,7 @@ from verify_deploy import (
     pod_selectors_overlap,
     render_guard_failures,
     rendered_deployment_failures,
+    rule_ports,
     runtime_env_failures,
     terraform_files,
     terraform_reference_failures,
@@ -1364,7 +1376,7 @@ class RenderedDeploymentChecksTests(unittest.TestCase):
             ("fractional metricsPort", {"services": {"witness-service": {"metricsPort": 9090.5}}}),
             ("invalid HSM CIDR", {"global": {"hsm": {"clusterCidrs": ["999.0.0.0/8"]}}}),
             ("invalid PostgreSQL CIDR", {"global": {"postgres": {"cidrs": ["999.0.0.0/8"]}}}),
-            ("numeric extraEnv value", {"services": {"operator-portal": {"extraEnv": [{"name": "EXTRA_NUM", "value": 8080}]}}}),
+            ("numeric extraEnv value", {"services": {"rp-registry": {"extraEnv": [{"name": "EXTRA_NUM", "value": 8080}]}}}),
         )
         for label, override in cases:
             with self.subTest(label=label):
@@ -3039,22 +3051,42 @@ class Round22ConvergenceTests(unittest.TestCase):
             {"name": k, "value": path} for k, (path, _) in archive_files.items()
         ]
         valid_mounts = [
-            {"name": "secret-archive", "mountPath": path, "subPath": sub, "readOnly": True}
+            {"name": "trust-archive", "mountPath": path, "subPath": sub, "readOnly": True}
             for path, sub in archive_files.values()
+        ] + [
+            {
+                "name": "trust-archive",
+                "mountPath": "/etc/bgow/trust-archive/time-chain.json.prepared-final",
+                "subPath": "time-chain.json.prepared-final",
+                "readOnly": True,
+            }
         ]
         pod = {
-            "volumes": [{"name": "secret-archive", "secret": {"secretName": "bgow-trust-publication-archive"}}],
+            "volumes": [{"name": "trust-archive", "persistentVolumeClaim": {"claimName": "bgow-trust-publication-archive", "readOnly": True}}],
             "containers": [{"name": "trust-publication", "env": env, "volumeMounts": valid_mounts}],
         }
-        self.assertEqual(_trust_reader_rendered_failures(pod, pod["containers"][0], [dns_policy], netpol), [])
+        pvc_doc = {
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "bgow-trust-publication-archive", "namespace": "bg-open-wallet"},
+            "spec": {"accessModes": ["ReadOnlyMany"], "storageClassName": "bgow-encrypted-gp3"},
+        }
+        vals = {"global": {"persistence": {"storageClassName": "bgow-encrypted-gp3"}}}
+        self.assertEqual(_trust_reader_rendered_failures(pod, pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals), [])
 
-        # Removing subPath (mounting a Secret directory with ..data symlinks) must fail closed.
-        symlink_pod = copy.deepcopy(pod)
-        symlink_pod["containers"][0]["volumeMounts"] = [
-            {"name": "secret-archive", "mountPath": "/etc/bgow/trust-archive", "readOnly": True}
+        # Missing time-chain.json.prepared-final must fail closed (Round 23 F2).
+        missing_prepared = copy.deepcopy(pod)
+        missing_prepared["containers"][0]["volumeMounts"] = valid_mounts[:-1]
+        failures = _trust_reader_rendered_failures(missing_prepared, missing_prepared["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals)
+        self.assertTrue(any("time-chain.json.prepared-final" in f for f in failures), failures)
+
+        # Mounting a Kubernetes Secret instead of a read-only PVC must fail closed (Round 23 F3).
+        secret_pod = copy.deepcopy(pod)
+        secret_pod["volumes"] = [{"name": "secret-archive", "secret": {"secretName": "bgow-trust-publication-archive"}}]
+        secret_pod["containers"][0]["volumeMounts"] = [
+            {**m, "name": "secret-archive"} for m in valid_mounts
         ]
-        failures = _trust_reader_rendered_failures(symlink_pod, symlink_pod["containers"][0], [dns_policy], netpol)
-        self.assertTrue(any("subPath" in f for f in failures), failures)
+        failures = _trust_reader_rendered_failures(secret_pod, secret_pod["containers"][0], [dns_policy], netpol, documents=[pvc_doc], values=vals)
+        self.assertTrue(any("PersistentVolumeClaim" in f for f in failures), failures)
 
     def test_f2_direct_hsm_blocked_on_application_workloads_and_terraform_hsm_module(self):
         files = terraform_files(TERRAFORM)
@@ -3077,8 +3109,11 @@ class Round22ConvergenceTests(unittest.TestCase):
                 "metadata": {"name": "ingress-nginx-controller", "namespace": "ingress-nginx"},
                 "data": {
                     "log-format-upstream": "status=$status",
+                    "allow-snippet-annotations": "false",
                     "ssl-protocols": "TLSv1.3",
+                    "ssl-reject-handshake": "true",
                     "http-snippet": "ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;",
+                    "server-snippet": 'ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private";',
                 },
             },
             {
@@ -3089,6 +3124,10 @@ class Round22ConvergenceTests(unittest.TestCase):
                     "labels": {"app.kubernetes.io/component": "trust-publication"},
                     "annotations": {
                         "bgow.eudi.bg/edge-tls-custody": "hsm-edge",
+                        "bgow.eudi.bg/edge-tls-provider": "openssl-pkcs11-provider",
+                        "bgow.eudi.bg/edge-tls-cert-path": "/etc/bgow/edge-tls/fullchain.pem",
+                        "bgow.eudi.bg/edge-tls-pkcs11-key-uri": "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private",
+                        "bgow.eudi.bg/edge-tls-reject-default-cert": "true",
                         "nginx.ingress.kubernetes.io/backend-protocol": "HTTPS",
                         "nginx.ingress.kubernetes.io/proxy-ssl-secret": "bg-open-wallet/bgow-trust-publication-ingress-client",
                         "nginx.ingress.kubernetes.io/proxy-ssl-verify": "on",
@@ -3097,7 +3136,10 @@ class Round22ConvergenceTests(unittest.TestCase):
                         "nginx.ingress.kubernetes.io/proxy-ssl-protocols": "TLSv1.3",
                     },
                 },
-                "spec": {"rules": [{"host": "trust.wallet.egov.bg", "http": {"paths": [{"path": "/"}]}}]},
+                "spec": {
+                    "tls": [{"hosts": ["trust.wallet.egov.bg"]}],
+                    "rules": [{"host": "trust.wallet.egov.bg", "http": {"paths": [{"path": "/"}]}}],
+                },
             },
             {
                 "kind": "Ingress",
@@ -3107,6 +3149,10 @@ class Round22ConvergenceTests(unittest.TestCase):
                     "labels": {"app.kubernetes.io/component": "rp-registry"},
                     "annotations": {
                         "bgow.eudi.bg/edge-tls-custody": "hsm-edge",
+                        "bgow.eudi.bg/edge-tls-provider": "openssl-pkcs11-provider",
+                        "bgow.eudi.bg/edge-tls-cert-path": "/etc/bgow/edge-tls/fullchain.pem",
+                        "bgow.eudi.bg/edge-tls-pkcs11-key-uri": "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private",
+                        "bgow.eudi.bg/edge-tls-reject-default-cert": "true",
                         "nginx.ingress.kubernetes.io/backend-protocol": "HTTPS",
                         "nginx.ingress.kubernetes.io/proxy-ssl-secret": "bg-open-wallet/bgow-rp-registry-ingress-client",
                         "nginx.ingress.kubernetes.io/proxy-ssl-verify": "on",
@@ -3115,12 +3161,27 @@ class Round22ConvergenceTests(unittest.TestCase):
                         "nginx.ingress.kubernetes.io/proxy-ssl-protocols": "TLSv1.3",
                     },
                 },
-                "spec": {"rules": [{"host": "rp-registry.wallet.egov.bg", "http": {"paths": [
-                    {"path": "/rp-registry/"}, {"path": "/v1/lookups/contact"},
-                ]}}]},
+                "spec": {
+                    "tls": [{"hosts": ["rp-registry.wallet.egov.bg"]}],
+                    "rules": [{"host": "rp-registry.wallet.egov.bg", "http": {"paths": [
+                        {"path": "/rp-registry/"}, {"path": "/v1/lookups/contact"},
+                    ]}}],
+                },
             },
         ]
         self.assertEqual(_rendered_ingress_failures(valid_docs, prod_cm, "bgow", "bg-open-wallet"), [])
+
+        # Omitting spec.tls on an hsm-edge Ingress must fail closed (Round 23 F1).
+        no_tls_docs = copy.deepcopy(valid_docs)
+        del no_tls_docs[1]["spec"]["tls"]
+        failures = _rendered_ingress_failures(no_tls_docs, prod_cm, "bgow", "bg-open-wallet")
+        self.assertTrue(any("without omitting spec.tls" in f for f in failures), failures)
+
+        # Disabling ssl-reject-handshake in controller ConfigMap must fail closed (Round 23 F1/F9).
+        no_reject_docs = copy.deepcopy(valid_docs)
+        no_reject_docs[0]["data"]["ssl-reject-handshake"] = "false"
+        failures = _rendered_ingress_failures(no_reject_docs, prod_cm, "bgow", "bg-open-wallet")
+        self.assertTrue(any("ssl-reject-handshake=true" in f for f in failures), failures)
 
         # ChaCha20-Poly1305 in ConfigMap must fail.
         chacha_docs = copy.deepcopy(valid_docs)
@@ -3196,23 +3257,23 @@ class Round22ConvergenceTests(unittest.TestCase):
         net = TERRAFORM / "modules/network/main.tf"
         pg = TERRAFORM / "modules/postgres-ha/main.tf"
 
-        # F6: 365-day firewall log retention or FLOW logging must fail.
-        for label, old, new in (
-            ("365-day retention", 'name              = "/aws/network-firewall/${var.name_prefix}/egress"\n  retention_in_days = 7',
-             'name              = "/aws/network-firewall/${var.name_prefix}/egress"\n  retention_in_days = 365'),
-            ("FLOW logging", 'log_type             = "ALERT"', 'log_type             = "FLOW"'),
+        # F6 / Round 23 F12: raw direct AWS Network Firewall ALERT or FLOW export to CloudWatch must fail.
+        for label, extra in (
+            ("direct ALERT logging", '\nresource "aws_networkfirewall_logging_configuration" "egress" {\n  firewall_arn = aws_networkfirewall_firewall.egress.arn\n  logging_configuration {\n    log_destination_config {\n      log_destination      = { logGroup = "/aws/network-firewall/raw" }\n      log_destination_type = "CloudWatchLogs"\n      log_type             = "ALERT"\n    }\n  }\n}\n'),
+            ("direct FLOW logging", '\nresource "aws_networkfirewall_logging_configuration" "egress" {\n  firewall_arn = aws_networkfirewall_firewall.egress.arn\n  logging_configuration {\n    log_destination_config {\n      log_destination      = { logGroup = "/aws/network-firewall/raw" }\n      log_destination_type = "CloudWatchLogs"\n      log_type             = "FLOW"\n    }\n  }\n}\n'),
         ):
             with self.subTest(case=label):
-                changed = files[net].replace(old, new, 1)
-                self.assertNotEqual(changed, files[net])
+                changed = files[net] + extra
                 failures = infrastructure_failures({**files, net: changed}, TERRAFORM)
                 self.assertTrue(any("Network Firewall" in f for f in failures), failures)
 
-        # F7: business-write pgAudit, parameter logging, or SQL statement logging must fail.
+        # F7 / Round 23 F13: business-write pgAudit, parameter logging, pgaudit.log_statement, or log_statement must fail.
         for label, old, new in (
             ("pgaudit write", 'value        = "ddl,role"', 'value        = "ddl,role,write"'),
             ("pgaudit log_parameter", 'name         = "pgaudit.log_parameter"\n    value        = "0"',
              'name         = "pgaudit.log_parameter"\n    value        = "1"'),
+            ("pgaudit log_statement", 'name         = "pgaudit.log_statement"\n    value        = "off"',
+             'name         = "pgaudit.log_statement"\n    value        = "on"'),
             ("log_statement", 'name         = "log_statement"\n    value        = "none"',
              'name         = "log_statement"\n    value        = "all"'),
         ):
@@ -3392,6 +3453,259 @@ class Round22ConvergenceTests(unittest.TestCase):
         self.assertIsNotNone(err_obj)
         _, err_num = _range_analysis("var.nums[0] + 1", variable_types=var_types)
         self.assertIsNone(err_num)
+
+
+class Round23ConvergenceTests(unittest.TestCase):
+    def test_f5_operator_portal_canonical_authorities_and_disabled_in_production(self):
+        base = load_yaml(VALUES)
+        prod_only = load_yaml(PRODUCTION_VALUES)
+        self.assertIs(prod_only["services"]["operator-portal"]["enabled"], False)
+        self.assertEqual(len(CANONICAL_OPERATOR_AUTHORITIES), 5)
+        op_hosts = base["services"]["operator-portal"]["ingress"]["hosts"]
+        self.assertEqual(set(op_hosts), CANONICAL_OPERATOR_AUTHORITIES)
+        self.assertNotIn("operator.bg-open-wallet.test", op_hosts)
+
+        prod = deep_merge(deep_merge(base, prod_only), load_yaml(CI_FIXTURE))
+        enabled_in_prod = deep_merge(prod, {"services": {"operator-portal": {
+            "enabled": True,
+            "productionReady": True,
+            "image": {"digest": "sha256:c5bd55d3c249fdb1820750be4e00e0158a6809c6373568d2c1ea8489a432a1d0"},
+        }}})
+        failures = render_guard_failures(enabled_in_prod)
+        self.assertTrue(any("must remain disabled in production" in f for f in failures), failures)
+
+        unregistered = deep_merge(base, {"services": {"operator-portal": {"ingress": {"host": "operator.bg-open-wallet.test"}}}})
+        failures = render_guard_failures(unregistered)
+        self.assertTrue(any("canonical SYNTHETIC_FULL_V1" in f for f in failures), failures)
+
+    def test_f6_f7_hsm_per_domain_cus_and_three_independent_witness_domains(self):
+        manifest = load_yaml(HSM_SLOTS)
+        slots = manifest["slots"]
+        cus = [slot["cloudhsm_crypto_users"][0] for slot in slots]
+        self.assertEqual(len(cus), len(set(cus)), f"shared CloudHSM CUs detected: {cus}")
+        witness_slots = [slot for slot in slots if slot.get("hsm_cluster") == "witness"]
+        self.assertEqual({slot["witness_domain"] for slot in witness_slots}, {"release-operator", "independent-review", "audit"})
+        for slot in witness_slots:
+            key_algs = {(k["algorithm"], k["curve"], k["pkcs11_mechanism"]) for k in slot["keys"]}
+            self.assertEqual(
+                key_algs,
+                {("ECDSA", "secp256r1", "CKM_ECDSA"), ("EdDSA", "Ed25519", "CKM_EDDSA")},
+            )
+        # ops-keys-witness renders cleanly under render_guard_failures when enabled on witness cluster.
+        base = load_yaml(VALUES)
+        self.assertEqual(render_guard_failures(base), [])
+        wrong_cluster = deep_merge(base, {"services": {"ops-keys-witness": {"hsmCluster": "main"}}})
+        failures = render_guard_failures(wrong_cluster)
+        self.assertTrue(any("ops-keys-witness: must use the witness cluster" in f for f in failures), failures)
+
+    def test_f8_wallet_provider_public_ingress_excludes_root_and_internal_routes(self):
+        base = load_yaml(VALUES)
+        for bad_path in ("/", "/internal/v1/issuer-nonces", "/internal/v1/lifecycle-receipts", "/v1/selfcare/"):
+            with self.subTest(path=bad_path):
+                bad = deep_merge(base, {"services": {"wallet-provider": {"ingress": {"paths": ["/v1/bootstrap", bad_path]}}}})
+                failures = render_guard_failures(bad)
+                self.assertTrue(any("wallet-provider: public ingress paths" in f for f in failures), failures)
+        # Also verify rendered Ingress check rejects /internal/ routes.
+        wp_only = copy.deepcopy(base)
+        for svc_name, cfg in wp_only["services"].items():
+            cfg["enabled"] = (svc_name == "wallet-provider")
+        ing = {
+            "kind": "Ingress",
+            "metadata": {
+                "name": "bgow-wallet-provider-ingress",
+                "namespace": "bg-open-wallet",
+                "labels": {"app.kubernetes.io/component": "wallet-provider"},
+            },
+            "spec": {"rules": [{"host": "wallet-provider.staging.wallet.egov.bg", "http": {"paths": [{"path": "/"}]}}]},
+        }
+        failures = _rendered_ingress_failures([ing], wp_only, "bgow", "bg-open-wallet")
+        self.assertTrue(any("wallet-provider: rendered Ingress paths" in f for f in failures), failures)
+
+    def test_f10_gateway_api_httproute_operator_session_persistence(self):
+        base = load_yaml(VALUES)
+        gw = deep_merge(base, {"global": {"ingress": {"gatewayApi": {"enabled": True}}}})
+        route = {
+            "kind": "HTTPRoute",
+            "metadata": {
+                "name": "bgow-operator-portal-route",
+                "namespace": "bg-open-wallet",
+                "labels": {"app.kubernetes.io/component": "operator-portal"},
+            },
+            "spec": {
+                "hostnames": sorted(CANONICAL_OPERATOR_AUTHORITIES),
+                "rules": [{
+                    "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                    "sessionPersistence": {
+                        "sessionName": "__Host-bgow-operator-affinity",
+                        "type": "Cookie",
+                        "absoluteTimeout": "900s",
+                        "cookieConfig": {"lifetimeType": "Permanent"},
+                    },
+                    "backendRefs": [{"name": "bgow-operator-portal", "port": 8080}],
+                }],
+            },
+        }
+        self.assertEqual(_rendered_ingress_failures([route], gw, "bgow", "bg-open-wallet"), [])
+        no_sp = copy.deepcopy(route)
+        del no_sp["spec"]["rules"][0]["sessionPersistence"]
+        failures = _rendered_ingress_failures([no_sp], gw, "bgow", "bg-open-wallet")
+        self.assertTrue(any("sessionPersistence" in f for f in failures), failures)
+
+    def test_f11_f14_attestation_https_callback_and_rpreg_profile_id(self):
+        base = load_yaml(VALUES)
+        readme = CHART_README.read_text(encoding="utf-8")
+        http_cb = deep_merge(base, {"services": {"attestation-provider": {
+            "enabled": True,
+            "env": {"BGOW_WP_INTERNAL_BASE_URL": 'http://{{ include "bg-open-wallet.serviceAuthority" (dict "root" . "serviceName" "wallet-provider") }}'},
+        }}})
+        self.assertTrue(any("https://" in f for f in runtime_env_failures(http_cb, readme)))
+        self.assertTrue(any("must use https://" in f for f in render_guard_failures(http_cb)))
+        bad_profile = deep_merge(base, {"services": {"rp-registry": {"env": {"BGOW_RPREG_PROFILE_ID": "onboarding-synthetic-v1"}}}})
+        self.assertTrue(any("BGOW_RPREG_PROFILE_ID=synthetic-full-v1" in f for f in runtime_env_failures(bad_profile, readme)))
+        self.assertTrue(any("BGOW_RPREG_PROFILE_ID=synthetic-full-v1" in f for f in render_guard_failures(bad_profile)))
+
+    def test_f15_reject_unrelated_inline_and_standalone_policies_on_pinned_iam_roles(self):
+        files = terraform_files(TERRAFORM)
+        k8s = TERRAFORM / "modules/kubernetes/main.tf"
+        self.assertEqual(iam_role_failures(files, TERRAFORM), [])
+
+        # 1. Inline policy with unrelated s3:ListAllMyBuckets on * inside pinned nodes role.
+        inline_snippet = '''
+  inline_policy {
+    name = "rogue-s3"
+    policy = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect   = "Allow"
+        Action   = "s3:ListAllMyBuckets"
+        Resource = "*"
+      }]
+    })
+  }
+'''
+        mutated_inline = files[k8s].replace('resource "aws_iam_role" "nodes" {\n', 'resource "aws_iam_role" "nodes" {\n' + inline_snippet, 1)
+        failures = iam_role_failures({**files, k8s: mutated_inline}, TERRAFORM)
+        self.assertTrue(any("inline_policy is prohibited on pinned IAM roles" in f for f in failures), failures)
+
+        # 2. Standalone aws_iam_role_policy targeting pinned cluster role with unrelated action.
+        standalone_role_policy = '''
+resource "aws_iam_role_policy" "rogue_s3" {
+  name = "rogue-s3"
+  role = aws_iam_role.cluster.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "s3:ListAllMyBuckets"
+      Resource = "*"
+    }]
+  })
+}
+'''
+        failures = iam_role_failures({**files, k8s: files[k8s] + standalone_role_policy}, TERRAFORM)
+        self.assertTrue(any("unreviewed role policy on pinned IAM role" in f for f in failures), failures)
+
+        # 3. Standalone aws_iam_policy attached to pinned ebs_csi role.
+        standalone_attached = '''
+resource "aws_iam_policy" "rogue_s3_managed" {
+  name = "rogue-s3-managed"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "s3:ListAllMyBuckets"
+      Resource = "*"
+    }]
+  })
+}
+resource "aws_iam_role_policy_attachment" "rogue_s3_attach" {
+  role       = aws_iam_role.ebs_csi.name
+  policy_arn = aws_iam_policy.rogue_s3_managed.arn
+}
+'''
+        failures = iam_role_failures({**files, k8s: files[k8s] + standalone_attached}, TERRAFORM)
+        self.assertTrue(any("may attach only AmazonEBSCSIDriverPolicy" in f for f in failures), failures)
+
+    def test_f16_kms_evaluator_distinguishes_reference_from_quoted_string_literal(self):
+        valid_body = '''
+  role = aws_iam_role.ebs_csi.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"]
+        Resource = aws_kms_key.pv_ebs.arn
+        Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource = aws_kms_key.pv_ebs.arn
+      }
+    ]
+  })
+'''
+        self.assertTrue(kms_policy_valid(valid_body, EBS_CSI_IAM_KMS_PROFILE))
+        quoted_body = valid_body.replace("Resource = aws_kms_key.pv_ebs.arn", 'Resource = "aws_kms_key.pv_ebs.arn"')
+        self.assertFalse(kms_policy_valid(quoted_body, EBS_CSI_IAM_KMS_PROFILE))
+
+    def test_f17_hcl_evaluator_conditional_coercion_and_distinct_bounds(self):
+        ev = HclEvaluator(variable_types={"flag": "bool"})
+        self.assertEqual(ev.evaluate('true ? 1 : "2"'), "1")
+        self.assertEqual(ev.evaluate('false ? "2" : 1'), "1")
+        self.assertEqual(ev.evaluate('false ? "a" : true'), "true")
+        self.assertEqual(ev.evaluate('var.flag ? 1 : "2"'), HclUnknown("string"))
+        self.assertIsInstance(ev.evaluate('true ? 1 : false'), HclFailure)
+        self.assertEqual(ev.evaluate("distinct([1, 1, 2])[1]"), Fraction(2))
+        self.assertIsInstance(ev.evaluate("distinct([1, 1, 2])[2]"), HclFailure)
+        self.assertIsInstance(ev.evaluate('distinct([1, "1"])[1]'), HclFailure)
+
+    def test_f18_gateway_api_httproute_omitted_matches_catch_all_rejected(self):
+        base = load_yaml(VALUES)
+        gw = deep_merge(base, {"global": {"ingress": {"gatewayApi": {"enabled": True}}}})
+        for label, extra_rule in (
+            ("omitted matches", {"backendRefs": [{"name": "bgow-rp-registry", "port": 8080}]}),
+            ("empty matches", {"matches": [], "backendRefs": [{"name": "bgow-rp-registry", "port": 8080}]}),
+            ("match without path", {"matches": [{"headers": [{"name": "X-Foo", "value": "bar"}]}], "backendRefs": [{"name": "bgow-rp-registry", "port": 8080}]}),
+        ):
+            with self.subTest(case=label):
+                route = {
+                    "kind": "HTTPRoute",
+                    "metadata": {
+                        "name": "bgow-rp-registry-route",
+                        "namespace": "bg-open-wallet",
+                        "labels": {"app.kubernetes.io/component": "rp-registry"},
+                    },
+                    "spec": {
+                        "hostnames": ["rp-registry.staging.wallet.egov.bg"],
+                        "rules": [
+                            {
+                                "matches": [{"path": {"type": "PathPrefix", "value": "/rp-registry/"}}],
+                                "backendRefs": [{"name": "bgow-rp-registry", "port": 8080}],
+                            },
+                            extra_rule,
+                        ],
+                    },
+                }
+                failures = _rendered_ingress_failures([route], gw, "bgow", "bg-open-wallet")
+                self.assertTrue(any("rp-registry: rendered HTTPRoute paths" in f and "'/'" in f for f in failures), failures)
+
+    def test_f20_reject_uppercase_networkpolicy_named_ports(self):
+        for bad_port in ("HTTP", "HTTPS", "Http", "app--1", "-http", "http-", "12345"):
+            with self.subTest(port=bad_port):
+                rp = rule_ports({"ports": [{"protocol": "TCP", "port": bad_port}]}, {"http": 8080, "https": 443})
+                self.assertTrue(bool(rp.errors), f"uppercase/invalid port name {bad_port!r} was not rejected")
+                self.assertFalse(permits_tcp_port({"ports": [{"protocol": "TCP", "port": bad_port}]}, 443, named_ports=frozenset({"https"})))
+        good = rule_ports({"ports": [{"protocol": "TCP", "port": "https"}]}, {"https": 443})
+        self.assertEqual(good.errors, ())
+        self.assertTrue(good.permits("TCP", 443))
+        admitted, errs = _resolved_ingress_rule_ports(
+            {"ports": [{"protocol": "TCP", "port": "HTTP"}]},
+            {"ports": [{"name": "http", "containerPort": 8080}]},
+        )
+        self.assertEqual(admitted, set())
+        self.assertTrue(bool(errs))
 
 
 if __name__ == "__main__":

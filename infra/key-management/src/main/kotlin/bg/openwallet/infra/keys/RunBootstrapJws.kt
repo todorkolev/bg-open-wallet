@@ -37,6 +37,41 @@ internal object RunBootstrapJws {
     private val historyFields = setOf("logical_key_id", "key_version_id", "artifact_ids", "purpose",
         "algorithm", "public_jwk", "spki_sha256", "certificate_der_sha256", "valid_from",
         "valid_until", "signing_not_before", "signing_not_after", "state", "activation_sequence")
+    private val canonicalTrustRootKeys = mapOf(
+        "PID_MDOC" to "pid-mdoc-iaca",
+        "PID_SD_JWT" to "pid-jwt-root-ca",
+        "PROOF_OF_AGE_MDOC" to "poa-mdoc-iaca",
+        "RP_ACCESS" to "rp-access-ca",
+        "SPIFFE_WORKLOAD" to "spire-upstream-ca",
+        "SYNTHETIC_DEVICE_SIGNING" to "device-signing-ca",
+        "TOKEN_STATUS_LISTS" to "status-root-ca",
+        "TRANSPORT_TLS" to "transport-tls-root-ca",
+        "WIA_KA" to "wp-wua-root-ca",
+    )
+    internal val ed25519KeyHistoryIds = setOf(
+        "witness-release-operator-c2sp",
+        "witness-independent-review-c2sp",
+        "witness-audit-c2sp",
+    )
+    internal val requiredE2eKeyHistoryIds = setOf(
+        "wp-wua-root-ca", "wp-wia-signer", "wp-ka-signer",
+        "pid-mdoc-iaca", "pid-jwt-root-ca", "pid-mdoc-document-signer", "pid-sd-jwt-signer",
+        "pid-activation-receipt-signer", "pid-poa-grant-signer",
+        "poa-mdoc-iaca", "poa-mdoc-document-signer",
+        "status-root-ca", "wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer",
+        "rp-access-ca", "rp-projection-signer", "verifier-request-signer",
+        "trust-projection-signer", "trusted-time-signer", "synthetic-run-bootstrap-signer",
+        "transport-tls-root-ca", "transport-tls-edge-signer", "device-signing-ca",
+        "supply-chain-tool-signer", "release-manifest-signer", "release-provenance-signer",
+        "android-synthetic-apk-signer",
+        "transparency-log-signer", "transparency-log-c2sp-note-signer",
+        "witness-release-operator", "witness-release-operator-c2sp",
+        "witness-independent-review", "witness-independent-review-c2sp",
+        "witness-audit", "witness-audit-c2sp",
+        "evidence-dsse-signer", "audit-dsse-signer",
+        "workforce-realm-signer", "wallet-provider-realm-signer", "pid-provider-realm-signer",
+        "spire-upstream-ca",
+    )
     private val timestamp = Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z")
     private val digest = Regex("[0-9a-f]{64}")
     private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
@@ -101,11 +136,12 @@ internal object RunBootstrapJws {
         val roots = body.members.getValue("trust_roots").arrayValue().values
         require(roots.size == 9)
         var previous = ""
+        val rootRows = LinkedHashMap<String, JsonObject>(9)
         roots.forEach { item ->
             val row = item.objectValue()
             require(row.members.keys == rootFields && row.text("status") == "CURRENT")
             val name = row.text("trust_domain_id")
-            require(name > previous)
+            require(name > previous && canonicalTrustRootKeys[name] == row.text("root_logical_key_id"))
             previous = name
             require(row.text("root_der_sha256").matches(digest))
             require(row.text("root_spki_sha256").matches(digest))
@@ -114,12 +150,14 @@ internal object RunBootstrapJws {
             val purposes = row.members.getValue("purposes").arrayValue().values.map(JsonValue::stringValue)
             require(purposes.isNotEmpty() && purposes.size == purposes.toSet().size)
             require(parseSecond(row.text("valid_from")) < parseSecond(row.text("valid_until")))
+            rootRows[row.text("root_logical_key_id")] = row
         }
+        require(rootRows.size == 9)
         require(sha256(CanonicalJson.bytes(JsonArray(roots.toMutableList()))) == binding.trustRootRowsSha256)
         val history = body.members.getValue("key_history").arrayValue().values
         require(history.isNotEmpty())
         var lastKey = ""
-        val seen = HashSet<String>()
+        val seen = LinkedHashMap<String, JsonObject>(history.size)
         val signerPoint = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(binding.signerSpki)) as ECPublicKey
         require(signerPoint.params.curve.field.fieldSize == 256)
         var bootstrapSignerSeen = false
@@ -130,13 +168,17 @@ internal object RunBootstrapJws {
                 "bootstrap history must have only exact CURRENT rows and zero NEXT"
             }
             val logical = row.text("logical_key_id")
-            require(logical > lastKey && seen.add(logical))
+            require(logical > lastKey && seen.put(logical, row) == null)
             lastKey = logical
             require(row.members.getValue("activation_sequence").integerValue() == 1L)
             val version = row.text("key_version_id")
             val spkiDigest = row.text("spki_sha256")
             require(spkiDigest.matches(digest) &&
                 version == "$logical.${urlEncoder.encodeToString(HexFormat.of().parseHex(spkiDigest))}")
+            val jwk = row.members.getValue("public_jwk").objectValue()
+            val jwkAlg = if (logical in ed25519KeyHistoryIds) "EdDSA" else "ES256"
+            val jwkPublic = ReferenceProof.fromJwk(jwk, jwkAlg)
+            require(sha256(jwkPublic.encoded) == spkiDigest)
             require(row.text("certificate_der_sha256") == "NONE" ||
                 row.text("certificate_der_sha256").matches(digest))
             val artefacts = row.members.getValue("artifact_ids").arrayValue().values.map(JsonValue::stringValue)
@@ -147,9 +189,6 @@ internal object RunBootstrapJws {
                 parseSecond(row.text("signing_not_after")) == validUntil)
             if (logical == "synthetic-run-bootstrap-signer") {
                 require(version == binding.signerVersionId && spkiDigest == sha256(binding.signerSpki))
-                val jwk = row.members.getValue("public_jwk").objectValue()
-                require(jwk.members.keys == setOf("kty", "crv", "x", "y") &&
-                    jwk.text("kty") == "EC" && jwk.text("crv") == "P-256")
                 require(decode(jwk.text("x")).contentEquals(unsigned32(signerPoint.w.affineX)) &&
                     decode(jwk.text("y")).contentEquals(unsigned32(signerPoint.w.affineY)))
                 bootstrapSignerSeen = true
@@ -159,7 +198,24 @@ internal object RunBootstrapJws {
                 projectionSignerSeen = true
             }
         }
-        require(bootstrapSignerSeen && projectionSignerSeen)
+        val expectedCatalogue = if (binding.horizon.executionOverlay == KeySelection.SYNTHETIC_FULL_V1.executionOverlay) {
+            requiredE2eKeyHistoryIds + KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS
+        } else {
+            requiredE2eKeyHistoryIds
+        }
+        require(bootstrapSignerSeen && projectionSignerSeen && seen.keys == expectedCatalogue) {
+            "bootstrap key_history must cover the exact canonical asymmetric static key catalogue"
+        }
+        for ((rootLogicalKeyId, rootRow) in rootRows) {
+            val keyRow = seen[rootLogicalKeyId] ?: error("missing root CA key_history row: $rootLogicalKeyId")
+            require(
+                keyRow.text("key_version_id") == rootRow.text("root_key_version_id") &&
+                    keyRow.text("spki_sha256") == rootRow.text("root_spki_sha256") &&
+                    keyRow.text("certificate_der_sha256") == rootRow.text("root_der_sha256") &&
+                    keyRow.text("valid_from") == rootRow.text("valid_from") &&
+                    keyRow.text("valid_until") == rootRow.text("valid_until"),
+            ) { "trust root $rootLogicalKeyId does not match its key_history row" }
+        }
         val genesis = body.members.getValue("initial_monotonic_chain_genesis_digests").objectValue()
         require(genesis.members.keys == expectedGenesisFields)
         require(genesis.members.mapValues { it.value.stringValue() } == binding.sequenceZeroDigests)

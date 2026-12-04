@@ -176,6 +176,8 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
         terminalRequestBinding: ByteArray? = null,
         plannedTeardown: Instant? = null,
         now: Instant = Instant.now(),
+        terminalRequestBindingDigest: String? = null,
+        firstAttemptAt: Instant? = null,
     ) {
         update { rows ->
             pruneExpiredReceipts(rows, now)
@@ -188,10 +190,13 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
                 rows[ReservedRow.DELETION.key(LivePidPairActivation.sha256Hex(familyBinding))] = mapOf(DELETIONS to aliases.joinToString(","))
             }
             if (outcome != null) {
+                val anchorInstant = firstAttemptAt ?: now
+                val bindingHash = terminalRequestBindingDigest
+                    ?: LivePidPairActivation.sha256Hex(terminalRequestBinding ?: familyBinding)
                 val receipt = NonEnrolledReceipt(
-                    bindingSha256 = LivePidPairActivation.sha256Hex(terminalRequestBinding ?: familyBinding),
+                    bindingSha256 = bindingHash,
                     outcome = outcome,
-                    expiresAt = NonEnrolledReceipt.boundedExpiry(now, plannedTeardown),
+                    expiresAt = NonEnrolledReceipt.boundedExpiry(anchorInstant, plannedTeardown),
                 )
                 if (!receipt.isExpired(now)) rows[ReservedRow.RECEIPT.key(receipt.bindingSha256)] = receipt.toRow()
             }
@@ -695,8 +700,20 @@ internal class LiveWalletCredentialAuthorization(
         outcome: String? = null,
         terminalRequestBinding: ByteArray? = null,
         plannedTeardown: Instant? = null,
+        terminalRequestBindingDigest: String? = null,
+        firstAttemptAt: Instant? = null,
     ) {
-        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy, terminalRequestBinding, plannedTeardown, clock.instant())
+        pidOAuth.retire(
+            runId = runId,
+            issuanceId = issuanceId,
+            outcome = outcome,
+            destroy = keys::destroy,
+            terminalRequestBinding = terminalRequestBinding,
+            plannedTeardown = plannedTeardown,
+            now = clock.instant(),
+            terminalRequestBindingDigest = terminalRequestBindingDigest,
+            firstAttemptAt = firstAttemptAt,
+        )
     }
 
     fun terminalNonEnrolledReceipts(): List<NonEnrolledReceipt> = pidOAuth.terminalReceipts(clock.instant())
@@ -877,6 +894,7 @@ internal object LiveCredentialWiring {
     fun fullMembership(
         application: Application, keys: LiveCredentialKeys, settings: LiveSettings, transport: LiveTransportPolicy,
         authorization: LiveWalletCredentialAuthorization, roots: () -> List<X509Certificate>,
+        plannedTeardown: Instant? = settings.plannedTeardown,
         storageFor: (String) -> EncryptedWalletStorage = { id ->
             EncryptedWalletStorage.android(application, "live-membership-credentials-$id", "bgow.wallet.membership.credentials.v1")
         },
@@ -890,7 +908,7 @@ internal object LiveCredentialWiring {
         return LiveFullMembershipAuthorization(authorization, keys, server, storageFor(id), roots, openBrowser = { url ->
             application.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
                 .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, runId = settings.runId, statusOrigin = settings.pidStatusOrigin)
+        }, runId = settings.runId, statusOrigin = settings.pidStatusOrigin, plannedTeardown = plannedTeardown)
     }
 
     /**

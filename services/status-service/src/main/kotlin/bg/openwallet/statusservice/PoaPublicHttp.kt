@@ -3,11 +3,13 @@ package bg.openwallet.statusservice
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
+import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.web.reactive.function.server.RequestPredicates.GET
-import org.springframework.web.reactive.function.server.RequestPredicates.POST
+import org.springframework.web.reactive.function.server.RequestPredicates.path
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -48,7 +50,7 @@ private const val POA_RETIREMENT_DRAIN_BARRIER_SECONDS = 120L
 private const val POA_RETIREMENT_BODY_READ_TIMEOUT_SECONDS = 30L
 private const val POA_PUBLIC_PROFILE = "synthetic-proof-of-age-mdoc-v1"
 private const val POA_PUBLIC_BATCH_SIZE = 30
-private val POA_RETIREMENT_HEADERS = setOf(
+private val POA_RETIREMENT_HEADERS = listOf(
     "host", "authorization", "dpop", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
 )
 private val poaRetirementWorkers = Schedulers.newBoundedElastic(16, 16, "poa-retirement")
@@ -92,9 +94,11 @@ internal class PoaStatusListService(
     private val authority: TrustProjectionAuthority,
     private val database: DatabaseClient,
     private val seal: PrivateOperationSeal,
+    private val transactions: TransactionalOperator? = null,
 ) {
     private val publisher = StatusListPublisher(profileId, runId, issuer, listOf(poaSigner), authority, seal)
     private val coordinator = RunPublicationHead(profileId, runId, database)
+    private val random = SecureRandom()
 
     fun publish(uri: String, at: Instant): PublishedStatusList? = publisher.withOpenPublication {
         coordinator.withLock { loadList(uri)?.let { signAndStore(it, uri, at) } }
@@ -104,15 +108,53 @@ internal class PoaStatusListService(
         coordinator.withLock { sources().map { signAndStore(it.list, it.uri, at) } }
     }
 
-    internal fun sources(): List<StatusListSource> {
-        val uris = database.sql(
-            """SELECT list_uri FROM status_list
-               WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'
-               ORDER BY created_at, list_id""",
-        ).bind("run", runId).map { row, _ -> row.get("list_uri", String::class.java)!! }
-            .all().collectList().block().orEmpty()
+    internal fun ensureGenesisList(at: Instant) {
+        val tx = transactions ?: TransactionalOperator.create(R2dbcTransactionManager(database.connectionFactory))
+        tx.execute {
+            database.sql("SELECT pg_advisory_xact_lock(164884126, 201)").map { _, _ -> true }.one().then(
+                database.sql(
+                    "SELECT count(*) AS number FROM status_list WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'",
+                ).bind("run", runId).map { row, _ -> row.get("number", Long::class.javaObjectType)!! }.one(),
+            ).flatMap { count ->
+                if (count > 0L) {
+                    Mono.just(true)
+                } else {
+                    val id = "$runId:poa:1"
+                    val uri = "${issuer.trimEnd('/')}/poa/v1/$runId/list-1"
+                    val decoys = StatusList.create(id, StatusListType.PROOF_OF_AGE_MDOC, random).decoySnapshot().keys.toList()
+                    database.sql(
+                        """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,created_at)
+                           VALUES(:id,:profile,:run,'PROOF_OF_AGE_MDOC',:uri,1,:now)""",
+                    ).bind("id", id).bind("profile", profileId).bind("run", runId)
+                        .bind("uri", uri).bind("now", at).fetch().rowsUpdated().then(
+                            database.sql(
+                                """INSERT INTO status_index_allocation(list_id,status_index,index_state,status_value)
+                                   SELECT :id,index,
+                                     CASE WHEN index IN (:decoys) THEN 'RESERVED_DECOY' ELSE 'UNUSED_ALLOCATABLE' END,
+                                     CASE WHEN index IN (:decoys) THEN 1 ELSE 0 END
+                                   FROM generate_series(0,:last) AS slots(index)""",
+                            ).bind("id", id).bind("decoys", decoys).bind("last", STATUS_ENTRY_COUNT - 1).fetch().rowsUpdated(),
+                        ).thenReturn(true)
+                }
+            }
+        }.single().block()
+    }
+
+    internal fun sources(genesisAt: Instant? = null): List<StatusListSource> {
+        var uris = queryPoaUris()
+        if (uris.isEmpty() && genesisAt != null) {
+            ensureGenesisList(genesisAt)
+            uris = queryPoaUris()
+        }
         return uris.map { uri -> StatusListSource(loadList(uri) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE), uri) }
     }
+
+    private fun queryPoaUris(): List<String> = database.sql(
+        """SELECT list_uri FROM status_list
+           WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'
+           ORDER BY created_at, list_id""",
+    ).bind("run", runId).map { row, _ -> row.get("list_uri", String::class.java)!! }
+        .all().collectList().block().orEmpty()
 
     fun loadFinalTombstone(uri: String): ExactBytes? = database.sql(
         """SELECT exact_compact_jws FROM final_status_publication
@@ -167,9 +209,10 @@ internal class PoaStatusListService(
                     (head.packedSha256 == packedDigest && at.isBefore(issuedAt.plusSeconds(STATUS_TTL_SECONDS))))
             ) return head.published
         }
-        val baseExpiry = at.plusSeconds(STATUS_EXPIRY_SECONDS)
-        val expiry = plannedTeardown?.let { minOf(baseExpiry, it) } ?: baseExpiry
-        if (!expiry.isAfter(at)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        if (plannedTeardown != null && !at.isBefore(plannedTeardown)) {
+            throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        }
+        val expiry = at.plusSeconds(STATUS_EXPIRY_SECONDS)
         val published = publisher.publish(list, uri, at, epoch = null, expiry = expiry)
         val digest = sha256Hex(published.compact.bytes())
         if (!objects.putIfAbsent(digest, published.compact)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
@@ -179,7 +222,7 @@ internal class PoaStatusListService(
 }
 
 internal fun poaPublicRouter(handler: PoaPublicHttp): RouterFunction<ServerResponse> = RouterFunctions.route()
-    .route(POST("/proof-of-age/v1/{run_id}/prior-generation-retirements"), handler::retirePriorGeneration)
+    .route(path("/proof-of-age/v1/{run_id}/prior-generation-retirements"), handler::retirePriorGeneration)
     .route(GET("/poa/v1/{run_id}/list-{number}"), handler::getPoaStatusList)
     .build()
 
@@ -210,7 +253,7 @@ internal class PoaPublicHttp(
     private val listService: PoaStatusListService? = inputs.poaLifecycleSigner?.let { signer ->
         PoaStatusListService(
             inputs.profileId, inputs.runId, inputs.issuer, inputs.plannedTeardown,
-            signer, inputs.authority, database, seal,
+            signer, inputs.authority, database, seal, transactions,
         )
     }
 
@@ -291,12 +334,13 @@ internal class PoaPublicHttp(
                 val bodyCompleted = nanoTime()
                 val requestReceivedAt = inputs.clock.instant()
                 val outcome = Mono.fromCallable {
+                    if (request.method() != HttpMethod.POST) throw WalletRetirementFailure(400, "INVALID_WIRE")
                     val pathRunId = request.pathVariable("run_id")
                     if (pathRunId != inputs.runId) throw WalletRetirementFailure(400, "WRONG_RUN")
                     requireRetirementOpen(requestReceivedAt)
                     val signer = inputs.poaLifecycleSigner ?: throw CoverTransportFailure()
                     if (request.uri().rawQuery != null ||
-                        request.headers().asHttpHeaders().headerNames().any { it.lowercase() !in POA_RETIREMENT_HEADERS }
+                        orderedHeaderNames(request) != POA_RETIREMENT_HEADERS
                     ) throw WalletRetirementFailure(400, "INVALID_WIRE")
                     val contentType = request.headers().header(HttpHeaders.CONTENT_TYPE).singleOrNull()
                     val contentEncoding = request.headers().header(HttpHeaders.CONTENT_ENCODING).singleOrNull()
@@ -353,6 +397,25 @@ internal class PoaPublicHttp(
             .getNativeRequest<reactor.netty.http.server.HttpServerRequest>(request.exchange().request)
         native.withConnection { it.dispose() }
         return Mono.empty()
+    }
+
+    private fun orderedHeaderNames(request: ServerRequest): List<String> {
+        val native = runCatching {
+            org.springframework.http.server.reactive.ServerHttpRequestDecorator
+                .getNativeRequest<Any>(request.exchange().request)
+        }.getOrNull() as? reactor.netty.http.server.HttpServerRequest
+        if (native != null) {
+            val visible = request.headers().asHttpHeaders().headerNames().mapTo(HashSet()) { it.lowercase() }
+            return native.requestHeaders().mapNotNull { entry ->
+                val name = entry.key.lowercase()
+                name.takeIf { it in visible }
+            }
+        }
+        return buildList {
+            request.headers().asHttpHeaders().forEach { name, values ->
+                repeat(values.size) { add(name.lowercase()) }
+            }
+        }
     }
 
     private fun releasePadded(request: ServerRequest, response: Mono<ServerResponse>, startedNanos: Long): Mono<ServerResponse> {

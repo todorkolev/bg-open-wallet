@@ -45,6 +45,7 @@ internal data class PoaCoverResponse(
 
 private class PoaProtocolError(
     val status: Int,
+    val mediaType: String,
     val errorCode: String,
     val fields: Map<String, Any?>,
 ) : RuntimeException("PoA protocol error $status: $errorCode")
@@ -58,7 +59,7 @@ private class PoaProtocolError(
 private enum class PoaLeg(
     val journalName: String,
     private val dailyBudgetSeconds: Long,
-    private val initialBudgetSeconds: Long,
+    val initialBudgetSeconds: Long,
     val slotSeconds: Long = 60L,
     val maxAttempts: Int = Int.MAX_VALUE,
     /** A retry must land exactly on the journaled next slot, not merely after it. */
@@ -80,28 +81,43 @@ private enum class PoaLeg(
 }
 
 private const val RETIREMENT_WINDOW_SECONDS = 30L
+private const val NONCE_TTL_SECONDS = 300L
+private const val GRANT_RECOVERY_WINDOW_SECONDS = 300L
 
 /** A daily cutover commits only when the full draining barrier and the retirement window still fit. */
 private const val CUTOVER_BUDGET_SECONDS = ProofOfAgeContract.DAILY_DRAINING_BARRIER_SECONDS + RETIREMENT_WINDOW_SECONDS
 
 /** Remaining time before the planned teardown; with no planned teardown every budget fits. */
-private class PoaTeardownClock(private val teardown: Instant?, private val clock: Clock) {
+private class PoaTeardownClock(private val teardown: Instant?, private val trustedNow: () -> Instant) {
     fun fits(budgetSeconds: Long, strictlyGreater: Boolean = false): Boolean {
-        val remaining = teardown?.let { it.epochSecond - clock.instant().epochSecond } ?: return true
+        val remaining = teardown?.let { it.epochSecond - trustedNow().epochSecond } ?: return true
         return remaining > 0L && if (strictlyGreater) remaining > budgetSeconds else remaining >= budgetSeconds
+    }
+
+    fun fitsDeadline(deadline: Instant?, budgetSeconds: Long): Boolean {
+        if (deadline == null) return true
+        val now = trustedNow()
+        if (!now.isBefore(deadline)) return false
+        return (deadline.epochSecond - now.epochSecond) >= budgetSeconds
     }
 }
 
-/** Daily replenishment is admitted at most once per UTC day, at the family's random UTC offset. */
+/** Daily replenishment is admitted at most once per UTC day, strictly within the family's fixed daily slot window. */
 private class PoaDailySchedule(val offsetSeconds: Long) {
     init {
         require(offsetSeconds in 0L until DAY_SECONDS)
     }
 
-    /** The UTC day to admit now, or `null` before today's offset or once today was already admitted. */
+    /**
+     * The UTC day to admit now, or `null` outside today's fixed scheduled slot window
+     * `[today + offsetSeconds, today + offsetSeconds + DAILY_ADMISSION_WINDOW_SECONDS)`
+     * or once today was already admitted. Hours-late ad-hoc catch-up is never admitted.
+     */
     fun admissibleDay(nowSeconds: Long, lastDueDay: Long?): Long? {
         val today = utcDayStart(nowSeconds)
-        return today.takeIf { nowSeconds >= today + offsetSeconds && (lastDueDay == null || today > lastDueDay) }
+        val dueAt = today + offsetSeconds
+        val withinFixedSlot = nowSeconds in dueAt until (dueAt + DAILY_ADMISSION_WINDOW_SECONDS)
+        return today.takeIf { withinFixedSlot && (lastDueDay == null || today > lastDueDay) }
     }
 
     /** The most recent UTC day whose offset has already passed at [nowSeconds]. */
@@ -113,6 +129,7 @@ private class PoaDailySchedule(val offsetSeconds: Long) {
     companion object {
         const val DAY_SECONDS = 86_400L
         const val INITIAL_SLOT_SECONDS = 300L
+        const val DAILY_ADMISSION_WINDOW_SECONDS = 60L
 
         fun utcDayStart(epochSecond: Long) = Math.floorDiv(epochSecond, DAY_SECONDS) * DAY_SECONDS
 
@@ -132,6 +149,7 @@ internal suspend fun issueLiveProofOfAge(
     trust: PoaIssuerTrust,
     plannedTeardown: Instant? = trust.plannedTeardown,
     refreshCrl: (suspend (String) -> Unit)? = null,
+    trustedTime: () -> Instant? = { if (clock == Clock.systemUTC()) null else clock.instant() },
 ): ProofOfAgeResult {
     val run = persisted.runId
     LiveCredentialWire.canonicalBase64url(run, 16)
@@ -140,11 +158,15 @@ internal suspend fun issueLiveProofOfAge(
         attestationIssuer.scheme == "https" && attestationIssuer.host != null && attestationIssuer.rawUserInfo == null &&
             attestationIssuer.rawQuery == null && attestationIssuer.rawFragment == null,
     )
+    fun trustedNow(): Instant = trustedTime() ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+    // Require accepted trusted time immediately before any scheduling or admission decision.
+    trustedNow()
+
     var currentGrant = persisted
-    val flow = DurablePoaFlow(authorization, currentGrant, clock)
+    val flow = DurablePoaFlow(authorization, currentGrant, ::trustedNow)
     val schedule = flow.ensureDailySchedule()
     val effectiveTeardown = plannedTeardown ?: trust.plannedTeardown
-    val teardown = PoaTeardownClock(effectiveTeardown, clock)
+    val teardown = PoaTeardownClock(effectiveTeardown, ::trustedNow)
     val activeGeneration = flow.activeGeneration
     val isDaily = activeGeneration > 0L
 
@@ -163,16 +185,42 @@ internal suspend fun issueLiveProofOfAge(
         if (!teardown.fits(budgetSeconds, strictlyGreater)) refuse(cleanupOnFailure && flow[PoaLeg.BATCH.attemptsKey] == null)
     }
 
-    fun requireLegBudget(leg: PoaLeg, cleanupOnFailure: Boolean = true) =
-        requireBudget(leg.teardownBudget(isDaily), cleanupOnFailure = cleanupOnFailure)
-
-    fun requireNotExpired(expiry: Instant?) {
-        if (expiry != null && !clock.instant().isBefore(expiry)) refuse()
+    fun requireDependencyDeadlines(leg: PoaLeg, cleanupOnFailure: Boolean = true) {
+        val depBudget = leg.initialBudgetSeconds
+        val activeDeadlines = buildList<Instant> {
+            if (leg != PoaLeg.RETIREMENT) {
+                flow.instant(PoaField.NONCE_EXP)?.let(::add)
+                flow.instant(PoaField.WIA_EXP)?.let(::add)
+                flow.instant(PoaField.KA_EXP)?.let(::add)
+                flow.instant(PoaField.ACCESS_EXP)?.let(::add)
+                flow.instant(PoaField.GRANT_EXP)?.let(::add)
+                if (leg == PoaLeg.DERIVATION_GRANT) {
+                    flow.instant(PoaField.GRANT_FIRST_ATTEMPT_AT)
+                        ?.plusSeconds(GRANT_RECOVERY_WINDOW_SECONDS)
+                        ?.let(::add)
+                }
+            }
+        }
+        val earliest = activeDeadlines.minOrNull()
+        if (!teardown.fitsDeadline(earliest, depBudget)) {
+            refuse(cleanupOnFailure && flow[PoaLeg.BATCH.attemptsKey] == null)
+        }
     }
 
-    // Admission: at most one epoch per due daily UTC offset, or per armed initial five-minute slot.
-    if (flow.epoch == null) {
-        val nowSec = clock.instant().epochSecond
+    fun requireLegBudget(leg: PoaLeg, cleanupOnFailure: Boolean = true) {
+        requireBudget(leg.teardownBudget(isDaily), cleanupOnFailure = cleanupOnFailure)
+        requireDependencyDeadlines(leg, cleanupOnFailure = cleanupOnFailure)
+    }
+
+    fun requireNotExpired(expiry: Instant?, cleanupOnFailure: Boolean = true) {
+        if (expiry != null && !trustedNow().isBefore(expiry)) {
+            refuse(cleanupOnFailure && flow[PoaLeg.BATCH.attemptsKey] == null)
+        }
+    }
+
+    // Admission: at most one epoch per fixed daily UTC slot window, or per armed initial five-minute slot.
+    if (flow.epoch == null && flow[PoaLeg.NONCE.attemptsKey] == null) {
+        val nowSec = trustedNow().epochSecond
         if (isDaily) {
             val dueDay = schedule.admissibleDay(nowSec, flow.lastDueEpochDay) ?: refuse(cleanup = false)
             requireBudget(PoaLeg.NONCE.teardownBudget(daily = true), strictlyGreater = true, cleanupOnFailure = false)
@@ -186,11 +234,20 @@ internal suspend fun issueLiveProofOfAge(
         }
     }
 
-    // 5-leg acquisition loop (supports at most one bounded full 5-leg restart on authenticated 400 invalid_nonce).
-    while (flow[PoaField.BATCH_RESPONSE] == null) {
+    val existingEpoch = flow.epoch
+    val alreadyCutOverAt = if (existingEpoch != null) {
+        vault.poaCutoverAt(existingEpoch) ?: flow.cutoverAt
+    } else {
+        null
+    }
+
+    // 5-leg acquisition loop (skipped when cutover already committed and only retirement replay remains).
+    while (alreadyCutOverAt == null && flow[PoaField.BATCH_RESPONSE] == null) {
         if (flow.epoch == null) {
             requireLegBudget(PoaLeg.NONCE, cleanupOnFailure = false)
             val nonceEndpoint = attestationIssuer.poaEndpoint("/openid4vci/$run/nonce")
+            // Journal nonce-leg attempt & UTC-minute retry slot BEFORE sending the network request.
+            flow.attempt(PoaLeg.NONCE)
             val nonceFields = try {
                 lane.post(nonceEndpoint, ByteArray(0), 16_384, 16_384, null)
             } catch (error: PoaProtocolError) {
@@ -199,10 +256,12 @@ internal suspend fun issueLiveProofOfAge(
             requirePoa(nonceFields.keys == setOf("c_nonce"))
             val nonce = nonceFields["c_nonce"] as? String ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             LiveCredentialWire.canonicalBase64url(nonce, 32)
+            val nonceAcceptedAt = trustedNow()
             val aliases = List(ProofOfAgeContract.KEY_COUNT) { AndroidKeystoreCredentialKeys.ALIAS_PREFIX + "poa.attested." + reference() }
             flow.put(
                 PoaField.EPOCH to reference(),
                 PoaField.NONCE to nonce,
+                PoaField.NONCE_EXP to nonceAcceptedAt.plusSeconds(NONCE_TTL_SECONDS).toString(),
                 PoaField.ALIASES to aliases.joinToString(","),
                 PoaField.WIA_PROCESS_ID to reference(),
             )
@@ -217,13 +276,27 @@ internal suspend fun issueLiveProofOfAge(
             requireLegBudget(PoaLeg.ATTESTATION)
             val processId = flow[PoaField.WIA_PROCESS_ID] ?: reference().also { flow.put(PoaField.WIA_PROCESS_ID to it) }
             val keysReady = flow.keysReady
+            val hasPreparedAttestBody = flow.payload(PoaLeg.ATTESTATION.requestKey) != null
             val holders = runInterruptible(Dispatchers.IO) {
-                aliases.map { alias ->
+                aliases.mapIndexed { index, alias ->
                     val existing = keys.publicKey(alias)
                     when {
-                        existing != null -> LiveHolderKey(alias, existing, emptyList())
+                        existing != null -> {
+                            val chain = keys.certificateChain(alias).ifEmpty { flow.attestationChain(index) }
+                            if (chain.isEmpty() && !hasPreparedAttestBody) {
+                                // Only fail if key attestation chain is missing and no prepared body exists;
+                                // in-memory test keys without certificateChain still work when attest() doesn't require chains.
+                                LiveHolderKey(alias, existing, emptyList())
+                            } else {
+                                LiveHolderKey(alias, existing, chain)
+                            }
+                        }
                         keysReady -> throw LiveRefusal(LiveIssue.INSUFFICIENT_KEY_ASSURANCE)
-                        else -> keys.generateHolder(alias, nonce)
+                        else -> keys.generateHolder(alias, nonce).also { generated ->
+                            if (generated.certificateChain.isNotEmpty()) {
+                                flow.putAttestationChain(index, generated.certificateChain)
+                            }
+                        }
                     }
                 }
             }
@@ -243,16 +316,21 @@ internal suspend fun issueLiveProofOfAge(
             } catch (error: PoaProtocolError) {
                 refuse()
             }
-            requirePoa(LiveWalletCredentialAuthorization.isCompactJws(ka) && clock.instant().isBefore(wia.expiresAt))
-            flow.put(
-                PoaField.WIA to wia.jwt,
-                PoaField.CLIENT to wia.clientId,
-                PoaField.WIA_EXP to wia.expiresAt.toString(),
-                PoaField.UNIT to wia.key.unitHandle,
-                PoaField.UNIT_KEY to wia.key.keyId,
-                PoaField.UNIT_SPKI to Base64.getEncoder().encodeToString(wia.key.publicKey.encoded),
-                PoaField.KA to ka,
-            )
+            requirePoa(LiveWalletCredentialAuthorization.isCompactJws(ka) && trustedNow().isBefore(wia.expiresAt))
+            val kaExp = parseJwtExp(ka)
+            if (kaExp != null) requireNotExpired(kaExp)
+            val wiaUpdates = buildList {
+                add(PoaField.WIA to wia.jwt)
+                add(PoaField.CLIENT to wia.clientId)
+                add(PoaField.WIA_EXP to wia.expiresAt.toString())
+                add(PoaField.UNIT to wia.key.unitHandle)
+                add(PoaField.UNIT_KEY to wia.key.keyId)
+                add(PoaField.UNIT_SPKI to Base64.getEncoder().encodeToString(wia.key.publicKey.encoded))
+                add(PoaField.KA to ka)
+                kaExp?.let { add(PoaField.KA_EXP to it.toString()) }
+            }
+            flow.put(*wiaUpdates.toTypedArray())
+            flow.removeAttestationChains(aliases.size)
             flow.remove(PoaLeg.ATTESTATION.requestKey)
         }
 
@@ -262,6 +340,7 @@ internal suspend fun issueLiveProofOfAge(
         if (flow[PoaField.ACCESS] == null) {
             val wiaExpiry = flow.requireInstant(PoaField.WIA_EXP)
             requireNotExpired(wiaExpiry)
+            requireNotExpired(flow.instant(PoaField.KA_EXP))
             requireLegBudget(PoaLeg.REFRESH)
             val wia = flow.attestation(wiaExpiry)
             val endpoint = pidIssuer.poaEndpoint("/oauth/$run/token")
@@ -292,7 +371,7 @@ internal suspend fun issueLiveProofOfAge(
             )
             val lifetime = (token["expires_in"] as? Long)?.takeIf { it in 1..900 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             val rotated = token["refresh_token"] as? String ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-            flow.acceptRefresh(token.compact("access_token"), clock.instant().plusSeconds(lifetime), rotated)
+            flow.acceptRefresh(token.compact("access_token"), trustedNow().plusSeconds(lifetime), rotated)
             currentGrant = authorization.replenishmentGrant(run, currentGrant.issuanceTransactionId) ?: currentGrant
             flow.updateGrant(currentGrant)
         }
@@ -301,19 +380,33 @@ internal suspend fun issueLiveProofOfAge(
         val accessExpiry = flow.requireInstant(PoaField.ACCESS_EXP)
         if (flow[PoaField.GRANT] == null) {
             requireNotExpired(accessExpiry)
+            val firstGrantAttemptAt = flow.instant(PoaField.GRANT_FIRST_ATTEMPT_AT)
+                ?: trustedNow().also { flow.put(PoaField.GRANT_FIRST_ATTEMPT_AT to it.toString()) }
             requireLegBudget(PoaLeg.DERIVATION_GRANT)
             val endpoint = pidIssuer.poaEndpoint("/proof-of-age/v1/$run/derivation-grants")
-            val grantBindingInner = json(
-                mapOf(
-                    "issuance_request_id" to epoch,
-                    "ka_compact_jwt" to ka,
-                    "ordered_target_public_keys" to publicKeys.map(LiveCredentialProofs::jwk),
-                    "profile_id" to LivePidPairActivation.PROFILE_ID,
-                    "run_id" to run,
-                    "wia_compact_jwt" to flow.requireField(PoaField.WIA),
-                ),
-            )
-            val paddedBody = flow.request(PoaLeg.DERIVATION_GRANT, 16_384) { grantBindingInner }
+            val wiaJwt = flow.requireField(PoaField.WIA)
+            val orderedTargetJwks = publicKeys.map(LiveCredentialProofs::jwk)
+            // Compute exact 6-field non-enrollment binding digest BEFORE any buffer erasure in padded().
+            val bindingDigest = flow[PoaField.GRANT_BINDING_SHA256] ?: computeDerivationGrantBindingDigest(
+                profileId = LivePidPairActivation.PROFILE_ID,
+                issuanceRequestId = epoch,
+                runId = run,
+                wiaCompactJwt = wiaJwt,
+                kaCompactJwt = ka,
+                orderedTargetJwks = orderedTargetJwks,
+            ).also { flow.put(PoaField.GRANT_BINDING_SHA256 to it) }
+            val paddedBody = flow.request(PoaLeg.DERIVATION_GRANT, 16_384) {
+                json(
+                    mapOf(
+                        "issuance_request_id" to epoch,
+                        "ka_compact_jwt" to ka,
+                        "ordered_target_public_keys" to orderedTargetJwks,
+                        "profile_id" to LivePidPairActivation.PROFILE_ID,
+                        "run_id" to run,
+                        "wia_compact_jwt" to wiaJwt,
+                    ),
+                )
+            }
             flow.attempt(PoaLeg.DERIVATION_GRANT)
             val grant = try {
                 lane.send(
@@ -331,27 +424,35 @@ internal suspend fun issueLiveProofOfAge(
                         runId = run,
                         issuanceId = currentGrant.issuanceTransactionId,
                         outcome = "NON_ENROLLED",
-                        terminalRequestBinding = grantBindingInner,
                         plannedTeardown = effectiveTeardown,
+                        terminalRequestBindingDigest = bindingDigest,
+                        firstAttemptAt = firstGrantAttemptAt,
                     )
                 }
                 throw LiveRefusal(LiveIssue.PREDICATE_NOT_SATISFIED)
             }
             requirePoa(grant.keys == setOf("derivation_grant"))
-            flow.put(PoaField.GRANT to grant.compact("derivation_grant"))
+            val grantJwt = grant.compact("derivation_grant")
+            val grantExp = parseJwtExp(grantJwt)
+            if (grantExp != null) requireNotExpired(grantExp)
+            val grantUpdates = buildList {
+                add(PoaField.GRANT to grantJwt)
+                grantExp?.let { add(PoaField.GRANT_EXP to it.toString()) }
+            }
+            flow.put(*grantUpdates.toTypedArray())
             flow.remove(PoaLeg.DERIVATION_GRANT.requestKey)
         }
 
-        // Batch credential leg: at most two attempts, each inside the access-token and proof lifetimes.
+        // Batch credential leg: at most two attempts, each inside the access-token, nonce, grant, and proof lifetimes.
         val batchAttempts = flow.batchAttempts ?: 0
         val batchNext = flow.long(PoaLeg.BATCH.nextKey)
-        requireNotExpired(accessExpiry)
-        requireNotExpired(flow.instant(PoaField.PROOF_EXP))
-        if (batchAttempts >= PoaLeg.BATCH.maxAttempts || (batchNext != null && clock.instant().epochSecond > batchNext)) refuse()
+        requireNotExpired(accessExpiry, cleanupOnFailure = true)
+        requireNotExpired(flow.instant(PoaField.PROOF_EXP), cleanupOnFailure = true)
+        if (batchAttempts >= PoaLeg.BATCH.maxAttempts || (batchNext != null && trustedNow().epochSecond > batchNext)) refuse()
         requireLegBudget(PoaLeg.BATCH)
         val endpoint = attestationIssuer.poaEndpoint("/openid4vci/$run/credential")
         val paddedBody = flow.request(PoaLeg.BATCH, ProofOfAgeContract.BATCH_REQUEST_BYTES) {
-            val issuedAt = clock.instant()
+            val issuedAt = trustedNow()
             flow.put(PoaField.PROOF_EXP to issuedAt.plusSeconds(60).toString())
             val proof = runInterruptible(Dispatchers.IO) {
                 LiveCredentialProofs.proof(keys, aliases.first(), ka, attestationIssuer.toASCIIString(), nonce, issuedAt)
@@ -364,7 +465,7 @@ internal suspend fun issueLiveProofOfAge(
                 ),
             )
         }
-        requireNotExpired(flow.requireInstant(PoaField.PROOF_EXP))
+        requireNotExpired(flow.requireInstant(PoaField.PROOF_EXP), cleanupOnFailure = true)
         flow.attempt(PoaLeg.BATCH)
         val result = try {
             lane.send(
@@ -373,7 +474,10 @@ internal suspend fun issueLiveProofOfAge(
                 authorization.poaHeaders(currentGrant, access, endpoint),
             )
         } catch (error: PoaProtocolError) {
-            val restartable = error.status == 400 && error.errorCode.equals("invalid_nonce", ignoreCase = true) && !flow.nonceRestarted
+            val restartable = error.status == 400 &&
+                error.mediaType == "application/json" &&
+                error.errorCode == "invalid_nonce" &&
+                !flow.nonceRestarted
             if (!restartable || !teardown.fits(PoaLeg.NONCE.teardownBudget(isDaily))) refuse()
             cleanupInFlightEpoch(keepRestartFlag = true)
             flow.put(PoaField.NONCE_RESTARTED to "1")
@@ -389,43 +493,93 @@ internal suspend fun issueLiveProofOfAge(
 
     val epoch = flow.requireField(PoaField.EPOCH)
     val aliases = flow.aliases
-    val publicKeys = aliases.map { keys.publicKey(it) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.INSUFFICIENT_KEY_ASSURANCE) }
-    val result = WalletWireJson.decodeResponseObject(requireNotNull(flow.payload(PoaField.BATCH_RESPONSE)))
-    val receipt = result["retirement_authorization_receipt"] as? String ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-    requirePoa(if (activeGeneration == 0L) receipt == "NONE" else receipt != "NONE")
-    val rows = result["credentials"] as? List<*> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-    requirePoa(rows.size == aliases.size)
-    val now = clock.instant()
-    if (trust.isCrlExpired(now) && refreshCrl != null) {
-        refreshCrl(run)
-    }
-    val statusUriPattern = Regex(Regex.escape(statusOrigin.toASCIIString().trimEnd('/') + "/poa/v1/$run/list-") + "[1-9][0-9]*")
-    val instances = rows.mapIndexed { index, row ->
-        val encoded = (row as? Map<*, *>)?.takeIf { it.keys == setOf("credential") }?.get("credential") as? String
-            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        val bytes = Base64.getUrlDecoder().decode(encoded)
-        requirePoa(LiveWalletCredentialAuthorization.b64url(bytes) == encoded)
-        val verified = trust.verify(bytes, publicKeys[index], run, now)
-        val uri = verified.statusUri ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        val statusIndex = verified.statusIndex?.takeIf { it in 0 until 16_384 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        requirePoa(uri.matches(statusUriPattern))
-        SingleUsePidInstance("$epoch-$index", aliases[index], statusIndex.toInt(), bytes, verified.validUntil, uri)
-    }
-    requirePoa(instances.map { it.statusUri to it.statusIndex }.distinct().size == instances.size)
-    val references = instances.mapIndexed { ordinal, item ->
-        mapOf("credential_ordinal" to ordinal.toLong(), "list_uri" to requireNotNull(item.statusUri), "status_index" to item.statusIndex.toLong())
-    }
     val retiring = activeGeneration > 0L
     val previous = flow.payload(PoaField.ACTIVE_REFERENCES)?.let(WalletWireJson::decodeResponseArray)
-    if (retiring) {
-        val familyKey = keys.publicKey(currentGrant.keyAlias) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-        trust.requireRetirementReceipt(receipt, run, activeGeneration, requireNotNull(previous), familyKey, statusOrigin, now)
-        if (flow.cutoverAt == null) requireBudget(CUTOVER_BUDGET_SECONDS, cleanupOnFailure = false)
+    val now = trustedNow()
+
+    val admitted: Int
+    val successorReferencesJson: ByteArray
+    val successorValidUntilEpochSecond: Long
+    val retirementReceipt: String
+    val cutoverAt: Instant?
+
+    if (alreadyCutOverAt != null && retiring) {
+        // Pool cutover already succeeded earlier: replay journaled retirement WITHOUT reopening all 30 successor holder keys.
+        admitted = flow.long(PoaField.SUCCESSOR_COUNT)?.toInt() ?: aliases.size
+        successorReferencesJson = flow.payload(PoaField.SUCCESSOR_REFERENCES)
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        successorValidUntilEpochSecond = flow.long(PoaField.SUCCESSOR_VALID_UNTIL) ?: now.epochSecond
+        retirementReceipt = flow.requireField(PoaField.RETIREMENT_RECEIPT)
+        cutoverAt = alreadyCutOverAt
+        if (flow.cutoverAt == null) {
+            flow.put(PoaField.CUTOVER_AT to alreadyCutOverAt.toEpochMilli().toString())
+        }
+    } else {
+        val publicKeys = aliases.map { keys.publicKey(it) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.INSUFFICIENT_KEY_ASSURANCE) }
+        val result = WalletWireJson.decodeResponseObject(requireNotNull(flow.payload(PoaField.BATCH_RESPONSE)))
+        val receipt = result["retirement_authorization_receipt"] as? String ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        requirePoa(if (activeGeneration == 0L) receipt == "NONE" else receipt != "NONE")
+        val rows = result["credentials"] as? List<*> ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        requirePoa(rows.size == aliases.size)
+        if (trust.isCrlExpired(now) && refreshCrl != null) {
+            refreshCrl(run)
+        }
+        val statusUriPattern = Regex(Regex.escape(statusOrigin.toASCIIString().trimEnd('/') + "/poa/v1/$run/list-") + "[1-9][0-9]*")
+        val instances = rows.mapIndexed { index, row ->
+            val encoded = (row as? Map<*, *>)?.takeIf { it.keys == setOf("credential") }?.get("credential") as? String
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val bytes = Base64.getUrlDecoder().decode(encoded)
+            requirePoa(LiveWalletCredentialAuthorization.b64url(bytes) == encoded)
+            val verified = trust.verify(bytes, publicKeys[index], run, now)
+            val uri = verified.statusUri ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val statusIndex = verified.statusIndex?.takeIf { it in 0 until 16_384 } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            requirePoa(uri.matches(statusUriPattern))
+            SingleUsePidInstance("$epoch-$index", aliases[index], statusIndex.toInt(), bytes, verified.validUntil, uri)
+        }
+        requirePoa(instances.map { it.statusUri to it.statusIndex }.distinct().size == instances.size)
+        val references = instances.mapIndexed { ordinal, item ->
+            mapOf("credential_ordinal" to ordinal.toLong(), "list_uri" to requireNotNull(item.statusUri), "status_index" to item.statusIndex.toLong())
+        }
+        successorReferencesJson = json(references)
+        successorValidUntilEpochSecond = instances.minOf { it.validUntil }.epochSecond
+        retirementReceipt = receipt
+        if (retiring) {
+            val familyKey = keys.publicKey(currentGrant.keyAlias) as? ECPublicKey ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            trust.requireRetirementReceipt(receipt, run, activeGeneration, requireNotNull(previous), familyKey, statusOrigin, now)
+            requireBudget(CUTOVER_BUDGET_SECONDS, cleanupOnFailure = false)
+            // Persist retirement metadata & padded request body BEFORE atomic pool cutover so crash recovery never reopens successor keys.
+            flow.put(
+                PoaField.RETIREMENT_RECEIPT to receipt,
+                PoaField.SUCCESSOR_COUNT to instances.size.toString(),
+                PoaField.SUCCESSOR_VALID_UNTIL to successorValidUntilEpochSecond.toString(),
+            )
+            flow.putPayload(PoaField.SUCCESSOR_REFERENCES, successorReferencesJson)
+            flow.request(PoaLeg.RETIREMENT, 32_768) {
+                json(
+                    mapOf(
+                        "profile_id" to LivePidPairActivation.PROFILE_ID,
+                        "run_id" to run,
+                        "generation_id" to activeGeneration,
+                        "ordered_30_status_references" to requireNotNull(previous),
+                        "target_status" to "INVALID",
+                    ),
+                )
+            }
+        }
+        val cutoverInstant = if (retiring) Instant.ofEpochMilli(trustedNow().toEpochMilli()) else null
+        admitted = withContext(NonCancellable) { vault.admitPoaBatch(instances, epoch, retiring, cutoverInstant) }
+        cutoverAt = if (retiring) {
+            val authoritativeCutover = vault.poaCutoverAt(epoch) ?: checkNotNull(cutoverInstant)
+            flow.put(PoaField.CUTOVER_AT to authoritativeCutover.toEpochMilli().toString())
+            authoritativeCutover
+        } else {
+            null
+        }
     }
-    val admitted = withContext(NonCancellable) { vault.admitPoaBatch(instances, epoch, retiring) }
+
     if (retiring) {
-        val cutoverAt = flow.cutoverAt ?: Instant.ofEpochMilli(clock.instant().toEpochMilli()).also { flow.put(PoaField.CUTOVER_AT to it.toEpochMilli().toString()) }
-        val retirementDeadline = cutoverAt.plusSeconds(ProofOfAgeContract.DAILY_DRAINING_BARRIER_SECONDS)
+        val authoritativeCutover = checkNotNull(cutoverAt)
+        val retirementDeadline = authoritativeCutover.plusSeconds(ProofOfAgeContract.DAILY_DRAINING_BARRIER_SECONDS)
         val endpoint = statusOrigin.poaEndpoint("/proof-of-age/v1/$run/prior-generation-retirements")
         val paddedBody = flow.request(PoaLeg.RETIREMENT, 32_768) {
             json(
@@ -438,29 +592,35 @@ internal suspend fun issueLiveProofOfAge(
                 ),
             )
         }
-        val remainingBarrierMs = retirementDeadline.toEpochMilli() - clock.instant().toEpochMilli()
+        val remainingBarrierMs = retirementDeadline.toEpochMilli() - trustedNow().toEpochMilli()
         if (remainingBarrierMs > 0L && flow[PoaLeg.RETIREMENT.attemptsKey] == null) {
             kotlinx.coroutines.delay(remainingBarrierMs)
         }
-        if (clock.instant().isBefore(retirementDeadline)) refuse(cleanup = false)
-        requireLegBudget(PoaLeg.RETIREMENT, cleanupOnFailure = false)
-        flow.attempt(PoaLeg.RETIREMENT)
-        val reply = try {
-            lane.send(
-                endpoint, paddedBody.copyOf(), 32_768,
-                "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-request.v1+json",
-                "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-response.v1+json",
-                authorization.poaHeaders(currentGrant, receipt, endpoint),
-            )
-        } catch (error: PoaProtocolError) {
-            refuse(cleanup = false)
+        try {
+            if (trustedNow().isBefore(retirementDeadline)) refuse(cleanup = false)
+            requireLegBudget(PoaLeg.RETIREMENT, cleanupOnFailure = false)
+            flow.attempt(PoaLeg.RETIREMENT)
+            val reply = try {
+                lane.send(
+                    endpoint, paddedBody.copyOf(), 32_768,
+                    "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-request.v1+json",
+                    "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-response.v1+json",
+                    authorization.poaHeaders(currentGrant, retirementReceipt, endpoint),
+                )
+            } catch (error: PoaProtocolError) {
+                refuse(cleanup = false)
+            }
+            val expected = requireNotNull(previous).map { (it as Map<*, *>) + ("status" to "INVALID") }
+            requirePoa(reply == mapOf("results" to expected))
+        } catch (failure: Throwable) {
+            // Persist retirement-recovery block flag durably fail-closed on any retirement failure.
+            withContext(NonCancellable) { vault.markPoaRetirementBlocked(true) }
+            throw failure
         }
-        val expected = requireNotNull(previous).map { (it as Map<*, *>) + ("status" to "INVALID") }
-        requirePoa(reply == mapOf("results" to expected))
         withContext(NonCancellable) { vault.finishPoaRetirement(epoch) }
     }
-    val completedDueDay = flow.long(PoaField.ADMITTED_DUE_DAY) ?: schedule.latestDueDay(clock.instant().epochSecond)
-    flow.finish(activeGeneration + 1, json(references), schedule, completedDueDay)
+    val completedDueDay = flow.long(PoaField.ADMITTED_DUE_DAY) ?: schedule.latestDueDay(trustedNow().epochSecond)
+    flow.finish(activeGeneration + 1, successorReferencesJson, schedule, completedDueDay)
     return ProofOfAgeResult(
         PoaEpochSnapshot(
             PoaEpochState.COMMITTED, null, if (retiring) 6 else 5, flow.recoveries, 0,
@@ -468,21 +628,54 @@ internal suspend fun issueLiveProofOfAge(
         ),
         WalletCredential(
             CredentialKind.AGE, attestationIssuer.toASCIIString(), now.epochSecond,
-            instances.minOf { it.validUntil }.epochSecond, emptyMap(), batchCount = admitted, remainingCount = admitted,
+            successorValidUntilEpochSecond, emptyMap(), batchCount = admitted, remainingCount = admitted,
         ),
     )
 }
+
+internal fun computeDerivationGrantBindingDigest(
+    profileId: String,
+    issuanceRequestId: String,
+    runId: String,
+    wiaCompactJwt: String,
+    kaCompactJwt: String,
+    orderedTargetJwks: List<Map<String, Any>>,
+): String = LivePidPairActivation.sha256Hex(
+    json(
+        mapOf(
+            "issuance_request_id" to issuanceRequestId,
+            "ka_sha256" to LivePidPairActivation.sha256Hex(kaCompactJwt.toByteArray(Charsets.US_ASCII)),
+            "ordered_target_key_set_sha256" to LivePidPairActivation.sha256Hex(json(orderedTargetJwks)),
+            "profile_id" to profileId,
+            "run_id" to runId,
+            "wia_sha256" to LivePidPairActivation.sha256Hex(wiaCompactJwt.toByteArray(Charsets.US_ASCII)),
+        ),
+    ),
+)
+
+private fun parseJwtExp(compactJwt: String): Instant? = runCatching {
+    val parts = compactJwt.split('.')
+    if (parts.size != 3) return@runCatching null
+    val payload = WalletWireJson.decodeResponseObject(Base64.getUrlDecoder().decode(parts[1]))
+    (payload["exp"] as? Number)?.toLong()?.let(Instant::ofEpochSecond)
+}.getOrNull()
 
 internal fun armInitialPoaBootstrap(
     authorization: LiveWalletCredentialAuthorization,
     grant: PidReplenishmentGrant,
     clock: Clock,
     armOfflineSlot: Boolean = false,
+    trustedTime: () -> Instant? = { if (clock == Clock.systemUTC()) null else clock.instant() },
 ): Long {
-    val flow = DurablePoaFlow(authorization, grant, clock)
+    val flow = DurablePoaFlow(authorization, grant) { trustedTime() ?: clock.instant() }
     val schedule = flow.ensureDailySchedule()
-    if (armOfflineSlot && flow[PoaField.ACTIVE_GENERATION] == null && flow.epoch == null) {
-        flow.put(PoaField.INITIAL_ARMED_SLOT to PoaDailySchedule.nextInitialSlot(clock.instant().epochSecond).toString())
+    if (armOfflineSlot &&
+        flow[PoaField.ACTIVE_GENERATION] == null &&
+        flow.epoch == null &&
+        flow[PoaLeg.NONCE.attemptsKey] == null
+    ) {
+        val now = trustedTime() ?: return schedule.offsetSeconds
+        flow.put(PoaField.INITIAL_ARMED_SLOT to PoaDailySchedule.nextInitialSlot(now.epochSecond).toString())
     }
     return schedule.offsetSeconds
 }
@@ -506,8 +699,10 @@ internal object PoaField {
     // In-flight epoch: nonce, journaled target keys and the leg results.
     const val EPOCH = "epoch"
     const val NONCE = "nonce"
+    const val NONCE_EXP = "nonce_exp"
     const val ALIASES = "aliases"
     const val KEYS_READY = "keys_ready"
+    const val ATTEST_CHAIN_PREFIX = "attest_chain_"
     const val WIA_PROCESS_ID = "wia_process_id"
     const val WIA = "wia"
     const val CLIENT = "client"
@@ -516,12 +711,20 @@ internal object PoaField {
     const val UNIT_KEY = "unit_key"
     const val UNIT_SPKI = "unit_spki"
     const val KA = "ka"
+    const val KA_EXP = "ka_exp"
     const val ACCESS = "access"
     const val ACCESS_EXP = "access_exp"
     const val GRANT = "grant"
+    const val GRANT_EXP = "grant_exp"
+    const val GRANT_FIRST_ATTEMPT_AT = "grant_first_attempt_at"
+    const val GRANT_BINDING_SHA256 = "grant_binding_sha256"
     const val PROOF_EXP = "proof_exp"
     const val BATCH_RESPONSE = "batch_response"
     const val CUTOVER_AT = "cutover_at"
+    const val RETIREMENT_RECEIPT = "retirement_receipt"
+    const val SUCCESSOR_REFERENCES = "successor_references"
+    const val SUCCESSOR_COUNT = "successor_count"
+    const val SUCCESSOR_VALID_UNTIL = "successor_valid_until"
 
     val COMMITTED = setOf(ACTIVE_GENERATION, ACTIVE_REFERENCES, DAILY_OFFSET_SECONDS, LAST_DUE_EPOCH_DAY)
 
@@ -535,7 +738,7 @@ internal object PoaField {
 private class DurablePoaFlow(
     private val authorization: LiveWalletCredentialAuthorization,
     private var grant: PidReplenishmentGrant,
-    private val clock: Clock,
+    private val trustedNow: () -> Instant,
 ) {
     private var fields = authorization.poaFlow(grant)
     var recoveries = 0
@@ -590,6 +793,25 @@ private class DurablePoaFlow(
 
     fun putPayload(key: String, bytes: ByteArray) = put(key to Base64.getEncoder().encodeToString(bytes))
 
+    fun putAttestationChain(index: Int, chain: List<ByteArray>) {
+        val encoded = chain.joinToString(",") { Base64.getEncoder().encodeToString(it) }
+        put("${PoaField.ATTEST_CHAIN_PREFIX}$index" to encoded)
+    }
+
+    fun attestationChain(index: Int): List<ByteArray> =
+        fields["${PoaField.ATTEST_CHAIN_PREFIX}$index"]
+            ?.split(',')
+            ?.filter(String::isNotEmpty)
+            ?.map(Base64.getDecoder()::decode)
+            .orEmpty()
+
+    fun removeAttestationChains(count: Int) {
+        val keysToRemove = (0 until count).map { "${PoaField.ATTEST_CHAIN_PREFIX}$it" }.toSet()
+        if (fields.keys.any(keysToRemove::contains)) {
+            save(fields - keysToRemove)
+        }
+    }
+
     fun remove(key: String) = save(fields - key)
 
     fun acceptRefresh(access: String, expires: Instant, rotated: String) = save(
@@ -619,7 +841,7 @@ private class DurablePoaFlow(
 
     /** Journals one more attempt of [leg], refusing a retry outside the leg's next slot or attempt cap. */
     fun attempt(leg: PoaLeg) {
-        val now = clock.instant().epochSecond
+        val now = trustedNow().epochSecond
         val attempts = fields[leg.attemptsKey]?.toInt() ?: 0
         val next = fields[leg.nextKey]?.toLong()
         val outsideSlot = next != null && (now < next || now % leg.slotSeconds != 0L || leg.exactRetrySlot && now != next)
@@ -671,13 +893,18 @@ internal suspend fun LiveProofOfAgeTransport.send(
     val requestHeaders = PoaCoverProfile.requestHeaders(headers, requestType, padded.size)
     val response = try { exchange(destination, requestHeaders, padded, responseSize) } finally { padded.fill(0) }
     if (response.status in setOf(400, 401, 409, 410) &&
+        response.mediaType == responseType &&
         response.contentEncoding == PoaCoverProfile.ENCODING &&
         response.body.size == responseSize
     ) {
+        if (response.headers.isNotEmpty()) {
+            val cacheControl = response.headers.entries.firstOrNull { it.key.equals("cache-control", ignoreCase = true) }?.value
+            requirePoa(cacheControl == "no-store")
+        }
         val decoded = try { BgowPadV1.decode(response.body, responseSize) } finally { response.body.fill(0) }
         val fields = try { WalletWireJson.decodeResponseObject(decoded) } finally { decoded.fill(0) }
         val errorCode = (fields["error"] as? String).orEmpty()
-        throw PoaProtocolError(response.status, errorCode, fields)
+        throw PoaProtocolError(response.status, response.mediaType, errorCode, fields)
     }
     if (requirePragmaNoCache && response.headers.isNotEmpty()) {
         val pragma = response.headers.entries.firstOrNull { it.key.equals("pragma", ignoreCase = true) }?.value

@@ -129,12 +129,13 @@ internal data class TestEnvironment(
             clock: MutableClock = MutableClock(RUN_START),
             successorNotAfter: Instant = TEARDOWN,
             extraBootstrapKeyRows: List<ObjectNode> = emptyList(),
+            pidGenesisDigest: String? = null,
         ): TestEnvironment {
             val bootstrapSigner = TestSigner(profile.bootstrapLogicalKeyId)
             val current = TestSigner(profile.projection.logicalKeyId)
             val successor = TestSigner(profile.projection.logicalKeyId)
             val time = TestSigner(profile.trustedTime.logicalKeyId)
-            val roots = trustRoots(profile)
+            val (roots, rootKeyRows) = trustRootsAndRows(profile)
             val certificates = testLeafTemplates.values.flatten().associate { (_, keyId, _) ->
                 val signer = TestSigner(keyId)
                 val name = X500Name("CN=$keyId")
@@ -150,22 +151,46 @@ internal data class TestEnvironment(
                     TEARDOWN.plus(Duration.ofDays(31)), RUN_START, TEARDOWN, listOf(artifact), purpose))
                     .put("certificate_der_sha256", sha256Hex(cert))
             }
-            val additional = leafRows + extraBootstrapKeyRows.filter { it.text("logical_key_id") !in certificates }
+            val coveredIds = setOf(profile.bootstrapLogicalKeyId, profile.projection.logicalKeyId, profile.trustedTime.logicalKeyId) +
+                rootKeyRows.map { it.text("logical_key_id") } +
+                certificates.keys
+            val remainingCatalogueRows = profile.requiredKeyHistoryIds
+                .filter { it !in coveredIds }
+                .sorted()
+                .map { keyId ->
+                    extraKeysById[keyId]?.deepCopy() ?: if (keyId in profile.ed25519KeyHistoryIds) {
+                        ed25519KeyRow(profile, keyId, RUN_START, TEARDOWN.plus(Duration.ofDays(31)),
+                            RUN_START, TEARDOWN, listOf("TEST_${keyId.uppercase().replace('-', '_')}"))
+                    } else {
+                        keyRow(profile, TestSigner(keyId), "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)),
+                            RUN_START, TEARDOWN, listOf("TEST_${keyId.uppercase().replace('-', '_')}"))
+                    }
+                }
+            val coveredPlusRemaining = coveredIds + profile.requiredKeyHistoryIds
+            val additional = rootKeyRows + leafRows + remainingCatalogueRows +
+                extraBootstrapKeyRows.filter { it.text("logical_key_id") !in coveredPlusRemaining }
             val bootstrapHistory = keyHistory(profile, listOf(
                 keyRow(profile, bootstrapSigner, "CURRENT", 1, RUN_START.minusSeconds(600), TEARDOWN, RUN_START.minusSeconds(600), TEARDOWN,
                     listOf(profile.bootstrapArtifactId)),
                 keyRow(profile, current, "CURRENT", 1, RUN_START, TEARDOWN, RUN_START, TEARDOWN, listOf(profile.projection.artifactId)),
                 keyRow(profile, time, "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)), RUN_START,
                     TEARDOWN.plus(Duration.ofDays(31)), listOf(profile.trustedTime.artifactId, profile.refreshArtifactId).sorted()),
-            ) + additional)
+            ) + additional.map(ObjectNode::deepCopy))
             val timeGenesis = ProjectionCodec(profile, profile.trustedTime, listOf(time)).sign(
                 JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", 0)
                     .put("issued_at", RUN_START.toString()).put("expires_at", RUN_START.plus(Duration.ofHours(24)).toString())
                     .put("previous_digest", profile.emptyChainValue), time,
             )
+            if (pidGenesisDigest != null) {
+                require(pidGenesisDigest.matches(Regex("^[0-9a-f]{64}$")))
+            }
             val genesis = JSON.createObjectNode().also { node -> profile.genesisDigestFields.forEachIndexed { index, field ->
-                node.put(field, if (field == profile.trustedTime.artifactId) sha256Hex(timeGenesis.bytes())
-                    else (index + 1).toString(16).repeat(64).take(64))
+                val value = when {
+                    field == profile.trustedTime.artifactId -> sha256Hex(timeGenesis.bytes())
+                    field == "STATUS_PID_PAIR_SNAPSHOT" && pidGenesisDigest != null -> pidGenesisDigest
+                    else -> (index + 1).toString(16).repeat(64).take(64)
+                }
+                node.put(field, value)
             } }
             val payload = JSON.createObjectNode().put("schema_version", 1).put("profile_id", profile.profileId)
                 .put("execution_overlay", profile.executionOverlay).put("run_id", RUN_ID)
@@ -182,11 +207,11 @@ internal data class TestEnvironment(
                     RUN_START.minusSeconds(600), RUN_START.minusSeconds(299), listOf(profile.bootstrapArtifactId)),
                 keyRow(profile, current, "CURRENT", 1, RUN_START, TEARDOWN, RUN_START,
                     RUN_START.plus(Duration.ofHours(profile.rotationHours)), listOf(profile.projection.artifactId)),
-                keyRow(profile, successor, "NEXT", 2, RUN_START, TEARDOWN,
+                keyRow(profile, successor, "NEXT", 2, RUN_START, TEARDOWN.plus(Duration.ofDays(31)),
                     RUN_START.plus(Duration.ofHours(profile.rotationHours)), successorNotAfter, listOf(profile.projection.artifactId)),
                 keyRow(profile, time, "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)), RUN_START,
                     TEARDOWN.plus(Duration.ofDays(31)), listOf(profile.trustedTime.artifactId, profile.refreshArtifactId).sorted()),
-            ) + additional)
+            ) + additional.map(ObjectNode::deepCopy))
             val domainRows = roots.deepCopy()
             domainRows.filterIsInstance<ObjectNode>().forEach { root ->
                 val leaves = root.putArray("leaf_records")
@@ -266,14 +291,12 @@ internal class TestFinalStatus(
         layouts[uri] = if (pid) {
             FrozenFinalListLayout(
                 assignedIndices = emptySet(),
-                decoyValidIndices = (4_096 until 7_168).toSet(),
                 decoyInvalidIndices = (2_048 until 4_096).toSet(),
                 decoySuspendedIndices = (0 until 2_048).toSet(),
             )
         } else {
             FrozenFinalListLayout(
                 assignedIndices = emptySet(),
-                decoyValidIndices = (4_096 until 7_168).toSet(),
                 decoyInvalidIndices = (0 until 4_096).toSet(),
             )
         }
@@ -318,14 +341,54 @@ internal class TestFinalStatus(
         if (snapshotAvailable && unavailableUri == null) PreparedFinalStatusPublication(rows, snapshotDigest) else null
 }
 
-private fun trustRoots(profile: CanonicalTrustProfile): ArrayNode = JSON.createArrayNode().also { roots ->
+private fun trustRootsAndRows(profile: CanonicalTrustProfile): Pair<ArrayNode, List<ObjectNode>> {
+    val roots = JSON.createArrayNode()
+    val rows = mutableListOf<ObjectNode>()
+    val validUntil = TEARDOWN.plus(Duration.ofDays(31))
     profile.activeTrustDomainIds.forEachIndexed { index, domain ->
-        roots.add(JSON.createObjectNode().put("trust_domain_id", domain).put("root_artifact_id", "ROOT_${domain}")
-            .put("root_logical_key_id", "${domain.lowercase()}-root").put("root_key_version_id", "${domain.lowercase()}-root.v1")
-            .put("root_der_sha256", "%064x".format(index + 1)).put("root_spki_sha256", "%064x".format(index + 101))
+        val rootLogicalKeyId = profile.trustRootLogicalKeyIds.getValue(domain)
+        val signer = TestSigner(rootLogicalKeyId)
+        val rootDerDigest = "%064x".format(index + 1)
+        val rootSpkiDigest = sha256Hex(signer.publicKeySpki())
+        roots.add(JSON.createObjectNode().put("trust_domain_id", domain).put("root_artifact_id", "ROOT_$domain")
+            .put("root_logical_key_id", rootLogicalKeyId).put("root_key_version_id", signer.keyVersionId)
+            .put("root_der_sha256", rootDerDigest).put("root_spki_sha256", rootSpkiDigest)
             .set("purposes", JSON.createArrayNode().add("VERIFY_$domain")).put("status", "CURRENT")
-            .put("valid_from", RUN_START.toString()).put("valid_until", TEARDOWN.plus(Duration.ofDays(31)).toString()))
+            .put("valid_from", RUN_START.toString()).put("valid_until", validUntil.toString()))
+        rows += keyRow(profile, signer, "CURRENT", 1, RUN_START, validUntil, RUN_START, validUntil,
+            listOf("ROOT_$domain"), "VERIFY_$domain")
+            .put("certificate_der_sha256", rootDerDigest)
     }
+    return roots to rows
+}
+
+private fun ed25519KeyRow(
+    profile: CanonicalTrustProfile,
+    logicalKeyId: String,
+    validFrom: Instant,
+    validUntil: Instant,
+    signingFrom: Instant,
+    signingUntil: Instant,
+    artifacts: List<String>,
+): ObjectNode {
+    val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val spki = pair.public.encoded
+    val rawX = spki.copyOfRange(spki.size - 32, spki.size)
+    val versionId = "$logicalKeyId.${B64.encodeToString(sha256(spki))}"
+    val row = JSON.createObjectNode()
+        .put("logical_key_id", logicalKeyId)
+        .put("key_version_id", versionId)
+        .set("artifact_ids", JSON.createArrayNode().also { array -> artifacts.sorted().forEach(array::add) })
+        .put("purpose", "TEST_${logicalKeyId.uppercase().replace('-', '_')}")
+        .put("algorithm", "ED25519")
+        .set("public_jwk", JSON.createObjectNode().put("kty", "OKP").put("crv", "Ed25519").put("x", B64.encodeToString(rawX)))
+        .put("spki_sha256", sha256Hex(spki))
+        .put("certificate_der_sha256", "NONE")
+        .put("valid_from", validFrom.toString()).put("valid_until", validUntil.toString())
+        .put("signing_not_before", signingFrom.toString()).put("signing_not_after", signingUntil.toString())
+        .put("state", "CURRENT").put("activation_sequence", 1L)
+    check(row.propertyNames().toList() == profile.keyHistoryFields)
+    return row
 }
 
 private fun keyHistory(profile: CanonicalTrustProfile, rows: List<ObjectNode>): ArrayNode = JSON.createArrayNode().also { array ->

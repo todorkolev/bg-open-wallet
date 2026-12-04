@@ -55,12 +55,13 @@ import org.junit.Test
  * wallet request parser and response builder, and signed status-list tokens.
  */
 class StatusProfileAndTrustRefreshTest {
-    private val now = Instant.now()
+    private val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+    private val activationTime = now.minusSeconds(600)
     private val statusIssuer = "https://status.example.test"
     private val statusUri = "$statusIssuer/poa/v1/$poaTestRun/list-7"
     private val issuer = MdocTestPki.create(now, dsExtensions = listOf(poaCrlDistributionPointExtension()))
     private val statusPki = MdocTestPki.create(now, dsEku = false, name = "Test PoA Status CA")
-    private val trust = poaTestTrust(issuer, statusPki, statusIssuer, now)
+    private val trust = poaTestTrust(issuer, statusPki, statusIssuer, now, documentSigningStart = activationTime)
 
     private fun statusList(value: Int) = ByteArray(2_048).also { it[1] = (value shl 1).toByte() }
 
@@ -369,7 +370,13 @@ class StatusProfileAndTrustRefreshTest {
         val valid = offlineChecker(token(statusList(0)))
         val malformed = listOf("keyInfo", "keyAuthorizations", "expectedUpdate").map {
             credential(device, doc, 9L to statusUri, forbiddenMsoField = it)
-        } + listOf(credential(device, doc, 9L to statusUri, expiry = issuer.ds.notAfter.toInstant().plusSeconds(1)))
+        } + listOf(
+            credential(device, doc, 9L to statusUri, expiry = issuer.ds.notAfter.toInstant().plusSeconds(1)),
+            // Finding #20: validFrom != authenticated document signer activation timestamp rejected
+            credential(device, doc, 9L to statusUri, validFrom = activationTime.plusSeconds(30)),
+            // Finding #20: validUntil != deterministic cap min(validFrom+30d, ds.notAfter, iaca.notAfter, teardown) rejected
+            credential(device, doc, 9L to statusUri, expiry = activationTime.plusSeconds(86_400)),
+        )
         for (encoded in malformed) present(encoded, device) { session, payload, transcript ->
             assertEquals(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
                 session.verifyProximityResponse(payload, transcript, statusChecker = valid).outcome)
@@ -383,13 +390,15 @@ class StatusProfileAndTrustRefreshTest {
     private fun credential(
         device: KeyPair, docType: String, status: Pair<Long, String>?, age: ByteArray = MdocTestIssuer.TRUE,
         extraClaim: Boolean = false, omitLastItem: Boolean = false, appendIaca: Boolean = false,
-        forbiddenMsoField: String? = null, expiry: Instant = now.plusSeconds(86_400),
+        forbiddenMsoField: String? = null,
+        validFrom: Instant = activationTime,
+        expiry: Instant = minOf(validFrom.plusSeconds(30L * 86_400), issuer.ds.notAfter.toInstant(), issuer.iaca.notAfter.toInstant()),
     ): ByteArray = MdocTestIssuer.issuerSigned(
             issuer, docType, docType, buildList {
                 add(DisclosureMinimizer.AGE_ATTRIBUTE to age)
                 if (extraClaim || docType == DisclosureMinimizer.PID_DOCUMENT_TYPE) add("family_name" to CborEncoding.text("Ivanova"))
             },
-            device.public as ECPublicKey, now.minusSeconds(60), expiry,
+            device.public as ECPublicKey, validFrom, expiry,
             status = status, omitLastItem = omitLastItem, appendIaca = appendIaca, forbiddenMsoField = forbiddenMsoField,
         )
 
@@ -474,15 +483,22 @@ class StatusProfileAndTrustRefreshTest {
         val rpKey = TestX509.p256()
         val rpName = TestX509.name("Test RP Access CA")
         val rpRoot = TestX509.issue(rpName, rpName, rpKey.public, rpKey.private, 1, now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0)
-        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), approvedAccessRoots = { listOf(rpRoot) }, clock = { now })
+        var policy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null
+        val provisioning = VerifierReaderProvisioning(
+            SoftwareKeys(),
+            MemoryStore(),
+            approvedAccessRoots = { listOf(rpRoot) },
+            clock = { now },
+            readerAccessPolicy = { policy },
+        )
         val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Status Age Reader", "Test RP"))
         val readerLeaf = TestX509.issue(
             TestX509.name("Status Age Reader", "Test RP"), rpName, csrKey, rpKey.private, 2,
-            now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
+            now.minusSeconds(3_600), now.plusSeconds(86_400 * 29L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
-        provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
         val crl = TestX509.crl(rpRoot, rpKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
-        val policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
         return Triple(provisioning, rpRoot, policy)
     }
 

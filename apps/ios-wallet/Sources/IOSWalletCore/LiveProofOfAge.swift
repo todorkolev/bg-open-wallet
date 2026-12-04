@@ -20,6 +20,7 @@ public extension LiveProofOfAgeTransport {
 private struct PoaProtocolError: Error {
     let status: Int
     let errorCode: String
+    let mediaType: String?
 }
 
 /// The resumable PoA legs. Each leg owns its journal name (the `<leg>_request` replay body and the
@@ -72,17 +73,20 @@ private struct PoaTeardownClock {
     }
 }
 
-/// Daily replenishment is admitted at most once per UTC day, at the family's random UTC offset.
+/// Daily replenishment is admitted at most once per UTC day, strictly within the family's fixed UTC slot window.
 private struct PoaDailySchedule {
     static let daySeconds: Int64 = 86_400
     static let initialSlotSeconds: Int64 = 300
+    static let dailyWindowSeconds: Int64 = 60
 
     let offsetSeconds: Int64
 
-    /// The UTC day to admit now, or `nil` before today's offset or once today was already admitted.
+    /// The UTC day to admit now, or `nil` outside today's fixed 60-second offset window or once today was already admitted.
     func admissibleDay(now: Int64, lastDueDay: Int64?) -> Int64? {
         let today = Self.utcDayStart(now)
-        guard now >= today + offsetSeconds, lastDueDay.map({ today > $0 }) ?? true else { return nil }
+        let dueAt = today + offsetSeconds
+        guard now >= dueAt, now < dueAt + Self.dailyWindowSeconds,
+              lastDueDay.map({ today > $0 }) ?? true else { return nil }
         return today
     }
 
@@ -107,7 +111,7 @@ func armInitialPoaBootstrap(
 ) async throws -> Int64 {
     var flow = try await DurablePoaFlow(authorization: authorization, grant: grant, clock: clock)
     let schedule = try await flow.ensureDailySchedule()
-    if armOfflineSlot && flow[PoaField.activeGeneration] == nil && flow.epoch == nil {
+    if armOfflineSlot && flow[PoaField.activeGeneration] == nil && flow.epoch == nil && flow[PoaLeg.nonce.attemptsKey] == nil {
         let slot = PoaDailySchedule.nextInitialSlot(after: Int64(clock().timeIntervalSince1970))
         try await flow.put([PoaField.initialArmedSlot: String(slot)])
     }
@@ -119,20 +123,33 @@ func issueLiveProofOfAge(
     keys: any LiveCredentialKeys, pool: PidBatchPool, grant persisted: PIDReplenishmentGrant,
     pidIssuer: String, attestationIssuer: String, statusOrigin: String, trust: LivePoaIssuerTrust,
     clock: @escaping @Sendable () -> Date,
+    trustedTime: (@Sendable () -> Date?)? = nil,
     plannedTeardown: Date? = nil,
     refreshCRL: (@Sendable (String) async throws -> Void)? = nil
 ) async throws -> WalletDocument {
     let run = persisted.runID
     _ = try LiveCredentialWire.canonicalBase64URL(run, bytes: 16)
+    func requireTrustedNow() throws -> Date {
+        if let trustedTime {
+            guard let accepted = trustedTime() else { throw LiveWalletError.trustRequired }
+            return accepted
+        }
+        return clock()
+    }
+    let initialTrustedNow = try requireTrustedNow()
+    let effectiveClock: @Sendable () -> Date = {
+        if let trustedTime, let accepted = trustedTime() { return accepted }
+        return clock()
+    }
     func endpoint(_ issuer: String, _ path: String) throws -> URL {
         guard let resource = URL(string: issuer + path) else { throw LiveWalletError.unexpectedResponse }
         return resource
     }
     var currentGrant = persisted
-    var flow = try await DurablePoaFlow(authorization: authorization, grant: currentGrant, clock: clock)
+    var flow = try await DurablePoaFlow(authorization: authorization, grant: currentGrant, clock: effectiveClock)
     let schedule = try await flow.ensureDailySchedule()
     let effectiveTeardown = plannedTeardown ?? trust.plannedTeardown
-    let teardown = PoaTeardownClock(teardown: effectiveTeardown, clock: clock)
+    let teardown = PoaTeardownClock(teardown: effectiveTeardown, clock: effectiveClock)
     let generation = flow.activeGeneration
     let isDaily = generation > 0
 
@@ -150,30 +167,70 @@ func issueLiveProofOfAge(
 
     /// Refuses a leg that no longer fits before teardown; a sent batch keeps its epoch for replay.
     func requireBudget(_ budgetSeconds: Int64, strictlyGreater: Bool = false, cleanupOnFailure: Bool = true) async throws {
+        _ = try requireTrustedNow()
         guard teardown.fits(budgetSeconds, strictlyGreater: strictlyGreater) else {
             try await refuse(cleanup: cleanupOnFailure && flow[PoaLeg.batch.attemptsKey] == nil)
         }
     }
 
-    func requireLegBudget(_ leg: PoaLeg, cleanupOnFailure: Bool = true) async throws {
-        try await requireBudget(leg.teardownBudget(daily: isDaily), cleanupOnFailure: cleanupOnFailure)
+    func requireNotExpired(_ expiry: Date?, cleanupOnFailure: Bool = true) async throws {
+        let now = try requireTrustedNow()
+        if let expiry, now >= expiry {
+            try await refuse(cleanup: cleanupOnFailure && flow[PoaLeg.batch.attemptsKey] == nil)
+        }
     }
 
-    func requireNotExpired(_ expiry: Date?) async throws {
-        if let expiry, clock() >= expiry { try await refuse() }
+    func requireDependencyDeadlines(_ leg: PoaLeg, cleanupOnFailure: Bool = true) async throws {
+        switch leg {
+        case .nonce:
+            break
+        case .attestation:
+            try await requireNotExpired(flow.optionalDate(PoaField.nonceExp), cleanupOnFailure: cleanupOnFailure)
+        case .refresh:
+            try await requireNotExpired(flow.optionalDate(PoaField.nonceExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.wiaExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.kaExp), cleanupOnFailure: cleanupOnFailure)
+        case .derivationGrant:
+            try await requireNotExpired(flow.optionalDate(PoaField.nonceExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.wiaExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.kaExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.accessExp), cleanupOnFailure: cleanupOnFailure)
+            if let firstGrant = flow.optionalDate(PoaField.grantFirstAttemptAt) {
+                try await requireNotExpired(firstGrant.addingTimeInterval(300), cleanupOnFailure: cleanupOnFailure)
+            }
+        case .batch:
+            try await requireNotExpired(flow.optionalDate(PoaField.nonceExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.wiaExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.kaExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.accessExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.grantExp), cleanupOnFailure: cleanupOnFailure)
+            try await requireNotExpired(flow.optionalDate(PoaField.proofExp), cleanupOnFailure: cleanupOnFailure)
+        case .retirement:
+            try await requireNotExpired(flow.optionalDate(PoaField.retirementExpiry), cleanupOnFailure: false)
+        }
+    }
+
+    func requireLegBudget(_ leg: PoaLeg, cleanupOnFailure: Bool = true) async throws {
+        try await requireDependencyDeadlines(leg, cleanupOnFailure: cleanupOnFailure)
+        try await requireBudget(leg.teardownBudget(daily: isDaily), cleanupOnFailure: cleanupOnFailure)
     }
 
     // Admission: at most one epoch per due daily UTC offset, or per armed initial five-minute slot.
     if flow.epoch == nil {
-        let nowSec = Int64(clock().timeIntervalSince1970)
+        let nowSec = Int64(initialTrustedNow.timeIntervalSince1970)
         if isDaily {
-            guard let dueDay = schedule.admissibleDay(now: nowSec, lastDueDay: flow.int64(PoaField.lastDueEpochDay)) else {
-                try await refuse(cleanup: false)
+            if flow[PoaField.admittedDueDay] == nil {
+                guard let dueDay = schedule.admissibleDay(now: nowSec, lastDueDay: flow.int64(PoaField.lastDueEpochDay)) else {
+                    try await refuse(cleanup: false)
+                }
+                try await requireBudget(PoaLeg.nonce.teardownBudget(daily: true), strictlyGreater: true, cleanupOnFailure: false)
+                try await flow.put([PoaField.admittedDueDay: String(dueDay)])
+            } else {
+                try await requireBudget(PoaLeg.nonce.teardownBudget(daily: true), strictlyGreater: true, cleanupOnFailure: false)
             }
-            try await requireBudget(PoaLeg.nonce.teardownBudget(daily: true), strictlyGreater: true, cleanupOnFailure: false)
-            try await flow.put([PoaField.admittedDueDay: String(dueDay)])
         } else {
-            if let armedSlot = flow.int64(PoaField.initialArmedSlot),
+            if flow[PoaLeg.nonce.attemptsKey] == nil,
+               let armedSlot = flow.int64(PoaField.initialArmedSlot),
                nowSec < armedSlot || !nowSec.isMultiple(of: PoaDailySchedule.initialSlotSeconds) {
                 try await refuse(cleanup: false)
             }
@@ -185,6 +242,7 @@ func issueLiveProofOfAge(
     while flow[PoaField.batchResponse] == nil {
         if flow.epoch == nil {
             try await requireLegBudget(.nonce, cleanupOnFailure: false)
+            try await flow.attempt(.nonce)
             let nonceEndpoint = try endpoint(attestationIssuer, "/openid4vci/\(run)/nonce")
             let fields: [String: Any]
             do {
@@ -197,10 +255,12 @@ func issueLiveProofOfAge(
                 throw LiveWalletError.unexpectedResponse
             }
             _ = try LiveCredentialWire.canonicalBase64URL(nonce, bytes: 32)
+            let nonceNow = try requireTrustedNow()
             let aliases = (0..<30).map { _ in "credential.poa." + UUID().uuidString.lowercased() }
             try await flow.put([
                 PoaField.epoch: LiveWalletCredentialAuthorizer.random(16),
                 PoaField.nonce: nonce,
+                PoaField.nonceExp: String(nonceNow.addingTimeInterval(300).timeIntervalSince1970),
                 PoaField.aliases: aliases.joined(separator: ","),
                 PoaField.wiaProcessID: LiveWalletCredentialAuthorizer.random(16),
             ])
@@ -254,7 +314,10 @@ func issueLiveProofOfAge(
                 try await refuse()
             }
             _ = try compact(ka)
-            guard clock() < wia.expiresAt else { throw LiveWalletError.authorizationRequired }
+            let attestNow = try requireTrustedNow()
+            guard attestNow < wia.expiresAt else { throw LiveWalletError.authorizationRequired }
+            let kaExpiry = jwtExpiry(ka) ?? min(wia.expiresAt, attestNow.addingTimeInterval(300))
+            guard attestNow < kaExpiry else { throw LiveWalletError.authorizationRequired }
             try await flow.put([
                 PoaField.wia: wia.jwt,
                 PoaField.client: wia.clientID,
@@ -263,6 +326,7 @@ func issueLiveProofOfAge(
                 PoaField.unitKey: wia.key.keyID,
                 PoaField.unitSPKI: wia.key.publicKey.spkiDER.base64EncodedString(),
                 PoaField.ka: ka,
+                PoaField.kaExp: String(kaExpiry.timeIntervalSince1970),
             ])
             try await flow.remove(PoaLeg.attestation.requestKey)
         }
@@ -300,7 +364,8 @@ func issueLiveProofOfAge(
                   let rotated = token["refresh_token"] as? String else { throw LiveWalletError.unexpectedResponse }
             let lifetime = try LiveCredentialWire.integer(token["expires_in"])
             guard (1...900).contains(lifetime) else { throw LiveWalletError.unexpectedResponse }
-            try await flow.acceptRefresh(access: compact(token["access_token"]), expires: clock().addingTimeInterval(TimeInterval(lifetime)), rotated: rotated)
+            let refreshNow = try requireTrustedNow()
+            try await flow.acceptRefresh(access: compact(token["access_token"]), expires: refreshNow.addingTimeInterval(TimeInterval(lifetime)), rotated: rotated)
             if let refreshedGrant = try await authorization.replenishmentGrant(issuanceID: currentGrant.issuanceTransactionID) {
                 currentGrant = refreshedGrant
                 flow.updateGrant(currentGrant)
@@ -314,15 +379,27 @@ func issueLiveProofOfAge(
             try await requireLegBudget(.derivationGrant)
             let destination = try endpoint(pidIssuer, "/proof-of-age/v1/\(run)/derivation-grants")
             let wia = try flow.field(PoaField.wia)
+            let holderJWKs = holders.map { LiveCredentialWire.jwk($0.publicKey) }
             let grantBindingInner = try CanonicalJSON.encode([
                 "issuance_request_id": epoch,
                 "ka_compact_jwt": ka,
-                "ordered_target_public_keys": holders.map { LiveCredentialWire.jwk($0.publicKey) },
+                "ordered_target_public_keys": holderJWKs,
                 "profile_id": "onboarding-synthetic-v1",
                 "run_id": run,
                 "wia_compact_jwt": wia,
             ] as [String: Any])
+            let nonEnrolledBindingDigest = try computePoaNonEnrollmentBindingDigest(
+                runID: run,
+                issuanceRequestID: epoch,
+                wiaCompactJWT: wia,
+                kaCompactJWT: ka,
+                orderedTargetPublicKeys: holderJWKs
+            )
             let padded = try await flow.request(.derivationGrant, size: 16_384) { grantBindingInner }
+            if flow[PoaField.grantFirstAttemptAt] == nil {
+                let firstNow = try requireTrustedNow()
+                try await flow.put([PoaField.grantFirstAttemptAt: String(firstNow.timeIntervalSince1970)])
+            }
             try await flow.attempt(.derivationGrant)
             let grant: [String: Any]
             do {
@@ -340,13 +417,21 @@ func issueLiveProofOfAge(
                 try await authorization.retirePoaFamily(
                     issuanceID: currentGrant.issuanceTransactionID,
                     nonEnrolled: true,
-                    terminalRequestBinding: grantBindingInner,
+                    terminalRequestBindingDigest: nonEnrolledBindingDigest,
+                    firstAttemptAt: flow.optionalDate(PoaField.grantFirstAttemptAt),
                     plannedTeardown: effectiveTeardown
                 )
                 throw LiveWalletError.predicateNotSatisfied
             }
             guard Set(grant.keys) == ["derivation_grant"] else { throw LiveWalletError.unexpectedResponse }
-            try await flow.put([PoaField.grant: compact(grant["derivation_grant"])])
+            let grantCompact = try compact(grant["derivation_grant"])
+            let grantNow = try requireTrustedNow()
+            let grantExpiry = jwtExpiry(grantCompact) ?? grantNow.addingTimeInterval(300)
+            guard grantNow < grantExpiry else { try await refuse() }
+            try await flow.put([
+                PoaField.grant: grantCompact,
+                PoaField.grantExp: String(grantExpiry.timeIntervalSince1970),
+            ])
             try await flow.remove(PoaLeg.derivationGrant.requestKey)
         }
 
@@ -355,14 +440,15 @@ func issueLiveProofOfAge(
         let batchNext = flow.int64(PoaLeg.batch.nextKey)
         try await requireNotExpired(accessExpiry)
         try await requireNotExpired(flow.optionalDate(PoaField.proofExp))
-        if batchAttempts >= PoaLeg.batch.maxAttempts || batchNext.map({ Int64(clock().timeIntervalSince1970) > $0 }) == true {
+        let batchCheckNow = try requireTrustedNow()
+        if batchAttempts >= PoaLeg.batch.maxAttempts || batchNext.map({ Int64(batchCheckNow.timeIntervalSince1970) > $0 }) == true {
             try await refuse()
         }
         try await requireLegBudget(.batch)
         guard let first = holders.first else { throw LiveWalletError.authorizationRequired }
         let destination = try endpoint(attestationIssuer, "/openid4vci/\(run)/credential")
         let grant = try flow.field(PoaField.grant)
-        let issuanceTime = clock()
+        let issuanceTime = try requireTrustedNow()
         if flow[PoaLeg.batch.requestKey] == nil {
             try await flow.put([PoaField.proofExp: String(issuanceTime.addingTimeInterval(60).timeIntervalSince1970)])
         }
@@ -382,7 +468,8 @@ func issueLiveProofOfAge(
                 headers: authorization.poaHeaders(currentGrant, accessToken: access, destination: destination)
             )
         } catch let error as PoaProtocolError {
-            let restartable = error.status == 400 && error.errorCode.lowercased() == "invalid_nonce" && !flow.nonceRestarted
+            let restartable = error.status == 400 && error.errorCode == "invalid_nonce" &&
+                error.mediaType == "application/json" && !flow.nonceRestarted
             guard restartable, teardown.fits(PoaLeg.nonce.teardownBudget(daily: isDaily)) else { try await refuse() }
             try await cleanupInFlightEpoch(keepRestartFlag: true)
             try await flow.put([PoaField.nonceRestarted: "1"])
@@ -399,87 +486,144 @@ func issueLiveProofOfAge(
     }
 
     let epoch = try flow.field(PoaField.epoch)
-    let holders = try flow.aliases.map { alias in
-        guard let key = keys.publicKey(alias: alias) else { throw LiveWalletError.insufficientKeyAssurance }
-        return LiveHolderKey(alias: alias, publicKey: key)
-    }
-    let result = try LiveResponseJSON.object(flow.payload(PoaField.batchResponse))
-    guard let receipt = result["retirement_authorization_receipt"] as? String,
-          generation == 0 ? receipt == "NONE" : receipt != "NONE",
-          let rows = result["credentials"] as? [[String: Any]], rows.count == holders.count
-    else { throw LiveWalletError.unexpectedResponse }
-    let now = clock()
-    if trust.isCRLExpired(at: now), let refreshCRL {
-        try await refreshCRL(run)
-    }
-    let prefix = statusOrigin + "/poa/v1/\(run)/list-"
-    var statusReferences: Set<String> = []
-    let instances = try zip(rows, holders).enumerated().map { ordinal, binding in
-        let (row, holder) = binding
-        guard Set(row.keys) == ["credential"] else { throw LiveWalletError.unexpectedResponse }
-        let encoded = try CanonicalJSON.string(row, "credential")
-        let bytes = try WalletEncoding.decodeBase64URL(encoded, field: "proof-of-age mdoc")
-        let verified = try trust.verify(bytes, target: holder.publicKey, run: run, now: now)
-        guard let index = verified.statusIndex, (0..<16_384).contains(index), let uri = verified.statusURI,
-              uri.hasPrefix(prefix), fullyMatches(String(uri.dropFirst(prefix.count)), "[1-9][0-9]*"),
-              statusReferences.insert(uri + "#" + String(index)).inserted
-        else { throw LiveWalletError.unexpectedResponse }
-        return SingleUsePidInstance(instanceID: "\(epoch)-\(ordinal)", keyAlias: holder.alias, statusIndex: Int(index),
-            encodedCredential: bytes, validUntil: verified.validUntil, statusURI: uri)
-    }
-    let references: [[String: Any]] = instances.enumerated().map { ordinal, item in
-        ["credential_ordinal": ordinal, "list_uri": item.statusURI ?? "", "status_index": item.statusIndex]
-    }
     let retiring = generation > 0
+    let now = try requireTrustedNow()
+    let alreadyCutOverAt = pool.poaCutoverAt(epochID: epoch)
+
+    let receipt: String
     let previous: [[String: Any]]
-    if retiring {
-        guard let rows = try LiveResponseJSON.array(flow.payload(PoaField.activeReferences)) as? [[String: Any]],
-              let familyKey = keys.publicKey(alias: currentGrant.keyAlias) else { throw LiveWalletError.authorizationRequired }
-        try trust.requireRetirementReceipt(receipt, run: run, generation: generation, references: rows,
-                                           familyKey: familyKey, statusOrigin: statusOrigin, now: now)
-        if flow[PoaField.cutoverAt] == nil {
-            try await requireBudget(poaCutoverBudgetSeconds, cleanupOnFailure: false)
-        }
-        previous = rows
+    let references: [[String: Any]]
+    let cutoverAt: Date
+    let count: Int
+    let expiry: Date
+
+    if let existingCutoverAt = alreadyCutOverAt, retiring {
+        // Restart after pool cutover: do not reopen successor holder keys (some may already be consumed).
+        receipt = try flow.field(PoaField.retirementReceipt)
+        guard let prevRows = try LiveResponseJSON.array(flow.payload(PoaField.activeReferences)) as? [[String: Any]],
+              let nextRows = try LiveResponseJSON.array(flow.payload(PoaField.successorReferences)) as? [[String: Any]]
+        else { throw LiveWalletError.authorizationRequired }
+        previous = prevRows
+        references = nextRows
+        cutoverAt = existingCutoverAt
+        count = nextRows.count
+        expiry = flow.optionalDate(PoaField.successorExpiry) ?? now.addingTimeInterval(86_400)
     } else {
-        previous = []
-    }
-    guard let expiry = instances.map(\.validUntil).min() else { throw LiveWalletError.unexpectedResponse }
-    let count = try pool.addBatch(instances, verifiedPair: nil, agePack: true, epochID: epoch, retirePoaBatch: retiring)
-    if retiring {
-        if flow[PoaField.cutoverAt] == nil {
-            try await flow.put([PoaField.cutoverAt: String(clock().timeIntervalSince1970)])
+        let holders = try flow.aliases.map { alias in
+            guard let key = keys.publicKey(alias: alias) else { throw LiveWalletError.insufficientKeyAssurance }
+            return LiveHolderKey(alias: alias, publicKey: key)
         }
-        let retirementDeadline = try flow.date(PoaField.cutoverAt).addingTimeInterval(TimeInterval(poaDrainingBarrierSeconds))
-        let destination = try endpoint(statusOrigin, "/proof-of-age/v1/\(run)/prior-generation-retirements")
-        let padded = try await flow.request(.retirement, size: 32_768) {
-            try CanonicalJSON.encode(["profile_id": "onboarding-synthetic-v1", "run_id": run, "generation_id": generation,
-                "ordered_30_status_references": previous, "target_status": "INVALID"] as [String: Any])
-        }
-        let remainingBarrier = retirementDeadline.timeIntervalSince(clock())
-        if remainingBarrier > 0 && flow[PoaLeg.retirement.attemptsKey] == nil {
-            try await Task.sleep(for: .milliseconds(Int64((remainingBarrier * 1_000).rounded(.up))))
-        }
-        guard clock() >= retirementDeadline else { throw LiveWalletError.authorizationRequired }
-        try await requireLegBudget(.retirement, cleanupOnFailure: false)
-        try await flow.attempt(.retirement)
-        let reply: [String: Any]
-        do {
-            reply = try await send(
-                transport, destination: destination, padded: padded, responseSize: 32_768,
-                requestType: "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-request.v1+json",
-                responseType: "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-response.v1+json",
-                headers: authorization.poaHeaders(currentGrant, accessToken: receipt, destination: destination)
-            )
-        } catch is PoaProtocolError {
-            throw LiveWalletError.authorizationRequired
-        }
-        let expected = previous.map { row in row.merging(["status": "INVALID"]) { first, _ in first } }
-        guard try CanonicalJSON.encode(reply) == CanonicalJSON.encode(["results": expected])
+        let result = try LiveResponseJSON.object(flow.payload(PoaField.batchResponse))
+        guard let parsedReceipt = result["retirement_authorization_receipt"] as? String,
+              generation == 0 ? parsedReceipt == "NONE" : parsedReceipt != "NONE",
+              let rows = result["credentials"] as? [[String: Any]], rows.count == holders.count
         else { throw LiveWalletError.unexpectedResponse }
-        try pool.finishPoaRetirement(epochID: epoch)
+        if trust.isCRLExpired(at: now), let refreshCRL {
+            try await refreshCRL(run)
+        }
+        let prefix = statusOrigin + "/poa/v1/\(run)/list-"
+        var statusReferences: Set<String> = []
+        let instances = try zip(rows, holders).enumerated().map { ordinal, binding in
+            let (row, holder) = binding
+            guard Set(row.keys) == ["credential"] else { throw LiveWalletError.unexpectedResponse }
+            let encoded = try CanonicalJSON.string(row, "credential")
+            let bytes = try WalletEncoding.decodeBase64URL(encoded, field: "proof-of-age mdoc")
+            let verified = try trust.verify(bytes, target: holder.publicKey, run: run, now: now)
+            guard let index = verified.statusIndex, (0..<16_384).contains(index), let uri = verified.statusURI,
+                  uri.hasPrefix(prefix), fullyMatches(String(uri.dropFirst(prefix.count)), "[1-9][0-9]*"),
+                  statusReferences.insert(uri + "#" + String(index)).inserted
+            else { throw LiveWalletError.unexpectedResponse }
+            return SingleUsePidInstance(instanceID: "\(epoch)-\(ordinal)", keyAlias: holder.alias, statusIndex: Int(index),
+                encodedCredential: bytes, validUntil: verified.validUntil, statusURI: uri)
+        }
+        let builtRefs: [[String: Any]] = instances.enumerated().map { ordinal, item in
+            ["credential_ordinal": ordinal, "list_uri": item.statusURI ?? "", "status_index": item.statusIndex]
+        }
+        guard let minExpiry = instances.map(\.validUntil).min() else { throw LiveWalletError.unexpectedResponse }
+        let prevRows: [[String: Any]]
+        if retiring {
+            guard let activeRows = try LiveResponseJSON.array(flow.payload(PoaField.activeReferences)) as? [[String: Any]],
+                  let familyKey = keys.publicKey(alias: currentGrant.keyAlias) else { throw LiveWalletError.authorizationRequired }
+            try trust.requireRetirementReceipt(parsedReceipt, run: run, generation: generation, references: activeRows,
+                                               familyKey: familyKey, statusOrigin: statusOrigin, now: now)
+            if flow[PoaField.cutoverAt] == nil {
+                try await requireBudget(poaCutoverBudgetSeconds, cleanupOnFailure: false)
+            }
+            prevRows = activeRows
+            // Persist retirement metadata and padded request BEFORE atomic pool cutover so crash recovery needs no holder keys.
+            var preCutoverFields: [String: String] = [
+                PoaField.retirementReceipt: parsedReceipt,
+                PoaField.successorReferences: try CanonicalJSON.encode(builtRefs).base64EncodedString(),
+                PoaField.successorExpiry: String(minExpiry.timeIntervalSince1970),
+            ]
+            if let receiptExp = jwtExpiry(parsedReceipt) {
+                preCutoverFields[PoaField.retirementExpiry] = String(receiptExp.timeIntervalSince1970)
+            }
+            try await flow.put(preCutoverFields)
+            _ = try await flow.request(.retirement, size: 32_768) {
+                try CanonicalJSON.encode(["profile_id": "onboarding-synthetic-v1", "run_id": run, "generation_id": generation,
+                    "ordered_30_status_references": prevRows, "target_status": "INVALID"] as [String: Any])
+            }
+        } else {
+            prevRows = []
+        }
+        let commitInstant = try requireTrustedNow()
+        let added = try pool.addBatch(
+            instances,
+            verifiedPair: nil,
+            agePack: true,
+            epochID: epoch,
+            retirePoaBatch: retiring,
+            cutoverAt: retiring ? commitInstant : nil
+        )
+        receipt = parsedReceipt
+        previous = prevRows
+        references = builtRefs
+        cutoverAt = pool.poaCutoverAt(epochID: epoch) ?? commitInstant
+        count = added
+        expiry = minExpiry
     }
-    let completedDueDay = flow.int64(PoaField.admittedDueDay) ?? schedule.latestDueDay(now: Int64(clock().timeIntervalSince1970))
+
+    if retiring {
+        do {
+            if flow[PoaField.cutoverAt] == nil {
+                try await flow.put([PoaField.cutoverAt: String(cutoverAt.timeIntervalSince1970)])
+            }
+            let retirementDeadline = cutoverAt.addingTimeInterval(TimeInterval(poaDrainingBarrierSeconds))
+            let destination = try endpoint(statusOrigin, "/proof-of-age/v1/\(run)/prior-generation-retirements")
+            let padded = try await flow.request(.retirement, size: 32_768) {
+                try CanonicalJSON.encode(["profile_id": "onboarding-synthetic-v1", "run_id": run, "generation_id": generation,
+                    "ordered_30_status_references": previous, "target_status": "INVALID"] as [String: Any])
+            }
+            let remainingBarrier = retirementDeadline.timeIntervalSince(try requireTrustedNow())
+            if remainingBarrier > 0 && flow[PoaLeg.retirement.attemptsKey] == nil {
+                try await Task.sleep(for: .milliseconds(Int64((remainingBarrier * 1_000).rounded(.up))))
+            }
+            guard (try requireTrustedNow()) >= retirementDeadline else { throw LiveWalletError.authorizationRequired }
+            try await requireLegBudget(.retirement, cleanupOnFailure: false)
+            try await flow.attempt(.retirement)
+            let reply: [String: Any]
+            do {
+                reply = try await send(
+                    transport, destination: destination, padded: padded, responseSize: 32_768,
+                    requestType: "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-request.v1+json",
+                    responseType: "application/vnd.bg-open-wallet.proof-of-age-generation-retirement-response.v1+json",
+                    headers: authorization.poaHeaders(currentGrant, accessToken: receipt, destination: destination)
+                )
+            } catch is PoaProtocolError {
+                throw LiveWalletError.authorizationRequired
+            }
+            let expected = previous.map { row in row.merging(["status": "INVALID"]) { first, _ in first } }
+            guard try CanonicalJSON.encode(reply) == CanonicalJSON.encode(["results": expected])
+            else { throw LiveWalletError.unexpectedResponse }
+            try pool.finishPoaRetirement(epochID: epoch)
+        } catch {
+            try? pool.markPoaRetirementRecoveryBlocked(true)
+            throw error
+        }
+    }
+    let finishNow = try requireTrustedNow()
+    let completedDueDay = flow.int64(PoaField.admittedDueDay) ?? schedule.latestDueDay(now: Int64(finishNow.timeIntervalSince1970))
     try await flow.finish(
         generation: generation + 1,
         references: CanonicalJSON.encode(references),
@@ -488,6 +632,37 @@ func issueLiveProofOfAge(
     )
     return WalletDocument(id: "proof-of-age", kind: .age, issuer: attestationIssuer, issuedAt: now, expires: expiry,
                           formats: ["mso_mdoc"], receipt: nil, count: count, remainingCount: count)
+}
+
+internal func computePoaNonEnrollmentBindingDigest(
+    runID: String,
+    issuanceRequestID: String,
+    wiaCompactJWT: String,
+    kaCompactJWT: String,
+    orderedTargetPublicKeys: [[String: String]]
+) throws -> String {
+    let orderedKeysDigest = try WalletEncoding.sha256Hex(CanonicalJSON.encode(orderedTargetPublicKeys))
+    let wiaDigest = try WalletEncoding.sha256Hex(Data(wiaCompactJWT.utf8))
+    let kaDigest = try WalletEncoding.sha256Hex(Data(kaCompactJWT.utf8))
+    let canonical = try CanonicalJSON.encode([
+        "issuance_request_id": issuanceRequestID,
+        "ka_sha256": kaDigest,
+        "ordered_target_key_set_sha256": orderedKeysDigest,
+        "profile_id": "onboarding-synthetic-v1",
+        "run_id": runID,
+        "wia_sha256": wiaDigest,
+    ] as [String: Any])
+    return try WalletEncoding.sha256Hex(canonical)
+}
+
+private func jwtExpiry(_ compact: String) -> Date? {
+    let parts = compact.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3,
+          let payloadBytes = try? WalletEncoding.decodeBase64URL(String(parts[1]), field: "jwt payload"),
+          let payload = try? LiveResponseJSON.object(payloadBytes),
+          let exp = try? LiveCredentialWire.integer(payload["exp"]), exp > 0
+    else { return nil }
+    return Date(timeIntervalSince1970: TimeInterval(exp))
 }
 
 private func floorDiv(_ a: Int64, _ b: Int64) -> Int64 {
@@ -513,6 +688,7 @@ private enum PoaField {
     // In-flight epoch: nonce, journaled target keys and the leg results.
     static let epoch = "epoch"
     static let nonce = "nonce"
+    static let nonceExp = "nonce_exp"
     static let aliases = "aliases"
     static let keysReady = "keys_ready"
     static let wiaProcessID = "wia_process_id"
@@ -523,12 +699,19 @@ private enum PoaField {
     static let unitKey = "unit_key"
     static let unitSPKI = "unit_spki"
     static let ka = "ka"
+    static let kaExp = "ka_exp"
     static let access = "access"
     static let accessExp = "access_exp"
+    static let grantFirstAttemptAt = "grant_first_attempt_at"
     static let grant = "grant"
+    static let grantExp = "grant_exp"
     static let proofExp = "proof_exp"
     static let batchResponse = "batch_response"
     static let cutoverAt = "cutover_at"
+    static let retirementReceipt = "retirement_receipt"
+    static let retirementExpiry = "retirement_expiry"
+    static let successorReferences = "successor_references"
+    static let successorExpiry = "successor_expiry"
 
     static let committed: Set<String> = [activeGeneration, activeReferences, dailyOffsetSeconds, lastDueEpochDay]
     /// Kept across the single bounded invalid_nonce restart so it is neither re-admitted nor repeated.
@@ -708,12 +891,16 @@ private func send(
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     let response = try await transport.exchange(request, limit: responseSize)
     let encodings = response.headers.filter { $0.key.caseInsensitiveCompare("Content-Encoding") == .orderedSame }
+    if let cacheControl = response.headers.first(where: { $0.key.caseInsensitiveCompare("Cache-Control") == .orderedSame })?.value {
+        guard cacheControl == "no-store" else { throw LiveWalletError.unexpectedResponse }
+    }
     if [400, 401, 409, 410].contains(response.status),
+       response.mediaType == responseType,
        encodings.values.elementsEqual([encoding]),
        response.body.count == responseSize {
         let fields = try LiveResponseJSON.object(BGOWPadV1.decode(envelope: response.body, exactSize: responseSize))
         let code = (fields["error"] as? String) ?? ""
-        throw PoaProtocolError(status: response.status, errorCode: code)
+        throw PoaProtocolError(status: response.status, errorCode: code, mediaType: response.mediaType)
     }
     if requirePragmaNoCache,
        let pragma = response.headers.first(where: { $0.key.caseInsensitiveCompare("Pragma") == .orderedSame })?.value {

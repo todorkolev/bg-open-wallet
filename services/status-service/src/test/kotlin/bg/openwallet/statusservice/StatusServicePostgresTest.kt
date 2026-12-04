@@ -52,6 +52,7 @@ fun main() {
         oneBitPublicationHeadProof(database)
         pidRestartRolloverAndPostTeardownProof(database, factory, postgres)
         r16StatusServicePostgresProof(postgres)
+        r23FinalDiscoveryAndZeroPoaTeardownProof(postgres)
         productionCompositionProbe(postgres)
     }
 }
@@ -1652,6 +1653,19 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
             check(wiaResp.statusCode() == 200 && kaResp.statusCode() == 200) {
                 "WIA/KA GET routes must return 200, got wia=${wiaResp.statusCode()} ka=${kaResp.statusCode()}"
             }
+            // R23 #3: Regular WIA and KA status JWTs carry exact exp = iat + 2_678_400 (NOT capped at plannedTeardown).
+            val wiaJwtPayload = CompactJwsCodec(wiaSigner).verify(
+                wiaResp.body(), "statuslist+jwt",
+                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id"),
+                statusHeader = true,
+            )
+            val kaJwtPayload = CompactJwsCodec(kaSigner).verify(
+                kaResp.body(), "statuslist+jwt",
+                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id"),
+                statusHeader = true,
+            )
+            check(wiaJwtPayload["exp"].asLong() - wiaJwtPayload["iat"].asLong() == STATUS_EXPIRY_SECONDS)
+            check(kaJwtPayload["exp"].asLong() - kaJwtPayload["iat"].asLong() == STATUS_EXPIRY_SECONDS)
             check(wiaResp.headers().firstValue("content-type").orElse("").startsWith("application/statuslist+jwt"))
             check(kaResp.headers().firstValue("content-type").orElse("").startsWith("application/statuslist+jwt"))
             check(get("/wia/v1/$runId/list-99").statusCode() == 404)
@@ -1805,6 +1819,162 @@ private fun r16StatusServicePostgresProof(postgres: EmbeddedPostgres) {
     }
     println("PASS POSTGRES_R16_ATOMIC_TOMBSTONE_WIA_KA_OUTBOX_UPGRADE")
     println("PROOF R16-#1/#2/#3/#8/#9 repeatable_read=no_split_epoch tombstone_post_expiry=200 wia_ka_routes=200+cascade outbox_immediate=seq2 v7_upgrade_recovery=200")
+}
+
+/** R23 #1 + #8: Final-publication HTTP discovery before public head cutover AND zero-PoA-allocation final teardown. */
+private fun r23FinalDiscoveryAndZeroPoaTeardownProof(postgres: EmbeddedPostgres) {
+    val factory = io.r2dbc.spi.ConnectionFactories.get(postgres.r2dbcUrl)
+    val database = DatabaseClient.create(factory)
+    val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "r23ZeroPoaRun000000001"
+    val issuer = "https://status.bg-open-wallet.test"
+    val start = Instant.parse("2026-09-01T00:00:00Z")
+    val plannedTeardown = start.plus(Duration.ofDays(3))
+    val horizon = plannedTeardown.plus(Duration.ofDays(31))
+    val clock = MutableClock(start)
+    val random = SecureRandom()
+
+    val pidSigner = TestSigner("pid-status-signer")
+    val wiaSigner = TestSigner("wia-status-signer")
+    val kaSigner = TestSigner("ka-status-signer")
+    val poaSigner = TestSigner("poa-status-signer")
+    val allSigners = listOf(pidSigner, wiaSigner, kaSigner, poaSigner)
+    val authority = TestAuthority()
+
+    val mdocUri = "$issuer/pid-mdoc/v1/$runId/list-1"
+    val sdJwtUri = "$issuer/pid-sd-jwt/v1/$runId/list-1"
+    val wiaUri = "$issuer/wia/v1/$runId/list-1"
+    val kaUri = "$issuer/ka/v1/$runId/list-1"
+    val poaUri = "$issuer/poa/v1/$runId/list-1"
+    val mdocDecoys = ByteArray(STATUS_ENTRY_COUNT).also { bytes ->
+        StatusList.create("r23-mdoc", StatusListType.PID_MDOC, random).decoySnapshot().forEach { (idx, code) -> bytes[idx] = code.toByte() }
+    }
+    val sdJwtDecoys = ByteArray(STATUS_ENTRY_COUNT).also { bytes ->
+        StatusList.create("r23-sd", StatusListType.PID_SD_JWT_VC, random).decoySnapshot().forEach { (idx, code) -> bytes[idx] = code.toByte() }
+    }
+    database.sql("DELETE FROM pid_status_list_layout WHERE list_id IN (:m, :s)")
+        .bind("m", mdocUri).bind("s", sdJwtUri).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:u, :r, 'MDOC', :d)")
+        .bind("u", mdocUri).bind("r", runId).bind("d", mdocDecoys).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO pid_status_list_layout(list_id, run_id, configuration, decoys) VALUES(:u, :r, 'SD_JWT', :d)")
+        .bind("u", sdJwtUri).bind("r", runId).bind("d", sdJwtDecoys).fetch().rowsUpdated().block()
+
+    val wiaIdx = 42
+    val kaIdx = 77
+    database.sql("INSERT INTO wp_status_index(kind, list_uri, index_value) VALUES('WIA', :u, :i)")
+        .bind("u", wiaUri).bind("i", wiaIdx).fetch().rowsUpdated().block()
+    database.sql("INSERT INTO wp_status_index(kind, list_uri, index_value) VALUES('KA', :u, :i)")
+        .bind("u", kaUri).bind("i", kaIdx).fetch().rowsUpdated().block()
+
+    val layoutDirectory = java.nio.file.Files.createTempDirectory("r23-wallet-layout")
+    fun writeWalletLayout(lane: String, uri: String, assigned: Int) {
+        val bits = java.util.BitSet(STATUS_ENTRY_COUNT)
+        (0 until STATUS_ENTRY_COUNT).filter { it != assigned }.take(STATUS_DECOY_COUNT).forEach(bits::set)
+        java.nio.file.Files.write(layoutDirectory.resolve(".$lane-${sha256Hex(ascii(uri))}-layout"),
+            bits.toByteArray().copyOf(STATUS_ENTRY_COUNT / 8))
+    }
+    writeWalletLayout("wia", wiaUri, wiaIdx)
+    writeWalletLayout("ka", kaUri, kaIdx)
+
+    val persistence = R2dbcSnapshotPersistence(profileId, runId, database, transactions)
+    val objectStore = R2dbcPublishedObjectStore(database)
+    val finalPersistence = R2dbcFinalPublicationPersistence(profileId, runId, database, transactions)
+    val finalReader = R2dbcFinalPublicationReader(profileId, runId, database)
+    val seal = PrivateOperationSeal.durable(finalPersistence)
+    val chain = PairSnapshotChain(profileId, runId, persistence, clock, SignedSnapshotHeadVerifier(profileId, runId, listOf(pidSigner)))
+    val heartbeat = ProductionPairSnapshotHeartbeat(
+        profileId, runId, issuer, pidSigner, authority, objectStore, PidStatusListReader(database),
+        listOf(mdocUri), listOf(sdJwtUri), database = database, poaSigner = poaSigner,
+        plannedTeardown = plannedTeardown, transactions = transactions,
+    )
+    heartbeat.bind(chain, seal)
+    // Run startup initializes genesis PoA list (0 allocations, 4,096 decoys) and genesis PID snapshot!
+    heartbeat.ensureGenesisPoaList(start)
+    heartbeat.publishGenesisIfAbsent(start)
+    val genesisHead = checkNotNull(chain.currentOrNull())
+    check(genesisHead.sequence == 0L)
+    val poaCount = database.sql("SELECT count(*) AS c FROM status_list WHERE run_id=:run AND list_type='PROOF_OF_AGE_MDOC'")
+        .bind("run", runId).map { r, _ -> r.get("c", Long::class.javaObjectType)!! }.one().block()
+    check(poaCount == 1L) { "startup must create genesis PoA status list with 0 allocations" }
+
+    val walletLists = WalletStatusListService(
+        profileId, runId, issuer, plannedTeardown, allSigners, authority, objectStore,
+        statusDatabase = database, walletDatabase = database, seal = seal, layoutDirectory = layoutDirectory,
+    )
+    val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, plannedTeardown, horizon)
+    var trustCommitted = false
+    val inputs = StatusRuntimeInputs(
+        profileId, runId, start, plannedTeardown, listOf(pidSigner, wiaSigner, kaSigner), authority,
+        persistence, objectStore, heartbeat, UpstreamStatusReader { UpstreamState.VALID }, clock, poaSigner, issuer,
+        finalCoverage = { allSigners.associate { it.logicalKeyId to coverage } },
+        finalTrustCommitted = { _, _ -> trustCommitted },
+    )
+    val handler = StatusHttpHandler(chain, runId, objectStore, issuer, clock, plannedTeardown, finalReader, walletLists, seal,
+        finalTrustCommitted = { _, _ -> trustCommitted })
+    val routes = StatusServiceConfiguration().statusRoutes(handler)
+    val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+        .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+            org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(routes),
+        )).bindNow()
+    try {
+        java.net.http.HttpClient.newHttpClient().use { client ->
+            fun get(path: String, headers: Map<String, String> = emptyMap()) = client.send(
+                java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${server.port()}$path"))
+                    .apply { headers.forEach { (k, v) -> header(k, v) } }.GET().build(),
+                java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            // Before teardown: manifest returns 404.
+            check(get("/final-publication/v1/$runId/manifest.json").statusCode() == 404)
+
+            // Reach plannedTeardown with ZERO PoA allocations and finalize!
+            clock.advanceSeconds(Duration.between(clock.instant(), plannedTeardown).seconds)
+            val scheduler = StatusServiceConfiguration().heartbeat(chain, inputs, seal, finalPersistence, walletLists)
+            scheduler.observeDue()
+            val tombstone = checkNotNull(finalPersistence.loadFinal())
+            check(tombstone.statusObjects.keys == setOf(mdocUri, sdJwtUri, wiaUri, kaUri, poaUri))
+
+            // BEFORE trust head commits (trustCommitted == false):
+            // Public current.jws still holds/blocks pre-cutover, while /final-publication/v1/{runId}/manifest.json
+            // and /final-publication/v1/{runId}/objects/{digest}.jwt AND /pid-pair-snapshot/v1/{runId}/objects/{digest}.jws
+            // serve every prepared final artifact!
+            val manifestResp = get("/final-publication/v1/$runId/manifest.json")
+            check(manifestResp.statusCode() == 200) { "prepared manifest must return 200 before trust CAS, got ${manifestResp.statusCode()}" }
+            val manifest = JSON.readTree(manifestResp.body())
+            check(manifest["schema_version"].asInt() == 1 && manifest["profile_id"].asString() == profileId && manifest["run_id"].asString() == runId)
+            val prior = manifest["prior_pid_snapshot"]
+            check(prior["sequence"].asLong() == 0L && prior["digest"].asString() == sha256Hex(genesisHead.compact.bytes()))
+            val snapNode = manifest["final_pid_snapshot"]
+            val snapDigest = snapNode["compact_jws_sha256"].asString()
+            check(snapDigest == sha256Hex(tombstone.finalPidSnapshot.bytes()))
+            val snapObjResp = get(snapNode["path"].asString())
+            check(snapObjResp.statusCode() == 200 && snapObjResp.body().contentEquals(tombstone.finalPidSnapshot.bytes()))
+            val listsNode = manifest["status_lists"]
+            check(listsNode.size() == 5)
+            for (row in listsNode) {
+                val digest = row["compact_jwt_sha256"].asString()
+                val objResp = get(row["path"].asString())
+                check(objResp.statusCode() == 200 && sha256Hex(objResp.body()) == digest)
+                val layout = row["layout"]
+                check(layout["assigned_indices"].isArray && layout["decoy_invalid_indices"].isArray && layout["decoy_suspended_indices"].isArray)
+                if (row["status_type"].asString() == "PROOF_OF_AGE_MDOC") {
+                    check(layout["assigned_indices"].size() == 0 && layout["decoy_invalid_indices"].size() == 4096 && layout["decoy_suspended_indices"].size() == 0)
+                }
+            }
+            // Negative checks: wrong run_id -> 404, unknown/bad digest -> 404, query/auth/cookie -> 400!
+            check(get("/final-publication/v1/wrong-run/manifest.json").statusCode() == 404)
+            check(get("/final-publication/v1/$runId/objects/${"0".repeat(64)}.jwt").statusCode() == 404)
+            check(get("/final-publication/v1/$runId/objects/not-hex.jwt").statusCode() == 404)
+            check(get("/final-publication/v1/$runId/manifest.json?foo=bar").statusCode() == 400)
+            check(get("/final-publication/v1/$runId/manifest.json", mapOf("Authorization" to "Bearer leak")).statusCode() == 400)
+            check(get("/final-publication/v1/$runId/manifest.json", mapOf("Cookie" to "a=b")).statusCode() == 400)
+            check(get("/final-publication/v1/$runId/objects/${"0".repeat(64)}.jwt", mapOf("Authorization" to "Bearer leak")).statusCode() == 400)
+        }
+    } finally {
+        server.disposeNow()
+    }
+    println("PASS POSTGRES_R23_FINAL_DISCOVERY_AND_ZERO_POA_TEARDOWN")
+    println("PROOF R23-#1/#8 manifest_before_cas=200 objects=5/5 zero_poa_teardown=complete")
 }
 
 private fun productionCompositionProbe(postgres: EmbeddedPostgres) {

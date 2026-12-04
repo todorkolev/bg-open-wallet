@@ -2411,6 +2411,13 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "round22-delayed-anchor-cutover-and-early-shutdown" to { testRound22DelayedAnchorCutoverAndEarlyShutdown(e2eCatalogue()) },
     "round22-trust-genesis-cutover-pinning-schema-expiry" to { testRound22TrustGenesisCutoverPinningSchemaAndExpiry(e2eCatalogue()) },
     "round22-genesis-and-cert-revoke-under-monitor" to { testRound22GenesisAndCertRevokeUnderMonitor(e2eCatalogue()) },
+    "round23-final-list-decoy-layout" to ::testRound23FinalListDecoyLayout,
+    "round23-trusted-time-expired-head-recovery" to { testRound23TrustedTimeExpiredHeadRecovery(e2eCatalogue()) },
+    "round23-spire-ca-signing-horizon-gate" to { testRound23SpireCaSigningHorizonGate(e2eCatalogue()) },
+    "round23-trust-successor-validity-and-bootstrap-catalogue" to ::testRound23TrustSuccessorValidityAndBootstrapCatalogue,
+    "round23-per-record-aead-restart-persistence" to { testRound23PerRecordAeadRestartPersistence(e2eCatalogue()) },
+    "round23-clock-checks-before-irreversible-work" to { testRound23ClockChecksBeforeIrreversibleWork(e2eCatalogue()) },
+    "round23-cutover-missed-teardown-reaper-and-state-size-bound" to { testRound23CutoverMissedTeardownReaperAndStateSizeBound(e2eCatalogue()) },
 )
 
 fun main() {

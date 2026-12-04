@@ -335,7 +335,19 @@ private fun realTerminalCascade(postgres: EmbeddedPostgres) {
 
 private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val database = databaseHarness(postgres)
-    val trust = TestEnvironment.create()
+    listOf("final_status_publication", "final_pid_snapshot", "pair_snapshot_head", "status_run_publication").forEach { table ->
+        database.database.sql("DELETE FROM $table WHERE profile_id=:profile AND run_id=:run")
+            .bind("profile", PROFILE_ID).bind("run", RUN_ID).fetch().rowsUpdated().block()
+    }
+    database.database.sql("DELETE FROM status_outbox WHERE aggregate_id=:run AND event_type='FINAL_STATUS_PUBLICATION'")
+        .bind("run", RUN_ID).fetch().rowsUpdated().block()
+    val initialStatus = statusPairFixture(
+        HarnessClock(RUN_START),
+        runId = RUN_ID,
+        snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
+    )
+    val initialPidDigest = digest(initialStatus.head.compact.bytes())
+    val trust = TestEnvironment.create(pidGenesisDigest = initialPidDigest)
     val staticLedger = ConnectionLedger()
     val staticClient = ObservedTrustStatusClient(staticLedger, trust)
     trust.clock.now = RUN_START.plus(Duration.ofHours(24))
@@ -351,17 +363,6 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
         StatusSigner(id, signer.pair, cert)
     }
     val statusAuthority = StatusAuthority()
-    listOf("final_status_publication", "final_pid_snapshot", "pair_snapshot_head", "status_run_publication").forEach { table ->
-        database.database.sql("DELETE FROM $table WHERE profile_id=:profile AND run_id=:run")
-            .bind("profile", PROFILE_ID).bind("run", RUN_ID).fetch().rowsUpdated().block()
-    }
-    database.database.sql("DELETE FROM status_outbox WHERE aggregate_id=:run AND event_type='FINAL_STATUS_PUBLICATION'")
-        .bind("run", RUN_ID).fetch().rowsUpdated().block()
-    statusPairFixture(
-        HarnessClock(RUN_START),
-        runId = RUN_ID,
-        snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
-    )
     val persistence = R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)
     val operationSeal = PrivateOperationSeal.durable(persistence)
     val statusPublisher = StatusListPublisher(
@@ -441,7 +442,12 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val coverages = statusSigners.associate { it.logicalKeyId to coverage }
     val tombstone = finalizer.createFinal(PLANNED_TEARDOWN, uris, coverages)
     val reader = R2dbcFinalPublicationReader(PROFILE_ID, RUN_ID, database.database)
-    trust.bindFinalStatusSource(strictFinalStatusSource(lists, uris, reader))
+    trust.bindFinalStatusSource(
+        strictFinalStatusSource(
+            lists, uris, reader,
+            bg.openwallet.trustpublication.PriorPidSnapshotHead(initialStatus.head.sequence, initialPidDigest),
+        ),
+    )
     val finalStatusRows = lists.map { list ->
         val uri = uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, digest(tombstone.statusObjects.getValue(uri).bytes()))

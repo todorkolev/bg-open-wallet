@@ -144,7 +144,7 @@ internal fun requireFinalStatusLists(
  */
 data class FrozenFinalListLayout(
     val assignedIndices: Set<Int>,
-    val decoyValidIndices: Set<Int>,
+    val decoyValidIndices: Set<Int> = emptySet(),
     val decoyInvalidIndices: Set<Int>,
     val decoySuspendedIndices: Set<Int> = emptySet(),
 )
@@ -188,14 +188,13 @@ fun requireFinalStatusPacking(encoded: String, bits: Int, layout: FrozenFinalLis
 }
 
 private fun requireFinalListLayout(packed: ByteArray, bits: Int, layout: FrozenFinalListLayout) {
-    val expectedValidDecoys = 3_072
     val expectedInvalidDecoys = if (bits == 1) 4_096 else 2_048
     val expectedSuspendedDecoys = if (bits == 1) 0 else 2_048
-    require(layout.decoyValidIndices.size == expectedValidDecoys)
+    require(layout.decoyValidIndices.isEmpty())
     require(layout.decoyInvalidIndices.size == expectedInvalidDecoys)
     require(layout.decoySuspendedIndices.size == expectedSuspendedDecoys)
     require(layout.assignedIndices.size in 0..9_216)
-    val expectedStates = ByteArray(16_384) // 0 = VALID (unused allocatable or valid decoy)
+    val expectedStates = ByteArray(16_384) // 0 = VALID (unused allocatable)
     val seen = BooleanArray(16_384)
     fun mark(indices: Set<Int>, value: Byte) {
         for (index in indices) {
@@ -205,7 +204,6 @@ private fun requireFinalListLayout(packed: ByteArray, bits: Int, layout: FrozenF
         }
     }
     mark(layout.assignedIndices, 1)
-    mark(layout.decoyValidIndices, 0)
     mark(layout.decoyInvalidIndices, 1)
     mark(layout.decoySuspendedIndices, 2)
     val entriesPerByte = 8 / bits

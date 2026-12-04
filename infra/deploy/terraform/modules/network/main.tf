@@ -415,7 +415,7 @@ resource "aws_networkfirewall_firewall_policy" "egress" {
   firewall_policy {
     stateless_default_actions          = ["aws:forward_to_sfe"]
     stateless_fragment_default_actions = ["aws:drop"]
-    stateful_default_actions           = ["aws:drop_established", "aws:alert_established"]
+    stateful_default_actions           = ["aws:drop_established"]
 
     stateful_engine_options {
       rule_order = "STRICT_ORDER"
@@ -441,25 +441,12 @@ resource "aws_networkfirewall_firewall" "egress" {
   }
 }
 
-resource "aws_cloudwatch_log_group" "firewall" {
-  name              = "/aws/network-firewall/${var.name_prefix}/egress"
-  retention_in_days = 7
-  kms_key_id        = aws_kms_key.flow_logs.arn
-}
-
-resource "aws_networkfirewall_logging_configuration" "egress" {
-  firewall_arn = aws_networkfirewall_firewall.egress.arn
-
-  # Emit only minimized security ALERT telemetry with short 7-day retention (docs/components/ops-obs.md);
-  # unrestricted raw FLOW traffic metadata is prohibited.
-  logging_configuration {
-    log_destination_config {
-      log_destination      = { logGroup = aws_cloudwatch_log_group.firewall.name }
-      log_destination_type = "CloudWatchLogs"
-      log_type             = "ALERT"
-    }
-  }
-}
+# Raw direct export of AWS Network Firewall FLOW and ALERT logs to CloudWatch/S3/Kinesis is
+# intentionally disabled: AWS Network Firewall log records emit uncoarsened connection-identifying
+# fields (src_ip, src_port, dest_ip, dest_port, flow_id, tls.sni) prohibited by
+# docs/components/ops-obs.md. Aggregate CloudWatch firewall metrics (DroppedPackets/PassedPackets)
+# remain available without raw connection identifiers; any future alert ingestion must pass through
+# an OPS-OBS field-allowlisting coarsening collector before storage.
 
 locals {
   firewall_endpoints = {

@@ -424,22 +424,57 @@ private class JavaDeclarations(private val path: String, private val t: SourceTo
         for (i in 1 until t.size) {
             if (t.punct(i, "<") && isTypeName(i - 1)) typeArgumentsEnd(i)?.let { typeEnds[it - 1] = true }
         }
-        for (i in 1 until t.size) {
+        var i = 1
+        while (i < t.size) {
+            if (typeEnds[i - 1] && t.punct(i, "@")) {
+                var j = i
+                while (t.punct(j, "@")) j = annotationEnd(j) ?: break
+                if (t.punct(j, "...")) {
+                    typeEnds[j] = true
+                    i = j + 1
+                    continue
+                }
+                if (t.punct(j, "[") && t.punct(j + 1, "]")) {
+                    typeEnds[j + 1] = true
+                    i = j + 2
+                    continue
+                }
+            }
             if (t.punct(i, "...") && typeEnds[i - 1]) typeEnds[i] = true
             if (t.punct(i, "]") && t.punct(i - 1, "[") && typeEnds.getOrElse(i - 2) { false }) typeEnds[i] = true
+            i++
         }
+    }
+
+    /** The index after a Java type-use annotation `@pkg.Ann(...)` starting at [atIndex], or null if malformed. */
+    private fun annotationEnd(atIndex: Int): Int? {
+        if (!t.punct(atIndex, "@")) return null
+        var i = atIndex + 1
+        if (t[i]?.kind != TokenKind.IDENTIFIER) return null
+        i++
+        while (t.punct(i, ".") && t[i + 1]?.kind == TokenKind.IDENTIFIER) i += 2
+        if (t.punct(i, "(")) i = t.partner(i) + 1
+        return i
     }
 
     /** The index after the `>` closing type arguments at [open]; null when any token cannot occur in a type. */
     private fun typeArgumentsEnd(open: Int): Int? {
         var depth = 0
-        for (i in open until t.size) {
+        var i = open
+        while (i < t.size) {
             val token = t[i]!!
             when {
-                token.isPunct("<") -> depth++
-                token.isPunct(">") -> if (--depth == 0) return i + 1
-                token.kind == TokenKind.IDENTIFIER -> Unit
-                token.kind == TokenKind.PUNCT && token.text in TYPE_ARGUMENT_PUNCT -> Unit
+                token.isPunct("<") -> {
+                    depth++
+                    i++
+                }
+                token.isPunct(">") -> {
+                    if (--depth == 0) return i + 1
+                    i++
+                }
+                token.isPunct("@") -> i = annotationEnd(i) ?: return null
+                token.kind == TokenKind.IDENTIFIER -> i++
+                token.kind == TokenKind.PUNCT && token.text in TYPE_ARGUMENT_PUNCT -> i++
                 else -> return null
             }
         }

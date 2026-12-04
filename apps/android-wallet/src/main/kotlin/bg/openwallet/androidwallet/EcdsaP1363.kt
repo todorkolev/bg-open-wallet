@@ -38,10 +38,15 @@ internal object EcdsaP1363 {
         return derToP1363(der)
     }
 
-    fun verify(publicKey: PublicKey, message: ByteArray, signature: ByteArray): Boolean {
+    fun verify(
+        publicKey: PublicKey,
+        message: ByteArray,
+        signature: ByteArray,
+        requireLowS: Boolean = false,
+    ): Boolean {
         requireP256PublicKey(publicKey)
         val der = try {
-            p1363ToDer(signature)
+            p1363ToDer(signature, requireLowS = requireLowS)
         } catch (_: IllegalArgumentException) {
             return false
         }
@@ -77,10 +82,13 @@ internal object EcdsaP1363 {
         return fixedWidth(r) + fixedWidth(outputS)
     }
 
-    fun p1363ToDer(signature: ByteArray): ByteArray {
+    fun p1363ToDer(signature: ByteArray, requireLowS: Boolean = false): ByteArray {
         require(signature.size == SIGNATURE_BYTES) { "ES256 P1363 signature must be 64 bytes" }
         val r = requireScalar(BigInteger(1, signature.copyOfRange(0, SCALAR_BYTES)))
         val s = requireScalar(BigInteger(1, signature.copyOfRange(SCALAR_BYTES, SIGNATURE_BYTES)))
+        if (requireLowS) {
+            require(s <= halfOrder) { "ES256 signature must be low-S" }
+        }
         return DerEncoding.sequence(DerEncoding.integer(r), DerEncoding.integer(s))
     }
 

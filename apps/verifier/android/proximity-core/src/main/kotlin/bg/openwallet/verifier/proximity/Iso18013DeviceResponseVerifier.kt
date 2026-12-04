@@ -75,6 +75,7 @@ object Iso18013DeviceResponseVerifier {
     )
     private const val MAX_DEVICE_RESPONSE_BYTES = 256 * 1024
     private const val MAX_CBOR_DEPTH = 16
+    private const val MAX_MSO_VALIDITY_SECONDS = 30L * 86_400L
     private const val COSE_ALG_ES256 = -7
     private const val COSE_ALG_HMAC_256_256 = 5
     private const val COSE_HEADER_ALG = 1
@@ -192,14 +193,32 @@ object Iso18013DeviceResponseVerifier {
         val issuerSigned = StrictCborReader(issuerSignedBytes).readStringMap()
         val issuerAuthBytes = requireNotNull(issuerSigned["issuerAuth"]) { "IssuerSigned missing issuerAuth" }
         val (msoBytes, matchedRoot, signer) = verifyIssuerAuthAndExtractMso(issuerAuthBytes, trustedIacaRoots, now, requireDsEku, ekuExemptIacaRoots)
-        val parsedMso = parseAndValidateMso(msoBytes, expectedDocType = docType, now = now, signer = signer)
+        val parsedMso = parseAndValidateMso(
+            taggedOrRawMso = msoBytes,
+            expectedDocType = docType,
+            now = now,
+            signer = signer,
+            matchedRoot = matchedRoot,
+        )
         val fixtureRoot = statusExemptIacaRoots.any { it.encoded.contentEquals(matchedRoot.encoded) }
         if (!fixtureRoot && (requireDocumentTrust || documentTrust != null)) {
             val trust = documentTrust ?: throw CredentialStatusUnknown("Document signer trust is unavailable")
             val status = parsedMso.status ?: throw CredentialStatusUnknown("MSO carries no status reference")
             val uri = URI.create(status.uri)
             require(uri.scheme == "https" && uri.path.matches(Regex("/poa/v1/${trust.runId}/list-[1-9][0-9]*")))
-            trust.requireDocumentSigner(signer, matchedRoot, parsedMso.signedAt, now)
+            val matchedSigner = trust.requireDocumentSignerRecord(signer, matchedRoot, parsedMso.signedAt, now)
+            require(parsedMso.validFrom == matchedSigner.signingNotBefore) {
+                "MSO validFrom does not match authenticated document signer activation timestamp"
+            }
+            val expectedValidUntil = listOfNotNull(
+                parsedMso.validFrom.plusSeconds(MAX_MSO_VALIDITY_SECONDS),
+                signer.notAfter.toInstant(),
+                matchedRoot.notAfter.toInstant(),
+                trust.plannedTeardown,
+            ).min()
+            require(parsedMso.validUntil == expectedValidUntil) {
+                "MSO validUntil does not match deterministic validity cap"
+            }
         }
         val statusExempt = !requireStatusCheck || fixtureRoot
         if (!statusExempt || (statusChecker != null && parsedMso.status != null)) {
@@ -388,6 +407,8 @@ object Iso18013DeviceResponseVerifier {
         val devicePublicKey: PublicKey,
         val status: MsoStatusReference?,
         val signedAt: Instant,
+        val validFrom: Instant,
+        val validUntil: Instant,
     )
 
     private fun parseAndValidateMso(
@@ -395,6 +416,7 @@ object Iso18013DeviceResponseVerifier {
         expectedDocType: String,
         now: Instant,
         signer: X509Certificate,
+        matchedRoot: X509Certificate,
     ): ParsedMso {
         val outer = StrictCborReader(taggedOrRawMso)
         val msoBytes = outer.expectTag24Bytes().also { outer.requireEnd() }
@@ -417,8 +439,14 @@ object Iso18013DeviceResponseVerifier {
         require(!validFrom.isBefore(signer.notBefore.toInstant()) && !validUntil.isAfter(signer.notAfter.toInstant())) {
             "MSO exceeds document signer validity"
         }
+        require(!validFrom.isBefore(matchedRoot.notBefore.toInstant()) && !validUntil.isAfter(matchedRoot.notAfter.toInstant())) {
+            "MSO exceeds IACA root validity"
+        }
         require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
+        require(!validUntil.isAfter(validFrom.plusSeconds(MAX_MSO_VALIDITY_SECONDS))) {
+            "MSO validity exceeds 30-day maximum"
+        }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) {
             "MSO validity window invalid at verification time"
         }
@@ -458,7 +486,14 @@ object Iso18013DeviceResponseVerifier {
             MsoStatusReference(idx.toLong(), uri)
         }
 
-        return ParsedMso(valueDigests = parsedDigests, devicePublicKey = devicePublicKey, status = status, signedAt = signed)
+        return ParsedMso(
+            valueDigests = parsedDigests,
+            devicePublicKey = devicePublicKey,
+            status = status,
+            signedAt = signed,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        )
     }
 
     private fun verifyIssuerSignedItemsAndExtractAge(
@@ -573,12 +608,14 @@ object Iso18013DeviceResponseVerifier {
         reader.skipOptionalTag(18)
         require(reader.readHead(4) == 4) { "deviceSignature COSE_Sign1 must be a 4-element array" }
         val protectedHeader = reader.readBytes()
-        reader.readEncoded() // unprotected header map
+        val unprotectedHeader = reader.readEncoded()
         reader.expectNull()
         val signature = reader.readBytes()
         reader.requireEnd()
 
         val protectedMap = StrictCborReader(protectedHeader).readIntMap()
+        val unprotectedMap = StrictCborReader(unprotectedHeader).readIntMap()
+        validateCoseHeaderBuckets(protectedMap, unprotectedMap, setOf(COSE_HEADER_ALG))
         val alg = StrictCborReader(requireNotNull(protectedMap[COSE_HEADER_ALG]) { "deviceSignature missing alg" }).onlyInt()
         require(alg == COSE_ALG_ES256) { "Unsupported deviceSignature algorithm: $alg" }
 
@@ -607,12 +644,14 @@ object Iso18013DeviceResponseVerifier {
         reader.skipOptionalTag(17)
         require(reader.readHead(4) == 4) { "deviceMac COSE_Mac0 must be a 4-element array" }
         val protectedHeader = reader.readBytes()
-        reader.readEncoded() // unprotected header map
+        val unprotectedHeader = reader.readEncoded()
         reader.expectNull()
         val tag = reader.readBytes()
         reader.requireEnd()
 
         val protectedMap = StrictCborReader(protectedHeader).readIntMap()
+        val unprotectedMap = StrictCborReader(unprotectedHeader).readIntMap()
+        validateCoseHeaderBuckets(protectedMap, unprotectedMap, setOf(COSE_HEADER_ALG))
         val alg = StrictCborReader(requireNotNull(protectedMap[COSE_HEADER_ALG]) { "deviceMac missing alg" }).onlyInt()
         require(alg == COSE_ALG_HMAC_256_256) { "Unsupported deviceMac algorithm: $alg" }
 

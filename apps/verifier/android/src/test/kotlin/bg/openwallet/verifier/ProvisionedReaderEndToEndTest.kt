@@ -66,10 +66,12 @@ class ProvisionedReaderEndToEndTest {
         // Holder credential bound to the holder's device key.
         val device = TestX509.p256()
         val doc = DisclosureMinimizer.AGE_DOCUMENT_TYPE
+        val validFrom = now.minusSeconds(600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val validUntil = minOf(validFrom.plusSeconds(30L * 86_400), issuer.ds.notAfter.toInstant(), issuer.iaca.notAfter.toInstant())
         val issuerSigned = MdocTestIssuer.issuerSigned(
             issuer, doc, doc,
             listOf(DisclosureMinimizer.AGE_ATTRIBUTE to MdocTestIssuer.TRUE),
-            device.public as ECPublicKey, now.minusSeconds(60), now.plusSeconds(86_400),
+            device.public as ECPublicKey, validFrom, validUntil,
             status = 9L to statusUri,
         )
         val validStatus = TokenStatusListEvidence(statusUri, 1, zlib(ByteArray(8)), now.minusSeconds(60), now.plusSeconds(3_600))
@@ -81,7 +83,7 @@ class ProvisionedReaderEndToEndTest {
         session.provisionedReaderSigner = { provisioning.signer() }
         session.presentationTimeSource = { now }
         session.trustedIacaSource = { trust.roots }
-        session.documentTrustSource = { poaTestTrust(issuer, MdocTestPki.create(now, dsEku = false), "https://status.example.test", now) }
+        session.documentTrustSource = { poaTestTrust(issuer, MdocTestPki.create(now, dsEku = false), "https://status.example.test", now, documentSigningStart = validFrom) }
         session.statusCheckerSource = { { reference, instant, _ -> validStatus.status(reference, instant) } }
         var check: CompletedCheck? = null
         var revokedCheck: CompletedCheck? = null
@@ -158,15 +160,22 @@ class ProvisionedReaderEndToEndTest {
         val rpKey = TestX509.p256()
         val rpName = TestX509.name("Test RP Access CA")
         val rpRoot = TestX509.issue(rpName, rpName, rpKey.public, rpKey.private, 1, now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0)
-        val provisioning = VerifierReaderProvisioning(SoftwareKeys(), MemoryStore(), approvedAccessRoots = { listOf(rpRoot) }, clock = { now })
+        var policy: ProximityReaderAccessPolicy? = null
+        val provisioning = VerifierReaderProvisioning(
+            SoftwareKeys(),
+            MemoryStore(),
+            approvedAccessRoots = { listOf(rpRoot) },
+            clock = { now },
+            readerAccessPolicy = { policy },
+        )
         val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Provisioned Age Reader", "Test RP"))
         val readerLeaf = TestX509.issue(
             TestX509.name("Provisioned Age Reader", "Test RP"), rpName, csrKey, rpKey.private, 2,
-            now.minusSeconds(3_600), now.plusSeconds(86_400 * 30L), ca = false, ekus = listOf(TestX509.READER_EKU),
+            now.minusSeconds(3_600), now.plusSeconds(86_400 * 29L), ca = false, ekus = listOf(TestX509.READER_EKU),
         )
-        provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
         val crl = TestX509.crl(rpRoot, rpKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
-        val policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        policy = TestX509.readerAccessPolicy(readerLeaf, crl, now)
+        provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
         return Triple(provisioning, rpRoot, policy)
     }
 

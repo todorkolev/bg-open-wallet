@@ -121,7 +121,9 @@ internal class PoaInternalLifecycle(
             val uri = row.get("wia_status_uri", String::class.java)!!
             val idx = row.get("wia_status_index", Int::class.javaObjectType)!!
             val expiry = Instant.parse(row.get("wia_status_expires_at", String::class.java)!!)
-            require(validUri(uri, "wia") && idx in 0 until STATUS_ENTRY_COUNT && now.isBefore(expiry))
+            val expectedStatusExp = inputs.statusReferenceExpiry
+            require(validUri(uri, "wia") && idx in 0 until STATUS_ENTRY_COUNT &&
+                expiry == expectedStatusExp && now.isBefore(expiry))
             if (row.get("revoked", Boolean::class.javaObjectType) == true) {
                 JSON.createObjectNode().put("status", "REVOKED")
             } else {
@@ -268,8 +270,12 @@ internal class PoaInternalLifecycle(
             upstream(node, "wia"), node.instant("wia_status_exp"), upstream(node, "ka"), node.instant("ka_status_exp"),
             refs, node.instant("created_at"), node.instant("expires_at"))
         validateAssociation(association)
+        val expectedStatusExp = inputs.statusReferenceExpiry
         require(association.createdAt <= now.plusSeconds(5) && now.isBefore(association.expiresAt) &&
-            association.expiresAt <= inputs.plannedTeardown && now.isBefore(association.wiaStatusExp) && now.isBefore(association.kaStatusExp))
+            association.expiresAt <= inputs.plannedTeardown &&
+            association.wiaStatusExp == expectedStatusExp && association.kaStatusExp == expectedStatusExp &&
+            !expectedStatusExp.isBefore(now.plus(java.time.Duration.ofDays(31))) &&
+            expectedStatusExp.isAfter(association.expiresAt))
         val prior = request["prior"]?.let { retirementCommand(it) }
         prior?.let { require(findPrior(it.second) != association.associationId) }
         val prepared = request.deepCopy()

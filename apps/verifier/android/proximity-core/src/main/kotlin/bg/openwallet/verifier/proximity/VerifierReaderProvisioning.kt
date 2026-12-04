@@ -5,12 +5,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.DerEncoding
+import bg.openwallet.androidwallet.DisclosureMinimizer
+import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
+import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.X509Certificates
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
@@ -49,6 +53,10 @@ class VerifierReaderProvisioning(
     private val alias: String = DEFAULT_ALIAS,
     private val admittedReaderEkus: Set<String> = setOf(X509Certificates.READER_AUTH_EKU_OID),
     private val clock: () -> Instant?,
+    private val readerAccessPolicy: () -> ProximityReaderAccessPolicy? = { null },
+    private val plannedTeardown: () -> Instant? = { null },
+    private val expectedIntendedUse: String = DEFAULT_INTENDED_USE,
+    private val requiredAttributes: Set<String> = setOf(DisclosureMinimizer.AGE_ATTRIBUTE),
 ) {
     @Synchronized
     fun certificationRequest(commonName: String, organization: String? = null): ByteArray {
@@ -124,7 +132,18 @@ class VerifierReaderProvisioning(
 
     fun signer(): ReaderRequestSigner? {
         val chain = provisionedChain() ?: return null
-        return runCatching { ReaderRequestSigner.provisioned(keys, alias, chain, clock) }.getOrNull()
+        return runCatching {
+            ReaderRequestSigner.provisioned(
+                keys = keys,
+                alias = alias,
+                chain = chain,
+                clock = clock,
+                readerAccessPolicy = readerAccessPolicy,
+                plannedTeardown = plannedTeardown,
+                expectedIntendedUse = expectedIntendedUse,
+                requiredAttributes = requiredAttributes,
+            )
+        }.getOrNull()
     }
 
     @Synchronized
@@ -143,6 +162,20 @@ class VerifierReaderProvisioning(
         rejectUnless(approvedRoots.isNotEmpty()) { "no approved RP access CA is configured" }
         val leaf = chain.first()
         rejectUnless(leaf.publicKey.encoded.contentEquals(key.publicKey.encoded)) { "reader certificate does not certify this device's reader key" }
+        val leafNotBefore = leaf.notBefore.toInstant()
+        val leafNotAfter = leaf.notAfter.toInstant()
+        rejectUnless(leafNotBefore.isBefore(leafNotAfter) && Duration.between(leafNotBefore, leafNotAfter) <= MAX_LEAF_VALIDITY) {
+            "reader certificate lifetime exceeds 30-day maximum"
+        }
+        val issuerNotAfter = chain[1].notAfter.toInstant()
+        rejectUnless(!leafNotAfter.isAfter(issuerNotAfter)) {
+            "reader certificate notAfter exceeds issuer notAfter"
+        }
+        runCatching { plannedTeardown() }.getOrNull()?.let { teardown ->
+            rejectUnless(!leafNotAfter.isAfter(teardown)) {
+                "reader certificate notAfter exceeds planned environment teardown"
+            }
+        }
         rejectUnless(runCatching { leaf.checkValidity(at) }.isSuccess) { "reader certificate is not currently valid" }
         rejectUnless(leaf.basicConstraints < 0) { "reader certificate must be an end-entity certificate" }
         rejectUnless(leaf.keyUsage?.getOrNull(0) == true) { "reader certificate lacks digitalSignature" }
@@ -163,6 +196,27 @@ class VerifierReaderProvisioning(
         rejectUnless(approvedRoots.any { it.encoded.contentEquals(root.encoded) }) {
             "reader chain root is not an approved RP access CA"
         }
+        val rawPolicy = runCatching { readerAccessPolicy() }.getOrNull()
+            ?: throw ReaderProvisioningRejected("reader access CRL and active RP registration policy are unavailable")
+        val boundPolicy = if (rawPolicy.expectedIntendedUse == null) {
+            rawPolicy.copy(expectedIntendedUse = expectedIntendedUse)
+        } else {
+            rejectUnless(rawPolicy.expectedIntendedUse == expectedIntendedUse) {
+                "reader access policy intended use does not match verifier profile"
+            }
+            rawPolicy
+        }
+        try {
+            MdocDeviceRequestVerifier.verifyReaderAccessPolicy(
+                policy = boundPolicy,
+                leaf = leaf,
+                leafIssuer = chain[1],
+                requestedAttributes = requiredAttributes,
+                now = now,
+            )
+        } catch (error: RuntimeException) {
+            throw ReaderProvisioningRejected("reader access CRL or RP registration policy rejected: ${error.message}", error)
+        }
     }
 
     private inline fun rejectUnless(condition: Boolean, message: () -> String) {
@@ -174,6 +228,8 @@ class VerifierReaderProvisioning(
 
     companion object {
         const val DEFAULT_ALIAS = "bgow.verifier.readerauth.provisioned.v1"
+        const val DEFAULT_INTENDED_USE = "SYNTHETIC_AGE_OVER_18_CHECK"
+        val MAX_LEAF_VALIDITY: Duration = Duration.ofDays(30)
         private const val COMMON_NAME_OID = "2.5.4.3"
         private const val ORGANIZATION_OID = "2.5.4.10"
         private const val KEY_USAGE_OID = "2.5.29.15"

@@ -303,17 +303,18 @@ internal class HttpContractHarness(
         method: String = "POST",
         path: String = requestTarget(URI(command.endpoint)),
         chunked: Boolean = false,
+        rawOrderedHeaders: List<Pair<String, String>>? = null,
     ): ByteArray {
         val headers = linkedMapOf(
+            "DPoP" to command.dpop,
+            "OAuth-Client-Attestation" to command.wia,
+            "OAuth-Client-Attestation-PoP" to command.wiaPop,
             "Content-Type" to "application/x-www-form-urlencoded",
             "Content-Encoding" to "bgow-pad-v1",
             "Accept-Encoding" to "bgow-pad-v1",
             "Cache-Control" to "no-store",
-            "OAuth-Client-Attestation" to command.wia,
-            "OAuth-Client-Attestation-PoP" to command.wiaPop,
-            "DPoP" to command.dpop,
         ).also { headers -> headers.putAll(headerOverrides); removedHeaders.forEach(headers::remove) }
-        val response = exchange(method, path, exactPaddedBody.copyOf(), headers, command.endpoint, chunked)
+        val response = exchange(method, path, exactPaddedBody.copyOf(), headers, command.endpoint, chunked, rawOrderedHeaders = rawOrderedHeaders)
         if (headers["Content-Encoding"] == "bgow-pad-v1") {
             check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
             check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaRefreshResponseBytes)
@@ -331,16 +332,17 @@ internal class HttpContractHarness(
         path: String = requestTarget(URI(command.endpoint)),
         body: ByteArray = command.exactPaddedRequest.bytes(),
         chunked: Boolean = false,
+        rawOrderedHeaders: List<Pair<String, String>>? = null,
     ): ByteArray {
         val headers = linkedMapOf(
+            "Authorization" to "DPoP ${command.accessToken}",
+            "DPoP" to command.dpop,
             "Content-Type" to "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
             "Content-Encoding" to "bgow-pad-v1",
             "Accept-Encoding" to "bgow-pad-v1",
             "Cache-Control" to "no-store",
-            "Authorization" to "DPoP ${command.accessToken}",
-            "DPoP" to command.dpop,
         ).also { headers -> headers.putAll(headerOverrides); removedHeaders.forEach(headers::remove) }
-        val response = exchange(method, path, body.copyOf(), headers, command.endpoint, chunked)
+        val response = exchange(method, path, body.copyOf(), headers, command.endpoint, chunked, rawOrderedHeaders = rawOrderedHeaders)
         check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
         check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaGrantResponseBytes)
         return response.body().copyOf()
@@ -350,7 +352,8 @@ internal class HttpContractHarness(
         val endpoint = service.nonceEndpoint(runId)
         val response = exchange("POST", requestTarget(URI(endpoint)), ByteArray(0), headers, endpoint)
         val value = JSON.readTree(response.body())["c_nonce"].asString()
-        return NonceResult(value, Instant.now().plusSeconds(300))
+        val dpopNonce = response.headers().firstValue("DPoP-Nonce").orElse(null)
+        return NonceResult(value, Instant.now().plusSeconds(300), dpopNonce = dpopNonce)
     }
 
     fun credential(command: CredentialCommand): IssuedCredential {
@@ -488,31 +491,41 @@ internal class HttpContractHarness(
         chunked: Boolean = false,
         returnErrors: Boolean = false,
         uploadPauseMillis: Long = 0,
+        rawOrderedHeaders: List<Pair<String, String>>? = null,
     ): HttpResponse<ByteArray> {
-        val builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(10))
+        val rawPath = URI(path).rawPath
+        val paddedRoute = rawPath.let { it.endsWith("/token") || it.contains("/derivation-grants") }
+        val useCoverSocket = rawOrderedHeaders != null ||
+            (paddedRoute && (rawPath.contains("/derivation-grants") ||
+                headers["Content-Encoding"] == "bgow-pad-v1" ||
+                headers["Accept-Encoding"] == "bgow-pad-v1"))
         val effectiveHeaders = linkedMapOf<String, String>()
         effectiveEndpoint?.let { endpoint ->
             val uri = URI(endpoint)
             effectiveHeaders["Forwarded"] = "proto=${uri.scheme};host=\"${uri.rawAuthority}\""
         }
         effectiveHeaders.putAll(headers)
-        effectiveHeaders.forEach(builder::header)
-        val publisher = when {
-            body == null -> HttpRequest.BodyPublishers.noBody()
-            uploadPauseMillis > 0 -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofInputStream {
-                java.io.SequenceInputStream(java.io.ByteArrayInputStream(body, 0, body.size - 1),
-                    object : java.io.ByteArrayInputStream(byteArrayOf(body.last())) {
-                        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                            if (available() > 0) Thread.sleep(uploadPauseMillis)
-                            return super.read(bytes, offset, length)
-                        }
-                    })
-            }, body.size.toLong())
-            chunked -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofByteArray(body.copyOf()))
-            else -> HttpRequest.BodyPublishers.ofByteArray(body.copyOf())
+        val response = if (useCoverSocket) {
+            sendRawCover(method, path, body ?: ByteArray(0), headers, effectiveEndpoint, chunked, uploadPauseMillis, rawOrderedHeaders)
+        } else {
+            val builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(10))
+            effectiveHeaders.forEach(builder::header)
+            val publisher = when {
+                body == null -> HttpRequest.BodyPublishers.noBody()
+                uploadPauseMillis > 0 -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofInputStream {
+                    java.io.SequenceInputStream(java.io.ByteArrayInputStream(body, 0, body.size - 1),
+                        object : java.io.ByteArrayInputStream(byteArrayOf(body.last())) {
+                            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                                if (available() > 0) Thread.sleep(uploadPauseMillis)
+                                return super.read(bytes, offset, length)
+                            }
+                        })
+                }, body.size.toLong())
+                chunked -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofByteArray(body.copyOf()))
+                else -> HttpRequest.BodyPublishers.ofByteArray(body.copyOf())
+            }
+            client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
         }
-        val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
-        val paddedRoute = URI(path).rawPath.let { it.endsWith("/token") || it.contains("/derivation-grants") }
         if (paddedRoute && headers["Content-Encoding"] == "bgow-pad-v1") {
             val expected = if (URI(path).rawPath.contains("/derivation-grants"))
                 BaselineOracle.poaGrantResponseBytes else BaselineOracle.poaRefreshResponseBytes
@@ -536,6 +549,112 @@ internal class HttpContractHarness(
         if (response.statusCode() >= 400 && !returnErrors) failure(response)
         return response
     }
+    private fun sendRawCover(
+        method: String,
+        path: String,
+        body: ByteArray,
+        headers: Map<String, String>,
+        effectiveEndpoint: String?,
+        chunked: Boolean,
+        uploadPauseMillis: Long,
+        rawOrderedHeaders: List<Pair<String, String>>?,
+    ): HttpResponse<ByteArray> {
+        val targetUri = base.resolve(path)
+        val canonicalBeforeLength = listOf(
+            "Authorization", "DPoP", "OAuth-Client-Attestation", "OAuth-Client-Attestation-PoP",
+            "Content-Type", "Content-Encoding", "Accept-Encoding",
+        )
+        val canonicalAll = (canonicalBeforeLength + "Cache-Control").map { it.lowercase() }.toSet()
+        val requestHeaderBlock = buildString {
+            append("$method $path HTTP/1.1\r\n")
+            append("Host: ${base.rawAuthority}\r\n")
+            if (rawOrderedHeaders != null) {
+                rawOrderedHeaders.forEach { (name, value) -> append("$name: $value\r\n") }
+            } else {
+                for (name in canonicalBeforeLength) {
+                    headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.let {
+                        append("${it.key}: ${it.value}\r\n")
+                    }
+                }
+                if (chunked) append("Transfer-Encoding: chunked\r\n")
+                else append("Content-Length: ${body.size}\r\n")
+                headers.entries.firstOrNull { it.key.equals("Cache-Control", ignoreCase = true) }?.let {
+                    append("${it.key}: ${it.value}\r\n")
+                }
+                headers.forEach { (name, value) ->
+                    if (name.lowercase() !in canonicalAll) append("$name: $value\r\n")
+                }
+            }
+            effectiveEndpoint?.let { endpoint ->
+                val uri = URI(endpoint)
+                append("Forwarded: proto=${uri.scheme};host=\"${uri.rawAuthority}\"\r\n")
+            }
+            append("\r\n")
+        }
+        Socket(base.host, base.port).use { socket ->
+            socket.soTimeout = 12_000
+            val out = socket.getOutputStream()
+            out.write(requestHeaderBlock.toByteArray(StandardCharsets.US_ASCII))
+            if (chunked) {
+                if (body.isNotEmpty()) {
+                    out.write("${body.size.toString(16)}\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    out.write(body)
+                    out.write("\r\n".toByteArray(StandardCharsets.US_ASCII))
+                }
+                out.write("0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            } else if (uploadPauseMillis > 0 && body.isNotEmpty()) {
+                out.write(body, 0, body.size - 1)
+                out.flush()
+                Thread.sleep(uploadPauseMillis)
+                out.write(body.last().toInt())
+            } else if (body.isNotEmpty()) {
+                out.write(body)
+            }
+            out.flush()
+            val input = socket.getInputStream().buffered()
+            fun readLine(): String {
+                val line = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val b = input.read()
+                    if (b < 0) throw java.io.EOFException("Cover exchange aborted")
+                    if (b == '\n'.code) return line.toString(StandardCharsets.US_ASCII).trimEnd('\r')
+                    line.write(b)
+                }
+            }
+            val status = readLine().split(' ')[1].toInt()
+            val headerMap = linkedMapOf<String, MutableList<String>>()
+            while (true) {
+                val line = readLine()
+                if (line.isEmpty()) break
+                val name = line.substringBefore(':').trim()
+                val value = line.substringAfter(':').trim()
+                headerMap.computeIfAbsent(name) { mutableListOf() }.add(value)
+            }
+            val contentLength = headerMap.entries.firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
+                ?.value?.singleOrNull()?.toIntOrNull()
+            val isChunked = headerMap.entries.any {
+                it.key.equals("Transfer-Encoding", ignoreCase = true) && it.value.any { v -> v.contains("chunked", ignoreCase = true) }
+            }
+            val respBody = when {
+                contentLength != null -> input.readNBytes(contentLength)
+                isChunked -> decodeChunked(input.readBytes())
+                else -> ByteArray(0)
+            }
+            val httpHeaders = java.net.http.HttpHeaders.of(headerMap) { _, _ -> true }
+            val req = HttpRequest.newBuilder(targetUri).build()
+            return object : HttpResponse<ByteArray> {
+                override fun statusCode(): Int = status
+                override fun request(): HttpRequest = req
+                override fun previousResponse(): java.util.Optional<HttpResponse<ByteArray>> = java.util.Optional.empty()
+                override fun headers(): java.net.http.HttpHeaders = httpHeaders
+                override fun body(): ByteArray = respBody
+                override fun sslSession(): java.util.Optional<javax.net.ssl.SSLSession> = java.util.Optional.empty()
+                override fun uri(): URI = targetUri
+                override fun version(): HttpClient.Version = HttpClient.Version.HTTP_1_1
+            }
+        }
+    }
+
     private fun failure(response: HttpResponse<ByteArray>): Nothing {
         failure(
             response.statusCode(),

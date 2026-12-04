@@ -318,23 +318,47 @@ private class RunningRoutes(
         contentType: String,
         headers: Map<String, String>,
         uploadPauseMillis: Long = 0,
+        method: String = "POST",
+        rawOrderedHeaders: List<Pair<String, String>>? = null,
     ): RouteResponse = if (path.endsWith("/wallet-attestations")) {
         java.net.Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 7_000
+            val canonicalKeys = setOf(
+                "wallet-unit-authorization", "content-type", "content-encoding", "accept-encoding", "content-length", "cache-control",
+            )
             val request = buildString {
-                append("POST $path HTTP/1.1\r\nHost: wallet-provider.bg-open-wallet.test\r\n")
-                append("Content-Type: $contentType\r\nContent-Length: ${body.size}\r\n")
-                headers.forEach { (name, value) -> append("$name: $value\r\n") }
+                append("$method $path HTTP/1.1\r\nHost: wallet-provider.bg-open-wallet.test\r\n")
+                if (rawOrderedHeaders != null) {
+                    rawOrderedHeaders.forEach { (name, value) -> append("$name: $value\r\n") }
+                } else {
+                    headers.entries.firstOrNull { it.key.equals("Wallet-Unit-Authorization", ignoreCase = true) }?.let {
+                        append("${it.key}: ${it.value}\r\n")
+                    }
+                    append("Content-Type: $contentType\r\n")
+                    headers.entries.firstOrNull { it.key.equals("Content-Encoding", ignoreCase = true) }?.let {
+                        append("${it.key}: ${it.value}\r\n")
+                    }
+                    headers.entries.firstOrNull { it.key.equals("Accept-Encoding", ignoreCase = true) }?.let {
+                        append("${it.key}: ${it.value}\r\n")
+                    }
+                    append("Content-Length: ${body.size}\r\n")
+                    headers.entries.firstOrNull { it.key.equals("Cache-Control", ignoreCase = true) }?.let {
+                        append("${it.key}: ${it.value}\r\n")
+                    }
+                    headers.forEach { (name, value) ->
+                        if (name.lowercase() !in canonicalKeys) append("$name: $value\r\n")
+                    }
+                }
                 append("\r\n")
             }
             socket.getOutputStream().apply {
                 write(request.toByteArray(Charsets.US_ASCII))
-                if (uploadPauseMillis > 0) {
+                if (uploadPauseMillis > 0 && body.isNotEmpty()) {
                     write(body, 0, body.size - 1)
                     flush()
                     Thread.sleep(uploadPauseMillis)
                     write(body.last().toInt())
-                } else {
+                } else if (body.isNotEmpty()) {
                     write(body)
                 }
                 flush()
@@ -1775,7 +1799,31 @@ private fun testWalletAttestationCoverExchangeContract() {
         check(response.status == 409 && decodedAttestation(response).string("code") == "WUA_AMBIGUOUS_RESULT")
         check(workerInterrupted.await(100, TimeUnit.MILLISECONDS))
     }
-    println("PROOF R16-#11 wallet-attestations accept_encoding=mandatory release_window_ms=5000..5100 overrun=aborted")
+    // R23 #6: Out-of-order wire headers and non-POST HTTP methods on wallet-attestations return padded 65,536-byte cover errors.
+    RunningRoutes(context.service, coverReleaseDelay = Duration.ZERO).use { routes ->
+        val validBody = paddedAttestation(attestationInner(context, activated, context.nonce(), targetIndexes = listOf(3)))
+        val validHeaders = attestationHeaders(activated, validBody)
+        val swappedHeaders = listOf(
+            "Content-Type" to mediaType,
+            "Wallet-Unit-Authorization" to validHeaders.getValue("Wallet-Unit-Authorization"),
+            "Content-Encoding" to "bgow-pad-v1",
+            "Accept-Encoding" to "bgow-pad-v1",
+            "Content-Length" to validBody.size.toString(),
+            "Cache-Control" to "no-store",
+        )
+        val reordered = routes.postBytes(path, validBody, mediaType, emptyMap(), rawOrderedHeaders = swappedHeaders)
+        check(reordered.status == 400 && reordered.bodyBytes.size == WALLET_ATTESTATION_BODY_BYTES &&
+            reordered.contentEncoding == "bgow-pad-v1" && decodedAttestation(reordered).string("code") == "WUA_WIA_WIRE_INVALID")
+        for (wrongMethod in listOf("GET", "PUT", "DELETE")) {
+            val methodResp = routes.postBytes(path, ByteArray(0), mediaType, validHeaders, method = wrongMethod)
+            check(methodResp.status == 400 && methodResp.bodyBytes.size == WALLET_ATTESTATION_BODY_BYTES &&
+                methodResp.contentEncoding == "bgow-pad-v1" && methodResp.cacheControl == "no-store" &&
+                decodedAttestation(methodResp).string("code") == "WUA_WIA_WIRE_INVALID") {
+                "non-POST $wrongMethod on wallet-attestations must return padded 400, got ${methodResp.status} size=${methodResp.bodyBytes.size}"
+            }
+        }
+    }
+    println("PROOF R16-#11+R23-#6 wallet-attestations accept_encoding=mandatory header_order=strict non_post=padded release_window_ms=5000..5100 overrun=aborted")
 }
 
 private data class MediaTypeShape(val name: String, val declarations: List<String>, val accepted: Boolean)
