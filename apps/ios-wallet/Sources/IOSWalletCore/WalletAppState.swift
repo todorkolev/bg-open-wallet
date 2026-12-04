@@ -296,8 +296,9 @@ public final class WalletViewModel {
         #endif
     }
 
-    /// Builds a live non-nil proximity reader access policy from bundled configuration and durable
-    /// rollback checkpoint stores; fails closed when unprovisioned or malformed.
+    /// Builds a live non-nil proximity reader access policy from persisted refreshed state (when
+    /// present) or bundled configuration and durable rollback checkpoint stores; fails closed when
+    /// unprovisioned or malformed.
     public static func makeLiveReaderAccessPolicy(
         storage: any DemoWalletStorage,
         runID: String? = nil,
@@ -308,6 +309,23 @@ public final class WalletViewModel {
     ) -> ProximityReaderAccessPolicy {
         let crlStore = PartitionedReaderAccessCRLCheckpointStore(storage: storage)
         let projStore = PartitionedRPProjectionCheckpointStore(storage: storage)
+        let stateStore = PartitionedRPRegistryStateStore(storage: storage)
+        if let persisted = try? stateStore.load(),
+           !persisted.rpRegistryProjectionJWS.isEmpty,
+           !persisted.accessCertificateCRLDER.isEmpty {
+            let persistedSigners = persisted.signersSPKIDER.compactMap { try? WalletECDSA.publicKey(fromSPKI: $0) }
+            if !persistedSigners.isEmpty, persistedSigners.count == persisted.signersSPKIDER.count {
+                return ProximityReaderAccessPolicy(
+                    accessCertificateCRLDER: persisted.accessCertificateCRLDER,
+                    rpRegistryProjectionJWS: persisted.rpRegistryProjectionJWS,
+                    trustedProjectionSigners: persistedSigners,
+                    runID: runID,
+                    expectedGenesisDigest: expectedGenesisDigest,
+                    crlCheckpointStore: crlStore,
+                    projectionCheckpointStore: projStore
+                )
+            }
+        }
         guard let crlText = crlBase64, !crlText.isEmpty,
               let crlDER = Data(base64Encoded: crlText), crlDER.base64EncodedString() == crlText,
               let projection = rpRegistryProjectionJWS, !projection.isEmpty,
@@ -333,16 +351,34 @@ public final class WalletViewModel {
         )
     }
 
+    /// Refreshes the live RP registry projection chain (and updated access-certificate CRL when
+    /// rotated) from the trust origin so proximity ReaderAuth stays valid beyond the initial 24h
+    /// packaged projection window. Fails closed on error, leaving the prior policy intact.
+    @discardableResult
+    public func refreshReaderAccessPolicy() async -> Bool {
+        guard state.mode == .live,
+              let liveGateway = live as? LiveWalletHTTPGateway,
+              let currentPolicy = readerAccessPolicy,
+              !currentPolicy.trustedProjectionSigners.isEmpty else {
+            return false
+        }
+        guard let updated = try? await liveGateway.refreshRPRegistryProjection(policy: currentPolicy) else {
+            return false
+        }
+        readerAccessPolicy = updated
+        return true
+    }
+
     public func withSingleUsePidForPresentation<T>(
-        docType: String? = nil, _ body: (SingleUsePidInstance) throws -> T
+        docType: String? = nil, at now: Date? = nil, _ body: (SingleUsePidInstance) throws -> T
     ) throws -> T? {
-        let now = clock()
+        let verifiedNow = try now ?? requireProximityTrustedTime()
         let matching = docType.map(Self.credentialMatching(docType:))
         if docType == MdocIssuerSignedVerifier.ageDocType, let matching {
-            return try pidBatchPool.withAgePresentation(at: now, matching: matching, body)
+            return try pidBatchPool.withAgePresentation(at: verifiedNow, matching: matching, body)
         }
-        guard (try pidBatchPool.peekNextAvailable(at: now, matching: matching) { _ in () }) != nil else { return nil }
-        return try pidBatchPool.withNextForPresentation(now: now, matching: matching, body)
+        guard (try pidBatchPool.peekNextAvailable(at: verifiedNow, matching: matching) { _ in () }) != nil else { return nil }
+        return try pidBatchPool.withNextForPresentation(now: verifiedNow, matching: matching, body)
     }
 
     /// Selects pool instances whose issuer-signed MSO docType equals the requested docType, so a
@@ -364,7 +400,7 @@ public final class WalletViewModel {
     public func requireProximityRequestSatisfiable(_ request: ParsedMdocDeviceRequest, at now: Date? = nil) throws {
         try MdocDeviceRequestVerifier.requireAgeProfile(request)
         let matching = Self.credentialMatching(docType: request.docType)
-        let checkNow = now ?? trustedTime?() ?? clock()
+        let checkNow = try now ?? requireProximityTrustedTime()
         let checked: Void? = try pidBatchPool.peekNextAvailable(at: checkNow, matching: matching) { next in
             try MdocDeviceResponseBuilder.requireSatisfiable(request, issuerSigned: next.encodedCredential)
         }
@@ -416,7 +452,8 @@ public final class WalletViewModel {
     /// `issuerSigned` with an empty `deviceAuth: {}`.
     ///
     /// Allow is refused (`SCREEN_LOCK_REQUIRED`) unless the device has a passcode / biometric
-    /// owner authentication, and refused (`CREDENTIAL_UNAVAILABLE`) when the pool is empty or
+    /// owner authentication, refused (`READER_TRUST_UNCONFIGURED`) if accepted trusted time has
+    /// expired during consent, and refused (`CREDENTIAL_UNAVAILABLE`) when the pool is empty or
     /// cannot satisfy the request; a response without documents is never sent.
     public func approveIncomingBlePresentation(
         _ pending: IncomingMdocSessionRequest,
@@ -428,9 +465,10 @@ public final class WalletViewModel {
             guard deviceSecured else {
                 throw MdocRequestRefused(.screenLockRequired, "A device passcode is required to share nearby")
             }
-            try requireProximityRequestSatisfiable(pending.parsedRequest)
+            let verifiedNow = try requireProximityTrustedTime()
+            try requireProximityRequestSatisfiable(pending.parsedRequest, at: verifiedNow)
             guard var encryptedSessionData: Data = try withSingleUsePidForPresentation(
-                docType: pending.parsedRequest.docType, { pid in
+                docType: pending.parsedRequest.docType, at: verifiedNow, { pid in
                 var response = try pending.buildSignedDeviceResponse(issuerSigned: pid.encodedCredential) { sigStructure in
                     try signDeviceAuth(pid.keyAlias, sigStructure)
                 }
@@ -483,6 +521,7 @@ public final class WalletViewModel {
         clearConsent()
         await previous.clearSession()
         await refresh()
+        await refreshReaderAccessPolicy()
     }
 
     public func beginDisclosure(_ scenario: DisclosureScenario) async {
@@ -613,6 +652,7 @@ public final class WalletViewModel {
             }
         }
         await refresh()
+        await refreshReaderAccessPolicy()
     }
 
     public func clearSession() async {

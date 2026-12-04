@@ -249,6 +249,75 @@ spec:
       ports:
         - protocol: TCP
           port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: efs-csi-controller
+  namespace: kube-system
+spec:
+  podSelector:
+    matchLabels:
+      app: efs-csi-controller
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # kubelet liveness probe (csi liveness-probe sidecar, healthz 9909).
+    - from:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 9909
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Kubernetes API on the private EKS endpoint.
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32
+        - ipBlock:
+            cidr: 10.50.70.0/24
+        - ipBlock:
+            cidr: 10.50.71.0/24
+        - ipBlock:
+            cidr: 10.50.72.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    # AWS EFS / EC2 / STS / EKS-auth HTTPS APIs (PrivateLink endpoints and regional EFS control plane).
+    - to:
+        - ipBlock:
+            cidr: 10.50.10.0/24
+        - ipBlock:
+            cidr: 10.50.11.0/24
+        - ipBlock:
+            cidr: 10.50.12.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+    # EKS Pod Identity Agent credential endpoint (aws_eks_pod_identity_association.efs_csi).
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+      ports:
+        - protocol: TCP
+          port: 80
 
 # ------------------------------------------------------------------------- ingress-nginx
 ---

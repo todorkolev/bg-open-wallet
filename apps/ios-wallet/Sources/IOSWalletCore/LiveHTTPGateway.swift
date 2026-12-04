@@ -1767,26 +1767,20 @@ extension LiveWalletHTTPGateway {
     }
 
     public func refreshTrustedTime() async throws -> Date? {
-        if let existing = trustedTime?() { return existing }
-        guard let client = trustedTimeClient else { return nil }
+        guard let client = trustedTimeClient else { return trustedTime?() }
         let base = trustedTimeOrigin.hasSuffix("/") ? String(trustedTimeOrigin.dropLast()) : trustedTimeOrigin
-        guard let chainURL = URL(string: "\(base)/trusted-time/\(client.runID)/chain"),
-              let refreshURL = URL(string: "\(base)/trusted-time/\(client.runID)/refresh") else {
-            throw LiveWalletError.trustRequired
-        }
-        var chainRequest = URLRequest(url: chainURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        chainRequest.httpMethod = "GET"
-        let chainResponse = try await transport.exchange(chainRequest, limit: 262_144)
-        guard chainResponse.status == 200,
-              let chainText = String(data: chainResponse.body, encoding: .utf8) else {
-            throw LiveWalletError.trustRequired
-        }
-        let anchorLinks = chainText
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        let anchorLinks = try await fetchSignedChain(
+            origin: base,
+            prefix: "trusted-time",
+            runID: client.runID,
+            artifactID: "TRUSTED_TIME_SIGNED_ANCHOR",
+            acceptedHead: client.acceptedHead
+        )
         try client.captureChain(anchorLinks)
         let requestBody = try client.begin()
+        guard let refreshURL = URL(string: "\(base)/trusted-time/\(client.runID)/refresh") else {
+            throw LiveWalletError.trustRequired
+        }
         var refreshRequest = URLRequest(url: refreshURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         refreshRequest.httpMethod = "POST"
         refreshRequest.httpBody = requestBody
@@ -1795,11 +1789,214 @@ extension LiveWalletHTTPGateway {
         refreshRequest.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         let proofResponse = try await transport.exchange(refreshRequest, limit: 16_384)
         guard proofResponse.status == 200,
+              proofResponse.mediaType == WalletTrustedTime.refreshProofMediaType,
               let proofText = String(data: proofResponse.body, encoding: .utf8) else {
             throw LiveWalletError.trustRequired
         }
         try client.accept(proofText)
         return client.now()
+    }
+
+    public func refreshRPRegistryProjection(
+        policy: ProximityReaderAccessPolicy
+    ) async throws -> ProximityReaderAccessPolicy {
+        var acceptedNow = trustedTime?()
+        if acceptedNow == nil {
+            acceptedNow = try await refreshTrustedTime()
+        }
+        guard let now = acceptedNow else { throw LiveWalletError.trustRequired }
+        let resolvedRunID = try resolveRPProjectionRunID(policy: policy)
+        let prior = try policy.projectionCheckpointStore.load(runID: resolvedRunID)
+        let base = trustedTimeOrigin.hasSuffix("/") ? String(trustedTimeOrigin.dropLast()) : trustedTimeOrigin
+        let chain = try await fetchSignedChain(
+            origin: base,
+            prefix: "rp-registry",
+            runID: resolvedRunID,
+            artifactID: "PROJECTION_RP_REGISTRY",
+            acceptedHead: prior.map { ($0.sequence, $0.envelopeSHA256) }
+        )
+        let verified = try MdocDeviceRequestVerifier.verifyRPProjectionChain(
+            chain,
+            policy: policy,
+            now: now,
+            commitCheckpoint: false
+        )
+        var crlDER = policy.accessCertificateCRLDER
+        if let expectedCRLSHA256 = verified.expectedCRLSHA256,
+           (crlDER.isEmpty || (try? WalletEncoding.sha256Hex(crlDER)) != expectedCRLSHA256),
+           let dp = verified.crlDistributionPoint,
+           let crlURL = URL(string: dp),
+           let originURL = URL(string: base),
+           crlURL.scheme?.lowercased() == originURL.scheme?.lowercased(),
+           crlURL.host?.lowercased() == originURL.host?.lowercased(),
+           crlURL.port == originURL.port,
+           crlURL.query == nil, crlURL.fragment == nil {
+            var crlReq = URLRequest(url: crlURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            crlReq.httpMethod = "GET"
+            crlReq.setValue("application/pkix-crl", forHTTPHeaderField: "Accept")
+            let crlResp = try await transport.exchange(crlReq, limit: 262_144)
+            guard crlResp.status == 200,
+                  !crlResp.body.isEmpty,
+                  (try? WalletEncoding.sha256Hex(crlResp.body)) == expectedCRLSHA256 else {
+                throw LiveWalletError.trustRequired
+            }
+            crlDER = crlResp.body
+        }
+        try PartitionedRPRegistryStateStore(storage: storage).save(
+            PersistedRPRegistryState(
+                rpRegistryProjectionJWS: verified.headJWS,
+                accessCertificateCRLDER: crlDER,
+                signersSPKIDER: policy.trustedProjectionSigners.map(\.spkiDER)
+            )
+        )
+        if prior == nil || verified.checkpoint.sequence > (prior?.sequence ?? -1) {
+            try policy.projectionCheckpointStore.save(verified.checkpoint)
+        }
+        return ProximityReaderAccessPolicy(
+            accessCertificateCRLDER: crlDER,
+            rpRegistryProjectionJWS: verified.headJWS,
+            trustedProjectionSigners: policy.trustedProjectionSigners,
+            runID: verified.runID,
+            expectedGenesisDigest: policy.expectedGenesisDigest,
+            rpRegistryProjectionChain: [],
+            expectedRPID: policy.expectedRPID,
+            expectedServiceID: policy.expectedServiceID,
+            expectedServiceInstanceID: policy.expectedServiceInstanceID,
+            expectedIntendedUse: policy.expectedIntendedUse,
+            crlCheckpointStore: policy.crlCheckpointStore,
+            projectionCheckpointStore: policy.projectionCheckpointStore
+        )
+    }
+
+    private func resolveRPProjectionRunID(policy: ProximityReaderAccessPolicy) throws -> String {
+        if let runID = policy.runID, !runID.isEmpty { return runID }
+        if let clientRunID = trustedTimeClient?.runID, !clientRunID.isEmpty { return clientRunID }
+        let parts = policy.rpRegistryProjectionJWS.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 3,
+           let payloadBytes = try? WalletEncoding.decodeBase64URL(String(parts[1]), field: "RP projection payload"),
+           let obj = try? LiveResponseJSON.object(payloadBytes),
+           let runID = obj["run_id"] as? String, !runID.isEmpty {
+            return runID
+        }
+        throw LiveWalletError.trustRequired
+    }
+
+    private func fetchSignedChain(
+        origin: String,
+        prefix: String,
+        runID: String,
+        artifactID: String,
+        acceptedHead: (sequence: Int64, digest: String)?
+    ) async throws -> [String] {
+        _ = try LiveCredentialWire.canonicalBase64URL(runID, bytes: 16)
+        guard let currentURL = URL(string: "\(origin)/\(prefix)/\(runID)/current.jws") else {
+            throw LiveWalletError.trustRequired
+        }
+        var currentReq = URLRequest(url: currentURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        currentReq.httpMethod = "GET"
+        currentReq.setValue(WalletTrustedTime.signedChainObjectMediaType, forHTTPHeaderField: "Accept")
+        let currentResp = try await transport.exchange(currentReq, limit: 262_144)
+        guard currentResp.status == 200,
+              currentResp.mediaType == WalletTrustedTime.signedChainObjectMediaType,
+              let currentRaw = String(data: currentResp.body, encoding: .utf8) else {
+            throw LiveWalletError.trustRequired
+        }
+        let currentCompact = currentRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !currentCompact.isEmpty, !currentCompact.contains("\n"), !currentCompact.contains("\r") else {
+            throw LiveWalletError.trustRequired
+        }
+        let currentParts = currentCompact.split(separator: ".", omittingEmptySubsequences: false)
+        guard currentParts.count == 3,
+              let currentPayloadBytes = try? WalletEncoding.decodeBase64URL(String(currentParts[1]), field: "chain head payload"),
+              let currentPayload = try? LiveResponseJSON.object(currentPayloadBytes),
+              currentPayload["profile_id"] as? String == WalletTrustedTime.profileID,
+              currentPayload["run_id"] as? String == runID else {
+            throw LiveWalletError.trustRequired
+        }
+        let targetSequence = try LiveCredentialWire.integer(currentPayload["sequence"])
+        guard targetSequence >= 0 else { throw LiveWalletError.trustRequired }
+        let targetDigest = try WalletEncoding.sha256Hex(Data(currentCompact.utf8))
+
+        if let accepted = acceptedHead {
+            if targetSequence < accepted.sequence { throw LiveWalletError.trustRequired }
+            if targetSequence == accepted.sequence {
+                guard targetDigest == accepted.digest else { throw LiveWalletError.trustRequired }
+                return [currentCompact]
+            }
+        }
+
+        let expectedPageFields: Set<String> = [
+            "schema_version", "artifact_id", "profile_id", "run_id",
+            "first_sequence", "last_sequence", "target_head_sequence",
+            "target_head_digest", "has_more", "objects",
+        ]
+        var expectedFirst: Int64 = acceptedHead.map { $0.sequence + 1 } ?? 0
+        var assembled: [String] = []
+        var firstPage = true
+        let maxPages = 32
+        let maxObjects = 3_000
+        for _ in 0..<maxPages {
+            let pagePath: String
+            if firstPage, let accepted = acceptedHead {
+                pagePath = "/\(prefix)/\(runID)/successors-after/\(accepted.sequence)/through/\(targetSequence).json"
+            } else {
+                pagePath = "/\(prefix)/\(runID)/chain-page/\(expectedFirst)/through/\(targetSequence).json"
+            }
+            firstPage = false
+            guard let pageURL = URL(string: origin + pagePath) else {
+                throw LiveWalletError.trustRequired
+            }
+            var pageReq = URLRequest(url: pageURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            pageReq.httpMethod = "GET"
+            pageReq.setValue(WalletTrustedTime.signedChainMediaType, forHTTPHeaderField: "Accept")
+            let pageResp = try await transport.exchange(pageReq, limit: 33_554_432)
+            guard pageResp.status == 200,
+                  pageResp.mediaType == WalletTrustedTime.signedChainMediaType else {
+                throw LiveWalletError.trustRequired
+            }
+            let page = try LiveResponseJSON.object(pageResp.body)
+            guard Set(page.keys) == expectedPageFields,
+                  try LiveCredentialWire.integer(page["schema_version"]) == 1,
+                  page["artifact_id"] as? String == artifactID,
+                  page["profile_id"] as? String == WalletTrustedTime.profileID,
+                  page["run_id"] as? String == runID,
+                  try LiveCredentialWire.integer(page["first_sequence"]) == expectedFirst,
+                  try LiveCredentialWire.integer(page["target_head_sequence"]) == targetSequence,
+                  page["target_head_digest"] as? String == targetDigest,
+                  let objects = page["objects"] as? [String],
+                  (1...120).contains(objects.count),
+                  let hasMoreNum = page["has_more"] as? NSNumber,
+                  CFGetTypeID(hasMoreNum) == CFBooleanGetTypeID() else {
+                throw LiveWalletError.trustRequired
+            }
+            let lastSeq = try LiveCredentialWire.integer(page["last_sequence"])
+            let hasMore = hasMoreNum.boolValue
+            guard lastSeq == expectedFirst + Int64(objects.count) - 1,
+                  lastSeq <= targetSequence,
+                  hasMore == (lastSeq < targetSequence),
+                  assembled.count + objects.count <= maxObjects else {
+                throw LiveWalletError.trustRequired
+            }
+            for item in objects {
+                let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.utf8.count <= 262_144 else {
+                    throw LiveWalletError.trustRequired
+                }
+                assembled.append(trimmed)
+            }
+            if !hasMore {
+                guard lastSeq == targetSequence,
+                      let lastObject = assembled.last,
+                      lastObject == currentCompact,
+                      (try? WalletEncoding.sha256Hex(Data(lastObject.utf8))) == targetDigest else {
+                    throw LiveWalletError.trustRequired
+                }
+                return assembled
+            }
+            expectedFirst = lastSeq + 1
+        }
+        throw LiveWalletError.trustRequired
     }
 
     public func reconcilePoaRetirementBlockOnStartup() async {

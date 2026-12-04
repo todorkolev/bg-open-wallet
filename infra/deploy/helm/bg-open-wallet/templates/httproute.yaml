@@ -1,17 +1,24 @@
 {{- /*
 Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes + BackendTLSPolicy - the migration path off
 the retired ingress-nginx controller. TLS 1.3 terminates on the referenced Gateway listener.
-- HTTPRouteRule.sessionPersistence requires Gateway API >= v1.2 experimental channel (or v1.4+
-  with sessionPersistence CRD support), pinned in global.ingress.gatewayApi.{crdVersion,channel}.
+- HTTPRouteRule.sessionPersistence remains in the Gateway API experimental channel even in v1.4+;
+  it requires Gateway API >= v1.2 with channel: experimental (pinned in global.ingress.gatewayApi).
 - HTTPS/mTLS backends (including operator-portal modules with OPERATOR_TLS_CLIENT_AUTH=require)
-  render a BackendTLSPolicy and require Gateway backend client certificate configuration
-  (Gateway.spec.backendTLS.clientCertificateRef / controller ClientTrafficPolicy referencing
-  global.ingress.gatewayApi.backendMtlsClientCertRef issued by OPERATOR_TLS_CLIENT_CA_FILE).
+  render BackendTLSPolicy using gateway.networking.k8s.io/v1 for crdVersion >= v1.4.0 (standard or
+  experimental) and gateway.networking.k8s.io/v1alpha3 for v1.2.x/v1.3.x (experimental only), and
+  require Gateway backend client certificate configuration (Gateway.spec.backendTLS.clientCertificateRef
+  or controller ClientTrafficPolicy referencing global.ingress.gatewayApi.backendMtlsClientCertRef
+  issued by OPERATOR_TLS_CLIENT_CA_FILE).
 */ -}}
 {{- $gw := .Values.global.ingress.gatewayApi | default dict }}
 {{- if and .Values.global.ingress.enabled $gw.enabled }}
-{{- $crdVer := $gw.crdVersion | default "" }}
-{{- $channel := $gw.channel | default "" }}
+{{- $crdVer := toString ($gw.crdVersion | default "") }}
+{{- $channel := toString ($gw.channel | default "") }}
+{{- $isValidCrdVer := regexMatch "^v1\\.([2-9]|[1-9][0-9])\\.[0-9]+$" $crdVer }}
+{{- $isV14Plus := regexMatch "^v1\\.([4-9]|[1-9][0-9])\\.[0-9]+$" $crdVer }}
+{{- if not (has $channel (list "experimental" "standard")) }}
+{{- fail (printf "global.ingress.gatewayApi.channel must be 'experimental' or 'standard' (got %q)" $channel) }}
+{{- end }}
 {{- $backendClientCert := $gw.backendMtlsClientCertRef | default "" }}
 {{- $services := dict }}
 {{- $_ := include "bg-open-wallet.collectServices" (dict "root" . "out" $services) }}
@@ -22,20 +29,25 @@ the retired ingress-nginx controller. TLS 1.3 terminates on the referenced Gatew
 {{- $hasAffinity := and $svc.ingress.sessionAffinity $svc.ingress.sessionAffinity.enabled }}
 {{- if $hasAffinity }}
 {{- if not ($gw.sessionPersistenceSupported | default false) }}
-{{- fail (printf "Service %s requires Gateway API HTTPRouteRule.sessionPersistence; set global.ingress.gatewayApi.sessionPersistenceSupported=true on a cluster with Gateway API >= v1.2 experimental channel (or v1.4+)" $serviceName) }}
+{{- fail (printf "Service %s requires Gateway API HTTPRouteRule.sessionPersistence; set global.ingress.gatewayApi.sessionPersistenceSupported=true on a cluster with Gateway API >= v1.2 experimental channel" $serviceName) }}
 {{- end }}
-{{- if not (regexMatch "^v1\\.([2-9]|[1-9][0-9])\\.[0-9]+$" $crdVer) }}
+{{- if not $isValidCrdVer }}
 {{- fail (printf "global.ingress.gatewayApi.crdVersion (%q) must pin Gateway API >= v1.2.0 when HTTPRouteRule.sessionPersistence is rendered" $crdVer) }}
 {{- end }}
-{{- $isV14Plus := regexMatch "^v1\\.([4-9]|[1-9][0-9])\\.[0-9]+$" $crdVer }}
-{{- if and (not $isV14Plus) (ne $channel "experimental") }}
-{{- fail (printf "global.ingress.gatewayApi.channel must be 'experimental' for Gateway API %s when HTTPRouteRule.sessionPersistence is rendered (got %q)" $crdVer $channel) }}
-{{- end }}
-{{- if not (has $channel (list "experimental" "standard")) }}
-{{- fail (printf "global.ingress.gatewayApi.channel must be 'experimental' or 'standard' (got %q)" $channel) }}
+{{- if ne $channel "experimental" }}
+{{- fail (printf "global.ingress.gatewayApi.channel must be 'experimental' when HTTPRouteRule.sessionPersistence is rendered (Gateway API %s %s channel does not install experimental sessionPersistence fields)" $crdVer $channel) }}
 {{- end }}
 {{- end }}
 {{- $isHttpsBackend := eq ($svc.ingress.backendProtocol | default "HTTP") "HTTPS" }}
+{{- if $isHttpsBackend }}
+{{- if not $isValidCrdVer }}
+{{- fail (printf "global.ingress.gatewayApi.crdVersion (%q) must pin Gateway API >= v1.2.0 when BackendTLSPolicy is rendered" $crdVer) }}
+{{- end }}
+{{- if and (not $isV14Plus) (ne $channel "experimental") }}
+{{- fail (printf "global.ingress.gatewayApi.channel must be 'experimental' for Gateway API %s when BackendTLSPolicy (v1alpha3) is rendered (upgrade to >= v1.4.0 for standard v1 BackendTLSPolicy; got %q)" $crdVer $channel) }}
+{{- end }}
+{{- end }}
+{{- $backendTlsApiVersion := ternary "gateway.networking.k8s.io/v1" "gateway.networking.k8s.io/v1alpha3" $isV14Plus }}
 {{- $requiresClientAuth := eq (($svc.env | default dict).OPERATOR_TLS_CLIENT_AUTH | default "") "require" }}
 {{- if and $requiresClientAuth (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $backendClientCert)) }}
 {{- fail (printf "Service %s requires mTLS client authentication (OPERATOR_TLS_CLIENT_AUTH=require); global.ingress.gatewayApi.backendMtlsClientCertRef must be a <namespace>/<secret> client certificate reference issued by OPERATOR_TLS_CLIENT_CA_FILE (got %q)" $serviceName $backendClientCert) }}
@@ -111,7 +123,7 @@ spec:
 {{- if $isHttpsBackend }}
 {{- $backendSvc := include "bg-open-wallet.serviceName" (dict "root" $ "serviceName" $serviceName) }}
 ---
-apiVersion: gateway.networking.k8s.io/v1alpha3
+apiVersion: {{ $backendTlsApiVersion }}
 kind: BackendTLSPolicy
 metadata:
   name: {{ include "bg-open-wallet.resourceName" (dict "root" $ "suffix" (printf "%s-backend-tls" $serviceName)) | quote }}
@@ -119,6 +131,8 @@ metadata:
   labels:
     {{- include "bg-open-wallet.serviceLabels" (dict "root" $ "serviceName" $serviceName) | nindent 4 }}
   annotations:
+    bgow.eudi.bg/gateway-api-crd-version: {{ $crdVer | quote }}
+    bgow.eudi.bg/gateway-api-channel: {{ $channel | quote }}
     {{- if $requiresClientAuth }}
     bgow.eudi.bg/gateway-backend-mtls-client-cert-ref: {{ $backendClientCert | quote }}
     bgow.eudi.bg/gateway-backend-client-ca-env: "OPERATOR_TLS_CLIENT_CA_FILE"

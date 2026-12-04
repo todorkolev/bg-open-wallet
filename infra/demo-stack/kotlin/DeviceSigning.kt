@@ -17,9 +17,11 @@ internal fun demoDeviceSigningRootCertificate(key: KeyPair, start: Instant, arch
 
 internal fun deviceSigning() {
     val key = keyPair("device-root")
-    val end = Instant.parse(env("BGOW_PLANNED_TEARDOWN"))
-    val start = System.getenv("BGOW_RUN_START")?.takeIf(String::isNotBlank)?.let(Instant::parse)
-        ?: end.minusSeconds(86_400)
+    val horizon = loadDemoRunHorizon(material, run)
+    val end = horizon?.plannedTeardown ?: Instant.parse(env("BGOW_PLANNED_TEARDOWN"))
+    val start = horizon?.runStart
+        ?: System.getenv("BGOW_RUN_START")?.takeIf(String::isNotBlank)?.let(Instant::parse)
+        ?: end.minusSeconds(2 * 86_400L)
     val archive = end.plusSeconds(31 * 86_400L)
     val state = Path.of("/run/device-signing/ca.state")
     val root = SyntheticSigningAuthority.persistedRoot(state, run)

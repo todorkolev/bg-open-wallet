@@ -42,6 +42,8 @@ class TrustProjectionService(
         require(currentSigner.logicalKeyId == profile.projection.logicalKeyId && successorSigner.logicalKeyId == profile.projection.logicalKeyId)
         require(currentSigner.keyVersionId == bootstrap.initialProjectionSignerKeyVersionId)
         require(currentSigner.keyVersionId != successorSigner.keyVersionId)
+        anchors?.registerTimeConsumer(currentSigner)
+        anchors?.registerTimeConsumer(successorSigner)
         validateDecision(decision, preCutover = true)
         if (!engine.isEmpty() && !engine.isFinalized() && clock.instant().epochSecond > context.teardown.epochSecond) {
             recordMissedTeardown("TEARDOWN_SECOND_MISSED")
@@ -60,7 +62,9 @@ class TrustProjectionService(
         }
         if (engine.isEmpty()) {
             if (clock.instant().epochSecond != context.runStart.epochSecond) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-            engine.append(context.runStart, decision.deepCopy(), currentSigner)
+            withTrustBrokerTimeRecovery(currentSigner) {
+                engine.append(context.runStart, decision.deepCopy(), currentSigner)
+            }
         } else {
             val heads = engine.all()
             val first = heads.first()
@@ -129,7 +133,10 @@ class TrustProjectionService(
         val preCutover = at < cutover
         validateDecision(nextDecision, preCutover)
         if (Jcs.encode(nextDecision).contentEquals(Jcs.encode(decision))) return heartbeat(at)
-        val head = engine.append(at, nextDecision.deepCopy(), signerAt(at))
+        val signer = signerAt(at)
+        val head = withTrustBrokerTimeRecovery(signer) {
+            engine.append(at, nextDecision.deepCopy(), signer)
+        }
         decision = nextDecision.deepCopy()
         return head
     }
@@ -165,7 +172,9 @@ class TrustProjectionService(
         }
         validateDecision(rotated, preCutover = false)
         val result = try {
-            engine.append(cutover, rotated, successorSigner)
+            withTrustBrokerTimeRecovery(successorSigner) {
+                engine.append(cutover, rotated, successorSigner)
+            }
         } catch (failure: TrustRefusal) {
             if (clock.instant().epochSecond != cutover.epochSecond) failedRotationEvidence = true
             throw failure
@@ -222,9 +231,7 @@ class TrustProjectionService(
             }))
         requirePreparedFinal(finalDecision)
         anchors?.preparedFinalByDigest(trustedTimeDigest)?.let { preparedTime ->
-            runCatching {
-                successorSigner.onCommittedTimeAnchor(preparedTime.compact.bytes().toString(Charsets.US_ASCII))
-            }
+            anchors.deliverPreparedFinalTo(successorSigner, preparedTime)
         }
         val result = engine.append(context.teardown, finalDecision, successorSigner, finalize = true) {
             requirePreparedFinal(finalDecision)
@@ -233,19 +240,31 @@ class TrustProjectionService(
         return result
     }
 
-    private fun recoverPending(): Boolean = engine.recoverPending(!operationSeal.isSealed(), ::requirePreparedFinal) { payload, kid, finalize ->
-        val issuedAt = payload.instant("issued_at")
-        if (kid != signerAt(issuedAt).keyVersionId) invalid()
-        val candidate = payload["payload"] as? ObjectNode ?: invalid()
-        if (finalize) {
-            requirePreparedFinal(candidate)
-            val base = candidate.deepCopy().put("final_teardown_publication", "NONE")
-            if (!Jcs.encode(base).contentEquals(requireNotNull(engine.all().last().decisionPayload).bytes())) invalid()
-            validateDecision(base, preCutover = false)
-        } else validateDecision(candidate, preCutover = issuedAt < cutover)
+    private fun recoverPending(): Boolean = withTrustBrokerTimeRecovery(signerAt(clock.nowSecond())) {
+        engine.recoverPending(!operationSeal.isSealed(), ::requirePreparedFinal) { payload, kid, finalize ->
+            val issuedAt = payload.instant("issued_at")
+            if (kid != signerAt(issuedAt).keyVersionId) invalid()
+            val candidate = payload["payload"] as? ObjectNode ?: invalid()
+            if (finalize) {
+                requirePreparedFinal(candidate)
+                val base = candidate.deepCopy().put("final_teardown_publication", "NONE")
+                if (!Jcs.encode(base).contentEquals(requireNotNull(engine.all().last().decisionPayload).bytes())) invalid()
+                validateDecision(base, preCutover = false)
+            } else validateDecision(candidate, preCutover = issuedAt < cutover)
+        }
     }.also { recovered ->
         if (recovered) decision = parseDecision(engine.all().last())
     }
+
+    private inline fun <T> withTrustBrokerTimeRecovery(signer: ProjectionSigner, operation: () -> T): T =
+        try {
+            operation()
+        } catch (failure: Exception) {
+            val timeService = anchors
+            if (timeService == null || !isBrokerTimeSeedMissing(failure)) throw failure
+            timeService.reseedConsumerBroker(signer)
+            operation()
+        }
 
     private fun requirePreparedFinal(candidate: ObjectNode) {
         val binding = candidate["final_teardown_publication"] as? ObjectNode ?: invalid()
@@ -263,7 +282,10 @@ class TrustProjectionService(
 
     private fun heartbeat(at: Instant): ProjectionHead {
         requireMutable(at)
-        return engine.append(at, decision.deepCopy(), signerAt(at))
+        val signer = signerAt(at)
+        return withTrustBrokerTimeRecovery(signer) {
+            engine.append(at, decision.deepCopy(), signer)
+        }
     }
 
     /** The one signer rule: the initial signer strictly before the cutover second, the successor from it on. */

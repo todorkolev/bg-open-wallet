@@ -120,6 +120,9 @@ internal class WalletTrustedTime(
     }
 
     @Synchronized
+    fun acceptedHead(): Pair<Long, String>? = binding?.head?.let { it.sequence to it.digest }
+
+    @Synchronized
     fun captureChain(anchorChain: List<String>) {
         require(anchorChain.size in 1..3_000) { "Trusted-time anchor chain length out of bounds" }
         val cached = binding?.head
@@ -138,7 +141,9 @@ internal class WalletTrustedTime(
             val previousDigest = claims.str("previous_digest")
             val previous = prior
             if (previous == null) {
-                if (head.sequence == 0L) {
+                if (cached != null && head == cached) {
+                    sawCurrent = true
+                } else if (head.sequence == 0L) {
                     require(head.digest == genesisDigest && previousDigest == "0".repeat(64))
                 } else {
                     require(cached != null && head.sequence == cached.sequence + 1 && previousDigest == cached.digest)
@@ -345,6 +350,8 @@ internal class WalletTrustedTime(
 
     companion object {
         const val PROFILE = "onboarding-synthetic-v1"
+        const val SIGNED_CHAIN_OBJECT_MEDIA_TYPE = "application/vnd.bg-open-wallet.signed-chain-object.v1+jws"
+        const val SIGNED_CHAIN_MEDIA_TYPE = "application/vnd.bg-open-wallet.signed-chain.v1+jcs"
         const val REFRESH_REQUEST_MEDIA_TYPE = "application/vnd.bg-open-wallet.trusted-time-refresh-request.v1+jcs"
         const val REFRESH_PROOF_MEDIA_TYPE = "application/vnd.bg-open-wallet.trusted-time-refresh-proof.v1+jws"
         const val ORDINARY_LIFETIME_SECONDS = 86_400L

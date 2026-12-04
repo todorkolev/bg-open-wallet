@@ -17,8 +17,12 @@
 {{- if eq $edgeCustody "hsm-edge" }}
 {{- $hsmCert := $hsmEdge.certificatePath | default "" }}
 {{- $hsmKeyUri := $hsmEdge.pkcs11KeyUri | default "" }}
+{{- $hsmNginxVer := toString ($hsmEdge.nginxVersion | default "") }}
 {{- if or (not ($hsmEdge.sslRejectHandshake | default false)) (not (hasPrefix "/" $hsmCert)) (not (hasPrefix "pkcs11:" $hsmKeyUri)) (not (contains "type=private" $hsmKeyUri)) }}
 {{- fail "global.ingress.hsmEdge must enable sslRejectHandshake and configure certificatePath + pkcs11: private key URI under edgeTlsCustody=hsm-edge" }}
+{{- end }}
+{{- if not (regexMatch "^1\\.(29|[3-9][0-9])\\.[0-9]+$" $hsmNginxVer) }}
+{{- fail (printf "global.ingress.hsmEdge.nginxVersion must pin NGINX >= 1.29.0 with OpenSSL 3 pkcs11-provider for store:pkcs11: ssl_certificate_key (got %q; stock ingress-nginx v1.15.1 ships NGINX 1.27.1 which rejects store:pkcs11:)" $hsmNginxVer) }}
 {{- end }}
 {{- end }}
 {{- $controllerNamespace := .Values.global.ingress.controllerNamespace | default .Values.global.networkPolicy.ingressControllerNamespace | default "ingress-nginx" }}
@@ -54,6 +58,10 @@ metadata:
     app.kubernetes.io/component: "ingress-controller-config"
     app.kubernetes.io/part-of: "bg-open-wallet"
     app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
+  {{- if eq $edgeCustody "hsm-edge" }}
+  annotations:
+    bgow.eudi.bg/edge-tls-min-nginx-version: {{ toString $hsmEdge.nginxVersion | quote }}
+  {{- end }}
 data:
   log-format-upstream: 'status=$status'
   allow-snippet-annotations: "false"

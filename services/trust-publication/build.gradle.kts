@@ -14,6 +14,7 @@ val opsKeysClasses = project(":ops-keys").layout.buildDirectory.dir("classes/mai
 val repositoryRoot = file("/workspace").takeIf { it.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml").isFile }
     ?: rootProject.projectDir
 val canonicalProfile = repositoryRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
+val canonicalFullProfile = repositoryRoot.resolve("baseline/test-profiles/synthetic-full-v1.yaml")
 
 val componentRuntime by configurations.creating
 
@@ -26,7 +27,7 @@ dependencies {
 
 val processResources by tasks.registering(Sync::class) {
     from(componentRoot.resolve("src/main/resources"))
-    from(canonicalProfile) { into("canonical") }
+    from(listOf(canonicalProfile, canonicalFullProfile)) { into("canonical") }
     into(mainResources)
 }
 

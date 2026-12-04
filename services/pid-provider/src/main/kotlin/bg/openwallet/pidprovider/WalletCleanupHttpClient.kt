@@ -38,8 +38,7 @@ internal fun configuredWalletCleanup(
         uri.rawQuery == null && uri.rawFragment == null && uri.rawUserInfo == null)
     val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(privateKey)))
     require(key is ECPrivateKey && key.params.curve.field.fieldSize == 256)
-    val transport = client ?: HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
-        .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER).build()
+    val transport = client ?: internalTlsHttpClientFromEnvironment(environment, connectTimeout = Duration.ofSeconds(3))
     require(transport.followRedirects() == HttpClient.Redirect.NEVER)
     return HttpWalletCleanup(uri, key, clock, transport)
 }

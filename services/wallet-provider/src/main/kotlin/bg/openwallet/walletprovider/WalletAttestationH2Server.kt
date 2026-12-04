@@ -11,13 +11,91 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
+
+internal const val ENV_WP_PUBLIC_H2_ENABLED = "BGOW_WP_PUBLIC_H2_ENABLED"
+internal const val ENV_WP_PUBLIC_H2_PORT = "BGOW_WP_PUBLIC_H2_PORT"
+internal const val ENV_WP_PUBLIC_H2_BIND_HOST = "BGOW_WP_PUBLIC_H2_BIND_HOST"
+internal const val ENV_WP_PUBLIC_H2_TLS_CERT_FILE = "BGOW_WP_PUBLIC_H2_TLS_CERT_FILE"
+internal const val ENV_WP_PUBLIC_H2_TLS_KEY_FILE = "BGOW_WP_PUBLIC_H2_TLS_KEY_FILE"
+internal const val ENV_WP_PUBLIC_H2_AUTHORITY = "BGOW_WP_PUBLIC_H2_AUTHORITY"
+internal const val DEFAULT_WP_PUBLIC_H2_PORT = 8443
+internal const val DEFAULT_WP_PUBLIC_H2_AUTHORITY = "wallet-provider.bg-open-wallet.test"
+
+data class PublicH2ListenerConfig(
+    val host: String,
+    val port: Int,
+    val certFile: Path,
+    val keyFile: Path,
+    val authority: String = DEFAULT_WP_PUBLIC_H2_AUTHORITY,
+)
+
+internal fun publicH2ListenerConfigFromEnvironment(environment: Map<String, String>): PublicH2ListenerConfig? {
+    val rawEnabled = environment[ENV_WP_PUBLIC_H2_ENABLED]?.trim()
+    val cert = environment[ENV_WP_PUBLIC_H2_TLS_CERT_FILE]?.trim()?.takeIf(String::isNotEmpty)
+    val key = environment[ENV_WP_PUBLIC_H2_TLS_KEY_FILE]?.trim()?.takeIf(String::isNotEmpty)
+    val enabled = when {
+        rawEnabled == null || rawEnabled.isEmpty() -> cert != null || key != null
+        rawEnabled.equals("true", ignoreCase = true) -> true
+        rawEnabled.equals("false", ignoreCase = true) -> {
+            require(cert == null && key == null) {
+                "$ENV_WP_PUBLIC_H2_ENABLED=false conflicts with public HTTP/2 TLS file variables"
+            }
+            false
+        }
+        else -> throw IllegalArgumentException("$ENV_WP_PUBLIC_H2_ENABLED must be 'true' or 'false'")
+    }
+    if (!enabled) return null
+    require(cert != null && key != null) {
+        "Public HTTP/2 TLS listener requires $ENV_WP_PUBLIC_H2_TLS_CERT_FILE and $ENV_WP_PUBLIC_H2_TLS_KEY_FILE"
+    }
+    val rawPort = environment[ENV_WP_PUBLIC_H2_PORT]?.trim()?.takeIf(String::isNotEmpty)
+    val port = if (rawPort == null) DEFAULT_WP_PUBLIC_H2_PORT else {
+        requireNotNull(rawPort.toIntOrNull()?.takeIf { it in 1..65_535 }) {
+            "$ENV_WP_PUBLIC_H2_PORT must be an integer within 1..65535"
+        }
+    }
+    val host = environment[ENV_WP_PUBLIC_H2_BIND_HOST]?.trim()?.takeIf(String::isNotEmpty) ?: "0.0.0.0"
+    val authority = environment[ENV_WP_PUBLIC_H2_AUTHORITY]?.trim()?.takeIf(String::isNotEmpty)
+        ?: DEFAULT_WP_PUBLIC_H2_AUTHORITY
+    require(!authority.contains('/') && !authority.contains('?') && !authority.contains('#') && !authority.contains('@')) {
+        "$ENV_WP_PUBLIC_H2_AUTHORITY must be a plain authority host[:port]"
+    }
+    return PublicH2ListenerConfig(host, port, Path.of(cert), Path.of(key), authority)
+}
+
+internal fun loadServerTlsSslContext(certFile: Path, keyFile: Path): SSLContext {
+    fun readableFile(path: Path, label: String): ByteArray {
+        require(Files.isRegularFile(path) && Files.isReadable(path)) { "$label is not a readable regular file: $path" }
+        val bytes = Files.readAllBytes(path)
+        require(bytes.isNotEmpty()) { "$label must not be empty: $path" }
+        return bytes
+    }
+    val certFactory = CertificateFactory.getInstance("X.509")
+    val serverChain = certFactory.generateCertificates(readableFile(certFile, ENV_WP_PUBLIC_H2_TLS_CERT_FILE).inputStream())
+        .map { it as X509Certificate }
+    require(serverChain.isNotEmpty()) { "$ENV_WP_PUBLIC_H2_TLS_CERT_FILE contains no X.509 certificates" }
+    val privateKey = parsePkcs8PemPrivateKey(readableFile(keyFile, ENV_WP_PUBLIC_H2_TLS_KEY_FILE).toString(Charsets.US_ASCII))
+    val password = CharArray(0)
+    val keyStore = KeyStore.getInstance("PKCS12").apply {
+        load(null, password)
+        setKeyEntry("server", privateKey, password, serverChain.toTypedArray())
+    }
+    val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
+    return SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, null, SecureRandom()) }
+}
 
 private const val WP_H2_FRAME_BYTES = 16_384
 private const val WP_H2_STREAM = 1
@@ -427,8 +505,24 @@ class WalletAttestationH2Server(
         return headers
     }
 
-    private companion object {
-        val HPACK_STATIC_TABLE: List<Pair<String, String>?> = listOf(
+    companion object {
+        fun start(
+            service: WalletProviderService,
+            config: PublicH2ListenerConfig,
+            coverReleaseDelay: Duration = Duration.ofMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MS),
+        ): WalletAttestationH2Server = WalletAttestationH2Server(
+            service = service,
+            sslContext = loadServerTlsSslContext(config.certFile, config.keyFile),
+            bindAddress = InetAddress.getByName(config.host),
+            port = config.port,
+            expectedAuthority = config.authority,
+            coverReleaseDelay = coverReleaseDelay,
+            coverReleaseWindowMax = if (coverReleaseDelay > Duration.ZERO) {
+                coverReleaseDelay.plusMillis(WALLET_ATTESTATION_RELEASE_WINDOW_MAX_MS - WALLET_ATTESTATION_RELEASE_WINDOW_MS)
+            } else Duration.ZERO,
+        )
+
+        private val HPACK_STATIC_TABLE: List<Pair<String, String>?> = listOf(
             null,
             ":authority" to "",
             ":method" to "GET",

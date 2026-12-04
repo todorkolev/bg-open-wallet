@@ -328,8 +328,9 @@ private class ScriptedStatusPort(
     var wrongWiaIndex = false; var wrongWiaExpiry = false; var overrideWiaExpiry: Instant? = null
     var statusReferenceFault = StatusReferenceFault.NONE
     var allocationIntentProbe: (() -> Boolean)? = null
-    private val allocated = linkedMapOf<String, List<StatusReference>>()
-    val retired = mutableListOf<RetirementCommand>()
+    var beforeAllocateCommit: (() -> Unit)? = null
+    private val allocated = java.util.concurrent.ConcurrentHashMap<String, List<StatusReference>>()
+    val retired = java.util.concurrent.CopyOnWriteArrayList<RetirementCommand>()
     var allocationDelayMillis = 0L
     override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus {
         check(wiaDigest.matches(Regex("[0-9a-f]{64}")))
@@ -340,10 +341,17 @@ private class ScriptedStatusPort(
     override fun findAllocationValidity(runId: String, associationId: String): Instant? =
         allocated[associationId]?.firstOrNull()?.validUntil
 
+    override fun findAllocationReferences(runId: String, associationId: String): List<StatusReference>? =
+        allocated[associationId]?.map { it.copy() }
+
     override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
         if (refuseAllocation) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         if (allocationDelayMillis > 0) Thread.sleep(allocationDelayMillis)
         allocationSawDurableIntent = allocationIntentProbe?.invoke() == true
+        beforeAllocateCommit?.let { hook ->
+            beforeAllocateCommit = null
+            hook()
+        }
         allocated[associationId]?.let {
             if (it.first().validUntil != validUntil) throw ProtocolFailure(FailureReason.CONFLICT)
             return it.map { row -> row.copy() }
@@ -1093,7 +1101,10 @@ private fun testOpaqueNonceCallback() {
     }
     callback.start()
     try {
-        Fixture("opaque-nonce-callback", poaNonceCallback = IssuerNonceCallback("http://127.0.0.1:${callback.address.port}", secret)).use { fixture ->
+        Fixture(
+            "opaque-nonce-callback",
+            poaNonceCallback = IssuerNonceCallback("http://127.0.0.1:${callback.address.port}", secret, allowLoopbackHttpForTest = true),
+        ).use { fixture ->
             val nonce = fixture.nonce()
             check(nonce == accepted.get() && decodeBase64Url(nonce).size == 32)
             reject.set(true)
@@ -2127,6 +2138,7 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "r23-grant-replay-24h-retention" to ::testR23GrantReplay24hRetention,
     "r23-precommit-proof-expiry-sweep" to ::testR23PreCommitProofExpirySweep,
     "r24-abandoned-allocation-intent-proof-expiry-sweep" to ::testR24AbandonedAllocationIntentProofExpirySweep,
+    "zone2-expiry-sweep-allocate-race-zero-orphans" to ::testZone2ExpirySweepAllocateRaceZeroOrphans,
     "r24-attest-mtls-nonce-callback" to ::testR24AttestMtlsNonceCallback,
     "r23-exact-wia-ka-status-expiry" to ::testR23ExactWiaAndKaStatusReferenceExpiry,
     "obligation-map" to ::testObligationMap,
@@ -3563,6 +3575,58 @@ private fun testR24AbandonedAllocationIntentProofExpirySweep() {
     }
 }
 
+private fun testZone2ExpirySweepAllocateRaceZeroOrphans() {
+    val initial = Instant.parse("2026-12-03T07:45:00Z")
+    Fixture("zone2-expiry-sweep-race", initial = initial).use { fixture ->
+        fixture.spawnPeer().use { replica2 ->
+            // 1) Concurrent race: Replica 1 is mid-allocate() BEFORE SVC-STATUS commits the 30 indices;
+            //    clock crosses grantExpiresAt and Replica 2's expiry sweep runs, finds no allocation yet, and deletes the intent.
+            //    Then Replica 1's allocate() commits 30 indices and fails beginAssociationPrepare -> Replica 1 immediately retires all 30!
+            val req1 = fixture.prepare()
+            fixture.status.beforeAllocateCommit = {
+                fixture.clock.advance(Duration.ofSeconds(60))
+                check(replica2.service.retireDueGenerations() == 0) {
+                    "replica2 sweep before allocate commit sees no status reservation yet"
+                }
+                val midState = JSON.readTree(Files.readAllBytes(fixture.statePath))
+                check(midState["allocation_intents"].isEmpty) { "replica2 deleted the expired intent while allocate was in flight" }
+            }
+            val result1 = fixture.issue(req1)
+            check(result1.status != 200) { "raced issuance must fail closed, got ${result1.status}" }
+            check(fixture.status.allocations == 1) { "expected 1 allocation on SVC-STATUS, got ${fixture.status.allocations}" }
+            check(fixture.status.retired.size == 1 && fixture.status.retired.single().references.size == 30) {
+                "all 30 allocated indices from raced allocate() must be retired immediately with ZERO orphans"
+            }
+            check(JSON.readTree(Files.readAllBytes(fixture.statePath))["allocation_intents"].isEmpty)
+
+            // 2) Same concurrent race, EXCEPT Replica 1's immediate retirement hits a transient SVC-STATUS outage:
+            //    Replica 1 durably re-records the sweeping intent so Replica 2's next sweep retires all 30 indices!
+            val req2 = fixture.prepare()
+            fixture.status.failRetirementGeneration = 2L
+            fixture.status.beforeAllocateCommit = {
+                fixture.clock.advance(Duration.ofSeconds(60))
+                check(replica2.service.retireDueGenerations() == 0)
+            }
+            val result2 = fixture.issue(req2)
+            check(result2.status != 200) { "raced issuance with transient retire outage must fail closed, got ${result2.status}" }
+            check(fixture.status.allocations == 2 && fixture.status.retired.size == 1)
+            val persistedAfterTransient = JSON.readTree(Files.readAllBytes(fixture.statePath))
+            check(persistedAfterTransient["allocation_intents"].size() == 1) {
+                "failed immediate retirement must durably record sweeping intent for retry"
+            }
+            fixture.status.failRetirementGeneration = null
+            check(replica2.service.retireDueGenerations() == 1) {
+                "next sweep on replica2 must retire the durably recorded orphaned allocation"
+            }
+            check(fixture.status.retired.size == 2 && fixture.status.retired.all { it.references.size == 30 }) {
+                "every allocated index across both raced attempts must be retired (ZERO orphans)"
+            }
+            check(JSON.readTree(Files.readAllBytes(fixture.statePath))["allocation_intents"].isEmpty)
+            println("PROOF ZONE2-#2 concurrent_allocate_and_expiry_sweep_race=verified orphaned_indices=0")
+        }
+    }
+}
+
 private fun testR24AttestMtlsNonceCallback() {
     val dir = Files.createTempDirectory("bgow-attest-r24-mtls-")
     try {
@@ -3575,6 +3639,7 @@ private fun testR24AttestMtlsNonceCallback() {
             serial: BigInteger,
             isCa: Boolean,
             loopbackSan: Boolean = false,
+            spiffeUri: String? = null,
         ): java.security.cert.X509Certificate {
             val builder = org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder(
                 org.bouncycastle.asn1.x500.X500Name(issuer), serial,
@@ -3593,13 +3658,18 @@ private fun testR24AttestMtlsNonceCallback() {
                     ),
                 )
             }
+            val sanEntries = mutableListOf<org.bouncycastle.asn1.x509.GeneralName>()
             if (loopbackSan) {
+                sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1")
+                sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost")
+            }
+            if (spiffeUri != null) {
+                sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.uniformResourceIdentifier, spiffeUri)
+            }
+            if (sanEntries.isNotEmpty()) {
                 builder.addExtension(
                     org.bouncycastle.asn1.x509.Extension.subjectAlternativeName, false,
-                    org.bouncycastle.asn1.x509.GeneralNames(arrayOf(
-                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1"),
-                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost"),
-                    )),
+                    org.bouncycastle.asn1.x509.GeneralNames(sanEntries.toTypedArray()),
                 )
             }
             val signer = org.bouncycastle.operator.jcajce.JcaContentSignerBuilder("SHA256withECDSA").build(signerKey)
@@ -3610,7 +3680,15 @@ private fun testR24AttestMtlsNonceCallback() {
         val serverKey = ecKey()
         val serverCert = issueBcCert("CN=wallet-provider-internal", serverKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
         val clientKey = ecKey()
-        val clientCert = issueBcCert("CN=svc-attest-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3), isCa = false)
+        val clientCert = issueBcCert(
+            "CN=svc-attest-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3),
+            isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/attestation-provider",
+        )
+        val pidClientKey = ecKey()
+        val pidClientCert = issueBcCert(
+            "CN=svc-pid-client", pidClientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(4),
+            isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/pid-provider",
+        )
 
         fun pem(type: String, der: ByteArray) =
             "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
@@ -3619,6 +3697,8 @@ private fun testR24AttestMtlsNonceCallback() {
         val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pem("PRIVATE KEY", serverKey.private.encoded)) }
         val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pem("CERTIFICATE", clientCert.encoded)) }
         val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pem("PRIVATE KEY", clientKey.private.encoded)) }
+        val pidClientCertFile = dir.resolve("pid-client.crt").also { Files.writeString(it, pem("CERTIFICATE", pidClientCert.encoded)) }
+        val pidClientKeyFile = dir.resolve("pid-client.key").also { Files.writeString(it, pem("PRIVATE KEY", pidClientKey.private.encoded)) }
 
         // Fail closed when partial internal TLS env is provided.
         val partialErr = runCatching {
@@ -3626,10 +3706,31 @@ private fun testR24AttestMtlsNonceCallback() {
         }.exceptionOrNull()
         check(partialErr is IllegalArgumentException) { "Partial internal TLS config must fail closed" }
 
+        // Zone 2 #7: Cleartext http:// callback URL MUST be rejected by default!
         val callbackSecret = ByteArray(32) { (it + 44).toByte() }
+        check(runCatching { IssuerNonceCallback("http://127.0.0.1:8080", callbackSecret) }.exceptionOrNull() is IllegalArgumentException) {
+            "IssuerNonceCallback must reject cleartext http:// by default"
+        }
+        check(runCatching { IssuerNonceTokens(ecKey(), "http://127.0.0.1:8080", callbackSecret) }.exceptionOrNull() is IllegalArgumentException) {
+            "IssuerNonceTokens must reject cleartext http:// by default"
+        }
+
+        val terminalizationBearer = "attest-terminalization-bearer-token-32bytes"
         val runId = B64.encodeToString(ByteArray(16) { (it + 9).toByte() })
+        val seededProcessId = randomB64(16, SecureRandom())
+        val seededWiaDigest = "a".repeat(64)
+        val seededKaDigest = "b".repeat(64)
         val wpClock = MutableClock(now)
-        val wpRepo = bg.openwallet.walletprovider.InMemoryWalletRepository()
+        val delegateRepo = bg.openwallet.walletprovider.InMemoryWalletRepository()
+        val wpRepo = object : bg.openwallet.walletprovider.WalletRepository by delegateRepo {
+            override fun findIssuanceIdByDigests(wiaDigest: String, kaDigest: String): String? =
+                if (wiaDigest == seededWiaDigest && kaDigest == seededKaDigest) seededProcessId else null
+
+            override fun commitCleanup(
+                command: bg.openwallet.walletprovider.CleanupCommand,
+                compactReceipt: String,
+            ): bg.openwallet.walletprovider.CleanupCommit = bg.openwallet.walletprovider.CleanupCommit(compactReceipt, true)
+        }
         val wpWallet = bg.openwallet.walletprovider.WalletProviderService(
             wpRepo,
             bg.openwallet.walletprovider.WebAuthnVerifier(wpClock),
@@ -3649,33 +3750,81 @@ private fun testR24AttestMtlsNonceCallback() {
                 walletLink = "https://wallet.bg-open-wallet.test/info",
                 wiaSigner = bg.openwallet.walletprovider.TestSigningMaterial.wiaSigner,
                 kaSigner = bg.openwallet.walletprovider.TestSigningMaterial.kaSigner,
-                cleanupSigner = bg.openwallet.walletprovider.TestSigningMaterial.cleanupSigner,
+                cleanupSigner = bg.openwallet.walletprovider.TestSigningMaterial.wiaSigner,
                 expectedIssuers = mapOf(
                     bg.openwallet.walletprovider.IssuanceKind.PROOF_OF_AGE to CanonicalAttestationProfile.issuer,
                 ),
                 issuerCallbackSecret = callbackSecret,
+                terminalizationBearer = terminalizationBearer,
             ),
             wpClock,
         )
         val serverSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(serverCertFile, serverKeyFile, caFile)
         bg.openwallet.walletprovider.WalletProviderInternalTlsServer.start(wpWallet, serverSsl, host = "127.0.0.1", port = 0).use { wpServer ->
-            val mtlsClient = internalTlsHttpClientFromEnvironment(mapOf(
+            val attestTlsEnv = mapOf(
                 ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
                 ENV_INTERNAL_TLS_CERT_FILE to clientCertFile.toString(),
                 ENV_INTERNAL_TLS_KEY_FILE to clientKeyFile.toString(),
-            ))
+            )
+            val pidTlsEnv = mapOf(
+                ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
+                ENV_INTERNAL_TLS_CERT_FILE to pidClientCertFile.toString(),
+                ENV_INTERNAL_TLS_KEY_FILE to pidClientKeyFile.toString(),
+            )
+            val mtlsClient = internalTlsHttpClientFromEnvironment(attestTlsEnv)
             val callback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, mtlsClient)
             val poaNonce = NonceState(randomB64(32, SecureRandom()), now, now.plusSeconds(300))
             callback.registerPoa(runId, poaNonce, now)
             val expectedDigest = bg.openwallet.walletprovider.poaNonceDigest(runId, poaNonce.value)
-            check(wpRepo.findPoaNonce(expectedDigest) != null) { "mTLS PoA nonce callback must persist nonce in SVC-WP" }
+            check(delegateRepo.findPoaNonce(expectedDigest) != null) { "mTLS PoA nonce callback must persist nonce in SVC-WP" }
+
+            // Zone 2 #8: Cross-issuer mTLS attempt (PID SVID attempting to register a PoA nonce) MUST be rejected with 403!
+            val pidMtlsClient = internalTlsHttpClientFromEnvironment(pidTlsEnv)
+            val crossIssuerNonce = NonceState(randomB64(32, SecureRandom()), now, now.plusSeconds(300))
+            val crossErr = runCatching {
+                IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, pidMtlsClient)
+                    .registerPoa(runId, crossIssuerNonce, now)
+            }.exceptionOrNull()
+            check(crossErr is ProtocolFailure && crossErr.reason == FailureReason.SIGNER_UNAVAILABLE)
+            check(delegateRepo.findPoaNonce(bg.openwallet.walletprovider.poaNonceDigest(runId, crossIssuerNonce.value)) == null) {
+                "cross-issuer PID peer must never register a PoA nonce"
+            }
 
             // Client without mTLS cert is rejected at TLS 1.3 handshake!
             val noCertCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret)
             val noCertErr = runCatching { noCertCallback.registerPoa(runId, poaNonce, now) }.exceptionOrNull()
             check(noCertErr is ProtocolFailure && noCertErr.reason == FailureReason.SIGNER_UNAVAILABLE)
+
+            // Zone 2 #6: configuredEpochTerminalizer uses BGOW_INTERNAL_TLS_* mTLS client and authenticates cleanly on :8444!
+            val termReq = EpochTerminalizationCommand(
+                profileId = "synthetic-proof-of-age-mdoc-v1",
+                runId = runId,
+                epochId = "1",
+                grantJti = randomB64(16, SecureRandom()),
+                accessTokenJti = randomB64(16, SecureRandom()),
+                wiaDigest = seededWiaDigest,
+                kaDigest = seededKaDigest,
+            )
+            val terminalizer = configuredEpochTerminalizer(attestTlsEnv + mapOf(
+                "BGOW_ATTEST_PID_TERMINALIZATION_URL" to "https://127.0.0.1:${wpServer.port}/internal/v1/poa/epoch-terminalization",
+                "BGOW_ATTEST_WALLET_TERMINALIZATION_URL" to "https://127.0.0.1:${wpServer.port}/internal/v1/poa/epoch-terminalization",
+                "BGOW_ATTEST_TERMINALIZATION_BEARER_TOKEN" to terminalizationBearer,
+            ))
+            val walletEvidence = terminalizer.invalidateWalletAttestations(termReq)
+            check(walletEvidence.signature.bytes().isNotEmpty()) {
+                "configuredEpochTerminalizer must authenticate over TLS 1.3 mTLS to WalletProviderInternalTlsServer"
+            }
+            // Wrong peer SVID (PID cert) on epoch-terminalization fails closed with 403 -> STATUS_UNAVAILABLE!
+            val wrongPeerTerminalizer = configuredEpochTerminalizer(pidTlsEnv + mapOf(
+                "BGOW_ATTEST_PID_TERMINALIZATION_URL" to "https://127.0.0.1:${wpServer.port}/internal/v1/poa/epoch-terminalization",
+                "BGOW_ATTEST_WALLET_TERMINALIZATION_URL" to "https://127.0.0.1:${wpServer.port}/internal/v1/poa/epoch-terminalization",
+                "BGOW_ATTEST_TERMINALIZATION_BEARER_TOKEN" to terminalizationBearer,
+            ))
+            check(runCatching { wrongPeerTerminalizer.invalidateWalletAttestations(termReq) }.exceptionOrNull().let {
+                it is ProtocolFailure && it.reason == FailureReason.STATUS_UNAVAILABLE
+            })
         }
-        println("PROOF R24-CZ#2 attest_internal_tls13_mtls_callback=verified trusted=200 no_cert=rejected")
+        println("PROOF R24-CZ#2+ZONE2-#6/#7/#8 attest_mtls_nonce_and_terminalization=verified http_rejected=true cross_issuer_403=true")
     } finally {
         dir.toFile().deleteRecursively()
     }

@@ -37,7 +37,8 @@ class TrustPublicationApplication
 
 @Configuration(proxyBeanMethods = false)
 class TrustPublicationConfiguration {
-    @Bean fun canonicalTrustProfile(): CanonicalTrustProfile = CanonicalTrustProfile.load()
+    @Bean fun canonicalTrustProfile(environment: Environment): CanonicalTrustProfile =
+        CanonicalTrustProfile.loadForEnvironment(mergedTrustEnvironment(environment))
 
     @ConditionalOnMissingBean(TrustRuntimeInputs::class)
     @Bean fun trustRuntimeInputs(profile: CanonicalTrustProfile, environment: Environment): TrustRuntimeInputs {
@@ -119,6 +120,8 @@ class TrustPublicationConfiguration {
 }
 
 private val TRUST_ENV_KEYS = listOf(
+    "BGOW_TRUST_PROFILE_ID",
+    "BGOW_PROFILE_ID",
     "BGOW_TRUST_MODE",
     "BGOW_TRUST_RUN_ID",
     "BGOW_TRUST_BOOTSTRAP_PATH",

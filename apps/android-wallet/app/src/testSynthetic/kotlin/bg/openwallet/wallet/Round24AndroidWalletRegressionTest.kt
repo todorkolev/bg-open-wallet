@@ -472,6 +472,474 @@ class Round24AndroidWalletRegressionTest {
         assertEquals(teardown, verified.validUntil)
     }
 
+    @Test
+    fun zone3Finding2And7_trustedTimeCanonicalBootstrapAndSchedulerRecoveryAfterRestart() = runBlocking {
+        val signer = TestX509.p256()
+        val teardown = now.plusSeconds(86_400 * 5L)
+        fun shaHex(text: String) = MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+        fun signJws(type: String, payload: String): String {
+            val kid = WalletTrustedTime.keyVersion(signer.public as ECPublicKey)
+            val header = """{"alg":"ES256","kid":"$kid","typ":"application/vnd.bg-open-wallet.trusted-time-$type.v1+jws"}"""
+            val input = "${b64Url.encodeToString(header.toByteArray())}.${b64Url.encodeToString(payload.toByteArray())}"
+            val sig = TestX509.derToP1363(
+                Signature.getInstance("SHA256withECDSA").run {
+                    initSign(signer.private)
+                    update(input.toByteArray(Charsets.US_ASCII))
+                    sign()
+                },
+                normalizeLowS = true,
+            )
+            return "$input.${b64Url.encodeToString(sig)}"
+        }
+
+        val anchor0 = signJws(
+            "anchor",
+            """{"expires_at":"${now.plusSeconds(86_400)}","issued_at":"$now","previous_digest":"${"0".repeat(64)}","profile_id":"onboarding-synthetic-v1","run_id":"$runId","sequence":0}""",
+        )
+        val genesisDigest = shaHex(anchor0)
+        val anchor1 = signJws(
+            "anchor",
+            """{"expires_at":"${now.plusSeconds(86_400 + 900)}","issued_at":"${now.plusSeconds(900)}","previous_digest":"$genesisDigest","profile_id":"onboarding-synthetic-v1","run_id":"$runId","sequence":1}""",
+        )
+        val digest1 = shaHex(anchor1)
+        val activeHead = AtomicInteger(0)
+        val seenPaths = mutableListOf<String>()
+        val seenRefreshContentType = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val seenRefreshAccept = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            synchronized(seenPaths) { seenPaths += path }
+            when (path) {
+                "/trusted-time/$runId/current.jws" -> {
+                    assertEquals(WalletTrustedTime.SIGNED_CHAIN_OBJECT_MEDIA_TYPE, ex.requestHeaders.getFirst("Accept"))
+                    val body = (if (activeHead.get() == 0) anchor0 else anchor1).toByteArray(Charsets.US_ASCII)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.SIGNED_CHAIN_OBJECT_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                }
+                "/trusted-time/$runId/chain-page/0/through/0.json" -> {
+                    assertEquals(WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE, ex.requestHeaders.getFirst("Accept"))
+                    val page = """{"artifact_id":"TRUSTED_TIME_SIGNED_ANCHOR","first_sequence":0,"has_more":false,"last_sequence":0,"objects":["$anchor0"],"profile_id":"onboarding-synthetic-v1","run_id":"$runId","schema_version":1,"target_head_digest":"$genesisDigest","target_head_sequence":0}"""
+                        .toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, page.size.toLong())
+                    ex.responseBody.use { it.write(page) }
+                }
+                "/trusted-time/$runId/successors-after/0/through/1.json" -> {
+                    assertEquals(WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE, ex.requestHeaders.getFirst("Accept"))
+                    val page = """{"artifact_id":"TRUSTED_TIME_SIGNED_ANCHOR","first_sequence":1,"has_more":false,"last_sequence":1,"objects":["$anchor1"],"profile_id":"onboarding-synthetic-v1","run_id":"$runId","schema_version":1,"target_head_digest":"$digest1","target_head_sequence":1}"""
+                        .toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, page.size.toLong())
+                    ex.responseBody.use { it.write(page) }
+                }
+                "/trusted-time/$runId/refresh" -> {
+                    seenRefreshContentType.set(ex.requestHeaders.getFirst("Content-Type"))
+                    seenRefreshAccept.set(ex.requestHeaders.getFirst("Accept"))
+                    val reqText = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                    val challenge = Regex(""""client_challenge":"([^"]+)"""").find(reqText)!!.groupValues[1]
+                    val headSeq = activeHead.get()
+                    val headDigest = if (headSeq == 0) genesisDigest else digest1
+                    val serverUtc = if (headSeq == 0) now else now.plusSeconds(900)
+                    val proof = signJws(
+                        "refresh-proof",
+                        """{"anchor_digest":"$headDigest","anchor_sequence":$headSeq,"client_challenge":"$challenge","expires_at":"${serverUtc.plusSeconds(60)}","profile_id":"onboarding-synthetic-v1","run_id":"$runId","server_time":"$serverUtc"}""",
+                    ).toByteArray(Charsets.US_ASCII)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.REFRESH_PROOF_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, proof.size.toLong())
+                    ex.responseBody.use { it.write(proof) }
+                }
+                else -> ex.sendResponseHeaders(404, -1)
+            }
+        }
+        server.start()
+        try {
+            val tick = AtomicLong(10_000L)
+            val client = WalletTrustedTime(
+                runId = runId,
+                signers = listOf(
+                    WalletTrustedTimeSigner(
+                        publicKey = signer.public as ECPublicKey,
+                        state = WalletTrustedTimeSigner.STATE_CURRENT,
+                        signingNotBefore = now.minusSeconds(600),
+                        signingNotAfter = teardown,
+                    ),
+                ),
+                genesisDigest = genesisDigest,
+                monotonicMillis = tick::get,
+                plannedTeardown = teardown,
+            )
+            val origin = URI("http://127.0.0.1:${server.address.port}")
+            val plainTransport = object : LiveTransportPolicy {
+                override val userAgent: String = "bgow-test"
+                override fun admits(uri: URI, host: String): Boolean = true
+                override fun socketFactory(settings: LiveSettings): SSLSocketFactory = SSLContext.getDefault().socketFactory
+                override fun openConnection(url: URL): HttpURLConnection = url.openConnection() as HttpURLConnection
+            }
+
+            // Setup PoA scheduler with an UNSEEDED trusted-time clock and a due armed slot!
+            val keys = MemoryCredentialKeys()
+            val journal = PidOAuthJournal()
+            val ordAlias = "bgow.wallet.credential.pid.ord.sched"
+            val repAlias = "bgow.wallet.credential.pid.rep.sched"
+            keys.generate(ordAlias)
+            keys.generate(repAlias)
+            val oauthKeys = PidOAuthKeys(ordAlias, repAlias, runId)
+            journal.stage(oauthKeys)
+            val grant = PidReplenishmentGrant(runId, "BBBBBBBBBBBBBBBBBBBBBB", "rt-sched", repAlias)
+            journal.promote(oauthKeys, grant) {}
+            val auth = LiveWalletCredentialAuthorization(
+                keys = keys,
+                extendedIssuerUri = null,
+                redirectUri = URI("https://wallet.bg-open-wallet.test/oauth2/android/callback"),
+                clock = Clock.fixed(now, ZoneOffset.UTC),
+                pidOAuth = journal,
+            )
+            auth.savePoaFlow(
+                grant,
+                mapOf(
+                    PoaField.DAILY_OFFSET_SECONDS to "0",
+                    PoaField.INITIAL_ARMED_SLOT to now.epochSecond.toString(),
+                ),
+            )
+            val poaInvoked = AtomicInteger(0)
+            val trackingLane = object : LiveProofOfAgeTransport {
+                override val issuer = URI("https://attest.bg-open-wallet.test")
+                override suspend fun exchange(destination: URI, headers: Map<String, String>, paddedBody: ByteArray, responseSize: Int): PoaCoverResponse {
+                    poaInvoked.incrementAndGet()
+                    throw LiveRefusal(LiveIssue.UNREACHABLE)
+                }
+                override suspend fun attest(runId: String, nonce: String, holders: List<LiveHolderKey>) = error("unused")
+            }
+            val spyVault = object : LiveIssuedCredentialVault {
+                override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String, batchId: String?, receiptDigest: String?) = 0
+                override suspend fun storeExtended(credential: bg.openwallet.wallet.net.StoredLiveCredential) = emptyList<String>()
+                override suspend fun credentials() = emptyList<bg.openwallet.wallet.gateway.WalletCredential>()
+                override fun pidIssuerRoots() = emptyList<X509Certificate>()
+                override fun eaaIssuerRoots() = emptyList<X509Certificate>()
+                override fun predecessorPairReference(): String = "BBBBBBBBBBBBBBBBBBBBBB"
+            }
+            val emptyCheckpoints = object : bg.openwallet.androidwallet.CatalogueCheckpointStore {
+                override fun read(): bg.openwallet.androidwallet.CatalogueCheckpoint? = null
+                override fun commit(
+                    expected: bg.openwallet.androidwallet.CatalogueCheckpoint?,
+                    checkpoint: bg.openwallet.androidwallet.CatalogueCheckpoint,
+                ): Boolean = true
+            }
+            val gateway = LiveWalletHttpGateway(
+                settings = LiveSettings(
+                    runId = runId,
+                    bases = LiveService.entries.associateWith {
+                        "https://${it.name.lowercase(java.util.Locale.ROOT).replace('_', '-')}.bg-open-wallet.test"
+                    },
+                    plannedTeardown = teardown,
+                ),
+                transport = plainTransport,
+                checkpoints = emptyCheckpoints,
+                clock = Clock.systemUTC(),
+                credentialAuthorization = auth,
+                credentialKeys = keys,
+                credentialVault = spyVault,
+                proofOfAge = trackingLane,
+                poaIssuerTrust = PoaIssuerTrust { _, _, _, _ -> error("unused") },
+                trustedTimeClient = client,
+                trustedTimeOrigin = origin,
+            )
+
+            // Before scheduler runs, clock is unseeded (null).
+            assertNull(client.now())
+            val job = gateway.startPoaReplenishmentScheduler(this, pollIntervalMillis = 50L)
+            try {
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (poaInvoked.get() == 0 && System.nanoTime() < deadline) {
+                    kotlinx.coroutines.delay(25L)
+                }
+            } finally {
+                job.cancel()
+            }
+            // Scheduler proactively bootstrapped trusted time using canonical routes/headers AND fired due PoA slot!
+            assertEquals(now, client.now())
+            assertEquals(WalletTrustedTime.REFRESH_REQUEST_MEDIA_TYPE, seenRefreshContentType.get())
+            assertEquals(WalletTrustedTime.REFRESH_PROOF_MEDIA_TYPE, seenRefreshAccept.get())
+            assertTrue(seenPaths.contains("/trusted-time/$runId/current.jws"))
+            assertTrue(seenPaths.contains("/trusted-time/$runId/chain-page/0/through/0.json"))
+            assertTrue(poaInvoked.get() >= 1)
+
+            // Successor refresh after heartbeat seq=1 uses /successors-after/0/through/1.json.
+            activeHead.set(1)
+            tick.addAndGet(900_000L)
+            assertEquals(now.plusSeconds(900), gateway.refreshTrustedTime())
+            assertTrue(seenPaths.contains("/trusted-time/$runId/successors-after/0/through/1.json"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun zone3Finding4_androidRefreshesRpRegistryProjectionAcross24HourExpiry() = runBlocking {
+        val after25h = now.plusSeconds(25L * 3600)
+        val rootKey = TestX509.p256()
+        val rootName = TestX509.name("RP Access Root")
+        val root = TestX509.issue(
+            rootName, rootName, rootKey.public, rootKey.private, 1,
+            now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0,
+        )
+        val leafKey = TestX509.p256()
+        val leaf = TestX509.issue(
+            TestX509.name("Age Reader", "Test RP"), rootName, leafKey.public, leafKey.private, 2,
+            now.minusSeconds(3_600), now.plusSeconds(29L * 86_400), ca = false, ekus = listOf(TestX509.READER_EKU),
+        )
+        val projKey = TestX509.p256()
+        val crl0 = TestX509.crl(root, rootKey.private, now.minusSeconds(60), now.plusSeconds(3_600), crlNumber = 1)
+        val (proj0, _) = TestX509.rpRegistryProjectionJws(
+            leaf = leaf, crlDer = crl0, now = now, sequence = 0L, projectionKey = projKey,
+            runId = runId, issuedAt = now.minusSeconds(60), expiresAt = now.minusSeconds(60).plusSeconds(86_400),
+        )
+        val d0 = MessageDigest.getInstance("SHA-256").digest(proj0.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+        val crl1 = TestX509.crl(root, rootKey.private, after25h.minusSeconds(60), after25h.plusSeconds(3_600), crlNumber = 2)
+        val (proj1, _) = TestX509.rpRegistryProjectionJws(
+            leaf = leaf, crlDer = crl1, now = after25h, sequence = 1L, previousDigest = d0, projectionKey = projKey,
+            runId = runId, issuedAt = after25h.minusSeconds(60), expiresAt = after25h.minusSeconds(60).plusSeconds(86_400),
+        )
+        val d1 = MessageDigest.getInstance("SHA-256").digest(proj1.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            when (ex.requestURI.path) {
+                "/rp-registry/$runId/current.jws" -> {
+                    val body = proj1.toByteArray(Charsets.US_ASCII)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.SIGNED_CHAIN_OBJECT_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                }
+                "/rp-registry/$runId/chain-page/0/through/1.json" -> {
+                    val page = """{"artifact_id":"PROJECTION_RP_REGISTRY","first_sequence":0,"has_more":false,"last_sequence":1,"objects":["$proj0","$proj1"],"profile_id":"onboarding-synthetic-v1","run_id":"$runId","schema_version":1,"target_head_digest":"$d1","target_head_sequence":1}"""
+                        .toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE)
+                    ex.sendResponseHeaders(200, page.size.toLong())
+                    ex.responseBody.use { it.write(page) }
+                }
+                else -> ex.sendResponseHeaders(404, -1)
+            }
+        }
+        server.start()
+        try {
+            val memoryVault = object : bg.openwallet.wallet.trust.TrustListVault {
+                var stored: String? = null
+                override fun read(): String? = stored
+                override fun write(value: String) { stored = value }
+            }
+            val trustStore = bg.openwallet.wallet.trust.WalletTrustStore(
+                vault = object : bg.openwallet.wallet.trust.TrustListVault {
+                    override fun read(): String? = null
+                    override fun write(value: String) {}
+                },
+                operatorAnchors = emptyList(),
+                clock = { after25h },
+                readerAccessVault = memoryVault,
+                bundledReaderAccessCrl = { crl0 },
+                bundledRpRegistryProjection = { proj0 },
+                bundledRpProjectionSigners = { listOf(projKey.public) },
+            )
+            // At +25h, bundled sequence-0 projection is expired -> ReaderAuth refuses.
+            val stalePolicy = trustStore.proximityReaderAccessPolicy(expectedRunId = runId, expectedGenesisDigest = d0)
+            assertThrows(IllegalArgumentException::class.java) {
+                MdocDeviceRequestVerifier.verifyReaderAccessPolicy(
+                    policy = stalePolicy, leaf = leaf, leafIssuer = root,
+                    requestedAttributes = setOf(DisclosureMinimizer.AGE_ATTRIBUTE), now = after25h,
+                )
+            }
+
+            // Refresh via live gateway + updated CRL -> ReaderAuth succeeds at +25h!
+            val origin = URI("http://127.0.0.1:${server.address.port}")
+            val plainTransport = object : LiveTransportPolicy {
+                override val userAgent: String = "bgow-test"
+                override fun admits(uri: URI, host: String): Boolean = true
+                override fun socketFactory(settings: LiveSettings): SSLSocketFactory = SSLContext.getDefault().socketFactory
+                override fun openConnection(url: URL): HttpURLConnection = url.openConnection() as HttpURLConnection
+            }
+            val emptyCheckpoints = object : bg.openwallet.androidwallet.CatalogueCheckpointStore {
+                override fun read(): bg.openwallet.androidwallet.CatalogueCheckpoint? = null
+                override fun commit(
+                    expected: bg.openwallet.androidwallet.CatalogueCheckpoint?,
+                    checkpoint: bg.openwallet.androidwallet.CatalogueCheckpoint,
+                ): Boolean = true
+            }
+            val gateway = LiveWalletHttpGateway(
+                settings = LiveSettings(runId = runId),
+                transport = plainTransport,
+                checkpoints = emptyCheckpoints,
+                trustedTime = { after25h },
+                trustedTimeOrigin = origin,
+            )
+            trustStore.importReaderAccessState(crl1, proj0, listOf(projKey.public))
+            val refreshedJws = gateway.refreshRpRegistryProjection(
+                trustStore = trustStore,
+                expectedRunId = runId,
+                expectedGenesisDigest = d0,
+            )
+            assertEquals(proj1, refreshedJws)
+            val freshPolicy = trustStore.proximityReaderAccessPolicy(expectedRunId = runId, expectedGenesisDigest = d0)
+            MdocDeviceRequestVerifier.verifyReaderAccessPolicy(
+                policy = freshPolicy, leaf = leaf, leafIssuer = root,
+                requestedAttributes = setOf(DisclosureMinimizer.AGE_ATTRIBUTE), now = after25h,
+            )
+            assertEquals(1L, trustStore.currentRpProjectionCheckpoint(runId)?.sequence)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun zone3Finding9_proximityConsentApprovalFailsClosedWhenTrustedTimeExpires() {
+        val pki = TestReaderPki()
+        val controller = bg.openwallet.wallet.proximity.ProximityRadioController(android.app.Application())
+        val engagement = bg.openwallet.androidwallet.WalletOwnedMdocEngagement.start()
+        val policy = pki.accessPolicy()
+        var acceptedNow: Instant? = Instant.now()
+        controller.startPresentation(
+            engagement = engagement,
+            hasBlePermissions = false,
+            trustedReaderRoots = listOf(pki.root),
+            readerAccessPolicy = policy,
+            trustedTime = { acceptedNow },
+        )
+        val reader = TestReaderSession(engagement)
+        val sent = mutableListOf<ByteArray>()
+        controller.receiveIncomingSessionEstablishment(
+            sessionEstablishmentCbor = reader.establishment(reader.signedRequest(pki)),
+            trustedReaderRoots = listOf(pki.root),
+            readerAccessPolicy = policy,
+            trustedTime = { acceptedNow },
+            sendOverTransport = { sent += it.copyOf(); true },
+        )
+        val pool = PidBatchPool(lowWaterMark = 0)
+        pool.addBatch(listOf(SingleUsePidInstance("age-1", "k1", 1, TestReaderSession.issuerSigned())))
+        assertEquals(1, pool.remainingCount)
+
+        // Trusted time expires between request receipt and user consent approval.
+        acceptedNow = null
+        val approved = controller.approvePreparedPresentation { _, request, encrypt ->
+            val approvedAt = acceptedNow ?: throw MdocRequestRefused(
+                MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+                "Accepted trusted time is unavailable",
+            )
+            ProximityRequestGate.requireSatisfiable(request, pool, approvedAt)
+            pool.withNextForPresentation(approvedAt, request.docType) { encrypt(ByteArray(0)) }
+        }
+        assertFalse(approved)
+        assertEquals(MdocRefusalReason.READER_TRUST_UNCONFIGURED, controller.state.value.refusalReason)
+        assertEquals(1, sent.size)
+        org.junit.Assert.assertArrayEquals(bg.openwallet.androidwallet.EstablishedMdocSession.encodeSessionTermination(), sent.single())
+        assertEquals(1, pool.remainingCount)
+        controller.stopAll()
+    }
+
+    @Test
+    fun zone3Finding10_dailyPoaWiaKaAbortsFailClosedWhenKeyGenerationConsumes31Seconds() = runBlocking {
+        val teardown = now.plusSeconds(10L * 86_400)
+        var trustedNow = now
+        val destroyedCount = AtomicInteger(0)
+        val generatedPoaKeys = AtomicInteger(0)
+        val slowKeys = object : LiveCredentialKeys {
+            private val pairs = HashMap<String, KeyPair>()
+            override fun generate(alias: String): PublicKey = pairs.getOrPut(alias) { TestX509.p256() }.public
+            override fun generateHolder(alias: String, challenge: String): LiveHolderKey {
+                val pair = pairs.getOrPut(alias) { TestX509.p256() }
+                if (generatedPoaKeys.incrementAndGet() == 30) {
+                    // Simulate 31s spent generating 30 hardware keys on a 300s nonce -> 269s remaining (< 270s daily budget).
+                    trustedNow = trustedNow.plusSeconds(31)
+                }
+                return LiveHolderKey(alias, pair.public, emptyList())
+            }
+            override fun publicKey(alias: String): PublicKey? = pairs[alias]?.public
+            override fun signDer(alias: String, payload: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
+                initSign(requireNotNull(pairs[alias]).private)
+                update(payload)
+                sign()
+            }
+            override fun destroy(alias: String) {
+                if (pairs.remove(alias) != null) destroyedCount.incrementAndGet()
+            }
+        }
+        val journal = PidOAuthJournal()
+        val ordAlias = "bgow.wallet.credential.pid.ord.slow"
+        val repAlias = "bgow.wallet.credential.pid.rep.slow"
+        slowKeys.generate(ordAlias)
+        slowKeys.generate(repAlias)
+        val oauthKeys = PidOAuthKeys(ordAlias, repAlias, runId)
+        journal.stage(oauthKeys)
+        val grant = PidReplenishmentGrant(runId, "DDDDDDDDDDDDDDDDDDDDDD", "rt-slow-daily", repAlias)
+        journal.promote(oauthKeys, grant) {}
+        val auth = LiveWalletCredentialAuthorization(
+            keys = slowKeys,
+            extendedIssuerUri = null,
+            redirectUri = URI("https://wallet.bg-open-wallet.test/oauth2/android/callback"),
+            clock = Clock.fixed(now, ZoneOffset.UTC),
+            pidOAuth = journal,
+        )
+        val todayStart = Math.floorDiv(now.epochSecond, 86_400L) * 86_400L
+        val offset = now.epochSecond - todayStart
+        auth.savePoaFlow(
+            grant,
+            mapOf(
+                PoaField.ACTIVE_GENERATION to "1",
+                PoaField.ACTIVE_REFERENCES to b64Std.encodeToString("[]".toByteArray()),
+                PoaField.DAILY_OFFSET_SECONDS to offset.toString(),
+                PoaField.LAST_DUE_EPOCH_DAY to (todayStart - 86_400L).toString(),
+            ),
+        )
+        val attestCalls = AtomicInteger(0)
+        val lane = object : LiveProofOfAgeTransport {
+            override val issuer = URI("https://attest.bg-open-wallet.test")
+            override suspend fun exchange(destination: URI, headers: Map<String, String>, paddedBody: ByteArray, responseSize: Int): PoaCoverResponse {
+                val nonce = b64Url.encodeToString(ByteArray(32) { 5 })
+                val inner = """{"c_nonce":"$nonce"}""".toByteArray(Charsets.UTF_8)
+                val padded = bg.openwallet.androidwallet.BgowPadV1.encode(inner, 16_384, ByteArray(16_384 - 12 - inner.size))
+                return PoaCoverResponse(200, "application/json", "bgow-pad-v1", padded, mapOf("cache-control" to "no-store"))
+            }
+            override suspend fun attest(runId: String, nonce: String, holders: List<LiveHolderKey>): Pair<LiveClientAttestation, String> {
+                attestCalls.incrementAndGet()
+                error("WIA/KA must never be transmitted when <270s remain on daily epoch")
+            }
+        }
+        val vault = object : LiveIssuedCredentialVault {
+            override suspend fun admitPidBatch(instances: List<SingleUsePidInstance>, issuer: String, batchId: String?, receiptDigest: String?) = 0
+            override suspend fun storeExtended(credential: bg.openwallet.wallet.net.StoredLiveCredential) = emptyList<String>()
+            override suspend fun credentials() = emptyList<bg.openwallet.wallet.gateway.WalletCredential>()
+            override fun pidIssuerRoots() = emptyList<X509Certificate>()
+            override fun eaaIssuerRoots() = emptyList<X509Certificate>()
+        }
+        val trust = PoaIssuerTrust { _, _, _, _ -> error("unused") }
+
+        val refused = assertThrows(LiveRefusal::class.java) {
+            runBlocking {
+                issueLiveProofOfAge(
+                    lane = lane,
+                    authorization = auth,
+                    keys = slowKeys,
+                    vault = vault,
+                    persisted = grant,
+                    pidIssuer = URI("https://pid.bg-open-wallet.test"),
+                    statusOrigin = URI("https://status.bg-open-wallet.test"),
+                    clock = Clock.fixed(now, ZoneOffset.UTC),
+                    trust = trust,
+                    plannedTeardown = teardown,
+                    trustedTime = { trustedNow },
+                )
+            }
+        }
+        assertEquals(LiveIssue.REQUEST_REFUSED, refused.issue)
+        assertEquals(0, attestCalls.get())
+        assertEquals(30, destroyedCount.get())
+    }
+
     private fun poaCrlDpExt(run: String): ByteArray {
         val point = "https://trust.bg-open-wallet.test/mdoc/eu.europa.ec.av.1/crl/$run.crl"
         val fullName = TestX509.tlv(0xa0, TestX509.tlv(0xa0, TestX509.tlv(0x86, point.toByteArray())))

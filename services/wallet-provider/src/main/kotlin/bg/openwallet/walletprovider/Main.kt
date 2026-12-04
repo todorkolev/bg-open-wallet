@@ -134,6 +134,8 @@ internal fun Application.walletProviderMainApplication(
     notificationSink: SyntheticNotificationSink,
     notificationPollInterval: Duration = Duration.ofSeconds(1),
     trustedProxyCidrs: List<String> = emptyList(),
+    internalMtlsEnabled: Boolean = false,
+    publicAttestationH2Enabled: Boolean = false,
 ) {
     val recoveryCleanup = Executors.newSingleThreadScheduledExecutor { operation ->
         Thread(operation, "wallet-provider-recovery-cleanup").apply { isDaemon = true }
@@ -152,6 +154,8 @@ internal fun Application.walletProviderMainApplication(
         lifecycle,
         LifecycleNotificationWorker(lifecycle, notificationSink, notificationPollInterval),
         trustedProxyCidrs,
+        internalMtlsEnabled = internalMtlsEnabled,
+        publicAttestationH2Enabled = publicAttestationH2Enabled,
     )
 }
 
@@ -311,6 +315,14 @@ fun main() {
         strictAssuranceRequired = !syntheticWireHighCompat,
         issuerNonceVerificationKeys = nonceVerificationKeys,
         selfCareHost = selfCareHost,
+        pidIssuerPeerIdentity = environment["BGOW_WP_PID_ISSUER_SVID"]?.trim()?.takeIf(String::isNotEmpty)
+            ?: DEFAULT_PID_ISSUER_SVID,
+        poaIssuerPeerIdentity = environment["BGOW_WP_POA_ISSUER_SVID"]?.trim()?.takeIf(String::isNotEmpty)
+            ?: DEFAULT_POA_ISSUER_SVID,
+        pidIssuerCallbackSecret = environment["BGOW_WP_PID_ISSUER_CALLBACK_SECRET"]?.trim()?.takeIf(String::isNotEmpty)
+            ?.let(Encoding::decodeBase64Url),
+        poaIssuerCallbackSecret = environment["BGOW_WP_POA_ISSUER_CALLBACK_SECRET"]?.trim()?.takeIf(String::isNotEmpty)
+            ?.let(Encoding::decodeBase64Url),
     )
     val lifecycle = walletLifecycleServiceForEnvironment(
         clock = clock,
@@ -339,17 +351,41 @@ fun main() {
         statusCandidates = statusLayout,
         hardwareDeviceEvidenceVerifier = hardwareVerifier,
     )
-    val internalTlsConfig = internalTlsListenerConfigFromEnvironment(environment)
-    val internalTlsServer = internalTlsConfig?.let { WalletProviderInternalTlsServer.start(service, it) }
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
+    val internalTlsConfig = internalTlsListenerConfigFromEnvironment(environment)
+    val publicH2Config = publicH2ListenerConfigFromEnvironment(environment)
+    require(internalTlsConfig == null || internalTlsConfig.port != port) {
+        "BGOW_WP_INTERNAL_PORT must differ from BGOW_WP_PORT"
+    }
+    require(publicH2Config == null || publicH2Config.port != port) {
+        "BGOW_WP_PUBLIC_H2_PORT must differ from BGOW_WP_PORT"
+    }
+    require(internalTlsConfig == null || publicH2Config == null || internalTlsConfig.port != publicH2Config.port) {
+        "BGOW_WP_PUBLIC_H2_PORT must differ from BGOW_WP_INTERNAL_PORT"
+    }
+    val internalTlsServer = internalTlsConfig?.let { WalletProviderInternalTlsServer.start(service, it) }
+    val publicH2Server = try {
+        publicH2Config?.let { WalletAttestationH2Server.start(service, it) }
+    } catch (failure: Throwable) {
+        runCatching { internalTlsServer?.close() }
+        throw failure
+    }
     // Ingress peers allowed to supply X-Forwarded-For for self-care and lifecycle client resolution.
     val trustedProxyCidrs = (environment["BGOW_WP_TRUSTED_PROXY_CIDRS"] ?: environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"]).orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty)
     try {
         embeddedServer(CIO, port = port, host = "0.0.0.0") {
-            walletProviderMainApplication(service, lifecycle, HttpSyntheticNotificationSink(), trustedProxyCidrs = trustedProxyCidrs)
+            walletProviderMainApplication(
+                service,
+                lifecycle,
+                HttpSyntheticNotificationSink(),
+                trustedProxyCidrs = trustedProxyCidrs,
+                internalMtlsEnabled = internalTlsConfig != null,
+                publicAttestationH2Enabled = publicH2Config != null,
+            )
         }.start(wait = true)
     } finally {
-        internalTlsServer?.close()
+        runCatching { publicH2Server?.close() }
+        runCatching { internalTlsServer?.close() }
     }
 }

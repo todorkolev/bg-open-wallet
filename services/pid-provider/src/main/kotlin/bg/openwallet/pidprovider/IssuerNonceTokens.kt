@@ -28,11 +28,14 @@ internal const val ENV_INTERNAL_TLS_CA_FILE = "BGOW_INTERNAL_TLS_CA_FILE"
 internal const val ENV_INTERNAL_TLS_CERT_FILE = "BGOW_INTERNAL_TLS_CERT_FILE"
 internal const val ENV_INTERNAL_TLS_KEY_FILE = "BGOW_INTERNAL_TLS_KEY_FILE"
 
-internal fun defaultInternalNonceHttpClient(sslContext: SSLContext = SSLContext.getDefault()): HttpClient =
+internal fun defaultInternalNonceHttpClient(
+    sslContext: SSLContext = SSLContext.getDefault(),
+    connectTimeout: Duration = Duration.ofSeconds(2),
+): HttpClient =
     HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
         .followRedirects(HttpClient.Redirect.NEVER)
-        .connectTimeout(Duration.ofSeconds(2))
+        .connectTimeout(connectTimeout)
         .sslContext(sslContext)
         .sslParameters(SSLParameters().apply {
             protocols = arrayOf("TLSv1.3")
@@ -40,17 +43,20 @@ internal fun defaultInternalNonceHttpClient(sslContext: SSLContext = SSLContext.
         })
         .build()
 
-internal fun internalTlsHttpClientFromEnvironment(environment: Map<String, String>): HttpClient {
+internal fun internalTlsHttpClientFromEnvironment(
+    environment: Map<String, String>,
+    connectTimeout: Duration = Duration.ofSeconds(2),
+): HttpClient {
     val ca = environment[ENV_INTERNAL_TLS_CA_FILE]?.trim()?.takeIf(String::isNotEmpty)
     val cert = environment[ENV_INTERNAL_TLS_CERT_FILE]?.trim()?.takeIf(String::isNotEmpty)
     val key = environment[ENV_INTERNAL_TLS_KEY_FILE]?.trim()?.takeIf(String::isNotEmpty)
     if (ca == null && cert == null && key == null) {
-        return defaultInternalNonceHttpClient(SSLContext.getDefault())
+        return defaultInternalNonceHttpClient(SSLContext.getDefault(), connectTimeout)
     }
     require(ca != null && cert != null && key != null) {
         "Internal TLS mTLS client requires all of $ENV_INTERNAL_TLS_CA_FILE, $ENV_INTERNAL_TLS_CERT_FILE, and $ENV_INTERNAL_TLS_KEY_FILE"
     }
-    return defaultInternalNonceHttpClient(loadInternalMtlsSslContext(Path.of(ca), Path.of(cert), Path.of(key)))
+    return defaultInternalNonceHttpClient(loadInternalMtlsSslContext(Path.of(ca), Path.of(cert), Path.of(key)), connectTimeout)
 }
 
 internal fun loadInternalMtlsSslContext(caFile: Path, certFile: Path, keyFile: Path): SSLContext {
@@ -108,10 +114,11 @@ class IssuerNonceTokens(
     callbackBaseUrl: String? = null,
     callbackSecret: ByteArray? = null,
     client: HttpClient = defaultInternalNonceHttpClient(),
+    allowLoopbackHttpForTest: Boolean = false,
 ) {
     private val callback = callbackBaseUrl?.let { base ->
         val secret = callbackSecret ?: throw IllegalArgumentException("Wallet Provider nonce callback requires a deployment HMAC key")
-        IssuerNonceCallback(base, secret, client)
+        IssuerNonceCallback(base, secret, client, allowLoopbackHttpForTest)
     }
 
     init {
@@ -145,17 +152,20 @@ class IssuerNonceCallback(
     baseUrl: String,
     secret: ByteArray,
     private val client: HttpClient = defaultInternalNonceHttpClient(),
+    allowLoopbackHttpForTest: Boolean = false,
 ) {
     private val endpoint = baseUrl.let { base ->
         val uri = try {
             URI(base)
         } catch (failure: java.net.URISyntaxException) {
-            throw IllegalArgumentException("BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin with a valid port", failure)
+            throw IllegalArgumentException("BGOW_WP_INTERNAL_BASE_URL must be an HTTPS origin with a valid port", failure)
         }
-        require(uri.scheme in setOf("http", "https") && hasValidUriAuthority(uri) &&
+        val loopbackHost = uri.host in setOf("127.0.0.1", "::1", "[::1]", "localhost")
+        val schemeAllowed = uri.scheme == "https" || (allowLoopbackHttpForTest && uri.scheme == "http" && loopbackHost)
+        require(schemeAllowed && hasValidUriAuthority(uri) &&
             uri.rawQuery == null && uri.rawFragment == null &&
             uri.rawPath in setOf("", "/")) {
-            "BGOW_WP_INTERNAL_BASE_URL must be an HTTP(S) origin with a valid port"
+            "BGOW_WP_INTERNAL_BASE_URL must be an HTTPS origin with a valid port"
         }
         URI.create(base.trimEnd('/') + "/internal/v1/issuer-nonces")
     }

@@ -138,18 +138,7 @@ class MainActivity : ComponentActivity() {
             if (presentationApproval?.isActive == true) return
             presentationApproval = lifecycleScope.launch {
                 val sent = runInterruptible(Dispatchers.IO) {
-                    proximityController.approvePreparedPresentation { sessionTranscript, request, encrypt ->
-                        // An empty pool or failed signing sends termination instead of a document-less response.
-                        session.withSingleUsePidForPresentation(docType = request.docType) { singleUsePid ->
-                            val response = buildSignedPidDeviceResponse(
-                                sessionTranscript = sessionTranscript,
-                                request = request,
-                                singleUsePid = singleUsePid,
-                                signDeviceAuthentication = session::signDeviceAuthenticationWithAlias,
-                            )
-                            try { encrypt(response) } finally { response.fill(0) }
-                        } ?: throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "No single-use PID is available")
-                    }
+                    proximityController.approvePreparedPresentation(session::buildApprovedProximityResponse)
                 }
                 if (!sent) {
                     session.peer.refusal = proximityController.state.value.refusalReason ?: MdocRefusalReason.SIGNING_FAILED

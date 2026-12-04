@@ -52,17 +52,46 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     /** Returns accepted signed+monotonic trusted time, or `null` fail-closed (never system wall-clock). */
     fun trustedTimeNow(): Instant? = trustedTimeOverride?.invoke() ?: walletTrustedTime?.now()
 
+    /** Requires accepted signed+monotonic trusted time for proximity consent/disclosure, failing closed when absent or expired. */
+    fun requireProximityTrustedTime(): Instant = trustedTimeNow() ?: throw MdocRequestRefused(
+        MdocRefusalReason.READER_TRUST_UNCONFIGURED,
+        "Accepted trusted time is unavailable",
+    )
+
     var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
         private set
 
     fun <T> withSingleUsePidForPresentation(
-        now: Instant = Instant.now(),
+        now: Instant = requireProximityTrustedTime(),
         docType: String? = null,
         block: (SingleUsePidInstance) -> T,
     ): T? = if (pidBatchPool.hasAvailableAt(now, docType)) {
         pidBatchPool.withNextForPresentation(now, docType, block)
     } else {
         null
+    }
+
+    /**
+     * Re-checks accepted trusted time and credential availability immediately upon user consent
+     * approval, then signs and encrypts the single-use response; fails closed without consuming a
+     * credential if trusted time expired while the consent prompt was on screen.
+     */
+    internal fun buildApprovedProximityResponse(
+        sessionTranscript: ByteArray,
+        request: bg.openwallet.wallet.proximity.ParsedMdocDeviceRequest,
+        encrypt: (ByteArray) -> ByteArray,
+    ): ByteArray {
+        val approvedAt = requireProximityTrustedTime()
+        requireProximityRequestSatisfiable(request, approvedAt)
+        return withSingleUsePidForPresentation(now = approvedAt, docType = request.docType) { singleUsePid ->
+            val response = buildSignedPidDeviceResponse(
+                sessionTranscript = sessionTranscript,
+                request = request,
+                singleUsePid = singleUsePid,
+                signDeviceAuthentication = ::signDeviceAuthenticationWithAlias,
+            )
+            try { encrypt(response) } finally { response.fill(0) }
+        } ?: throw MdocRequestRefused(MdocRefusalReason.CREDENTIAL_UNAVAILABLE, "No single-use PID is available")
     }
 
     /**
@@ -103,7 +132,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
      * Pre-consent gate: refuses (status 20, no consent prompt) when no single-use PID is available or
      * the next credential cannot satisfy the verified request's docType and elements.
      */
-    fun requireProximityRequestSatisfiable(request: ParsedMdocDeviceRequest, now: Instant = Instant.now()) =
+    fun requireProximityRequestSatisfiable(
+        request: ParsedMdocDeviceRequest,
+        now: Instant = requireProximityTrustedTime(),
+    ) =
         ProximityRequestGate.requireSatisfiable(request, pidBatchPool, now)
 
     /** PID issuance/activation hand-off: stores a freshly issued single-use mdoc PID batch. */
@@ -335,7 +367,16 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             val refreshed = withContext(Dispatchers.IO) {
                 try {
                     val live = gateway(ConnectionMode.LIVE, settings) as? bg.openwallet.wallet.net.LiveWalletHttpGateway
-                    live?.refreshTrustList(silent) { trustStore.import(it) } != null
+                    val loteRefreshed = runCatching {
+                        live?.refreshTrustList(silent) { trustStore.import(it) } != null
+                    }.getOrDefault(false)
+                    val rpRefreshed = runCatching {
+                        live?.refreshRpRegistryProjection(
+                            trustStore = trustStore,
+                            expectedRunId = settings.runId.takeIf(String::isNotBlank),
+                        ) != null
+                    }.getOrDefault(false)
+                    loteRefreshed || rpRefreshed
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

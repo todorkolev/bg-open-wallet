@@ -67,6 +67,8 @@ global:
     fileSystemId: ""
     basePath: /trust-archive
     directoryPerms: "0550"
+    gidRangeStart: "10001"
+    gidRangeEnd: "10100"
     kmsKeyId: ""
     tlsInTransit: true
   postgres:
@@ -128,6 +130,9 @@ global:
     edgeTlsCustody: hsm-edge
     hsmEdge:
       provider: openssl-pkcs11-provider
+      # Requires NGINX >= 1.29.0 built with OpenSSL 3 pkcs11-provider (infra/key-management/Dockerfile.edge)
+      # for ssl_certificate_key "store:pkcs11:..." support (stock ingress-nginx v1.15.1 ships NGINX 1.27.1).
+      nginxVersion: "1.29.0"
       sslRejectHandshake: true
       certificatePath: /etc/bgow/edge-tls/fullchain.pem
       pkcs11KeyUri: "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private"
@@ -350,8 +355,9 @@ services:
       size: 20Gi
 
   # Three independent witness OPS-KEYS brokers on the NON_FIPS hsm2m.medium witness HSM cluster
-  # (release-operator, independent-review, audit; each with its own SPIFFE SA, CU PIN, and
-  # paired P-256 ES256 + Ed25519 C2SP keys).
+  # (witness-release-operator, witness-independent-review, witness-audit; matching
+  # infra/key-management/catalogue.json, each with its own SPIFFE SA, CU PIN,
+  # BGOW_HSM_EDDSA_MECHANISM=CKM_CLOUDHSM_EDDSA, and paired P-256 ES256 + Ed25519 C2SP keys).
   ops-keys-witness-release-operator:
     enabled: false
     replicaCount: 1

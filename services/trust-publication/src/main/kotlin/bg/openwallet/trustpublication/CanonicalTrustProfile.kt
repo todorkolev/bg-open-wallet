@@ -1,5 +1,7 @@
 package bg.openwallet.trustpublication
 
+import bg.openwallet.infra.keys.KeyCatalogue
+import bg.openwallet.infra.keys.KeySelection
 import java.io.InputStream
 import java.net.URI
 
@@ -100,6 +102,7 @@ data class CanonicalTrustProfile(
 
     fun expectedKeyArtifactIds(logicalKeyId: String): List<String>? =
         keyArtifactIds[logicalKeyId] ?: FULL_KEY_ARTIFACT_IDS[logicalKeyId]
+            ?.takeIf { executionOverlay == KeySelection.SYNTHETIC_FULL_V1.executionOverlay }
 
     companion object {
         internal val FULL_KEY_ARTIFACT_IDS: Map<String, List<String>> = mapOf(
@@ -112,14 +115,53 @@ data class CanonicalTrustProfile(
             "provider-status-signer" to listOf("STATUS_PROVIDER_LIFECYCLE_TOKEN_STATUS_LIST_JWT"),
         )
 
-        fun load(): CanonicalTrustProfile {
-            val stream = CanonicalTrustProfile::class.java.classLoader
+        internal val FULL_KEY_PURPOSES: Map<String, String> = mapOf(
+            "browser-intermediary-request-signer" to "BROWSER_INTERMEDIARY_REMOTE_JAR_REQUEST_SIGNING",
+            "membership-credential-signer" to "DEMO_MEMBERSHIP_SD_JWT_VC_SIGNING",
+            "membership-rp-a-request-signer" to "MEMBERSHIP_RP_A_REMOTE_JAR_REQUEST_SIGNING",
+            "membership-rp-b-request-signer" to "MEMBERSHIP_RP_B_REMOTE_JAR_REQUEST_SIGNING",
+            "membership-status-signer" to "DEMO_MEMBERSHIP_STATUS_LIST_SIGNING",
+            "payment-rp-request-signer" to "TS12_PAYMENT_RP_REMOTE_JAR_REQUEST_SIGNING",
+            "provider-status-signer" to "PROVIDER_LIFECYCLE_STATUS_LIST_SIGNING",
+        )
+
+        fun load(profileId: String = KeySelection.SYNTHETIC_E2E_V1.profileId): CanonicalTrustProfile {
+            val selection = KeySelection.fromProfileId(profileId)
+            val baseStream = CanonicalTrustProfile::class.java.classLoader
                 .getResourceAsStream("canonical/onboarding-synthetic-v1.yaml")
                 ?: error("embedded canonical machine profile is absent")
-            return stream.use(::parse)
+            val base = baseStream.use(::parse)
+            return when (selection) {
+                KeySelection.SYNTHETIC_E2E_V1 -> base
+                KeySelection.SYNTHETIC_FULL_V1 -> {
+                    val deltaStream = CanonicalTrustProfile::class.java.classLoader
+                        .getResourceAsStream("canonical/synthetic-full-v1.yaml")
+                        ?: error("embedded canonical synthetic-full-v1 delta profile is absent")
+                    deltaStream.use { parseFullDelta(it, base) }
+                }
+            }
+        }
+
+        /**
+         * Resolves the deployment-selected canonical trust profile (`BGOW_TRUST_PROFILE_ID`, or
+         * shared `BGOW_PROFILE_ID`) with zero silent runtime fallback between E2E and FULL.
+         */
+        fun loadForEnvironment(environment: Map<String, String>): CanonicalTrustProfile {
+            val trustProfile = environment["BGOW_TRUST_PROFILE_ID"]?.trim()?.takeIf(String::isNotEmpty)
+            val sharedProfile = environment["BGOW_PROFILE_ID"]?.trim()?.takeIf(String::isNotEmpty)
+            if (trustProfile != null && sharedProfile != null && trustProfile != sharedProfile) {
+                throw IllegalArgumentException(
+                    "conflicting profile configuration: BGOW_TRUST_PROFILE_ID=$trustProfile vs BGOW_PROFILE_ID=$sharedProfile",
+                )
+            }
+            val selected = trustProfile ?: sharedProfile ?: KeySelection.SYNTHETIC_E2E_V1.profileId
+            return load(selected)
         }
 
         internal fun parse(stream: InputStream): CanonicalTrustProfile = TrustYaml(stream.bufferedReader().readLines()).profile()
+
+        internal fun parseFullDelta(stream: InputStream, parent: CanonicalTrustProfile): CanonicalTrustProfile =
+            TrustYaml(stream.bufferedReader().readLines()).applyFullDelta(parent)
     }
 }
 
@@ -242,6 +284,26 @@ private class TrustYaml(rawLines: List<String>) {
             scalar(compact, 4, "signature_encoding"), scalar(compact, 4, "high_s_signature"), scalar(compact, 4, "key_version_id_formula"),
             trustRootLogicalKeyIds, requiredKeyHistoryIds, ed25519KeyHistoryIds,
             trustRootTemplates, keyArtifactIds, keyPurposes,
+        )
+    }
+
+    fun applyFullDelta(parent: CanonicalTrustProfile): CanonicalTrustProfile {
+        val profileId = scalar(lines, 0, "profile_id")
+        val overlay = scalar(lines, 0, "execution_overlay")
+        val parentOverlay = scalar(lines, 0, "parent_execution_overlay")
+        val composition = section(lines, 0, "composition")
+        require(profileId == KeySelection.SYNTHETIC_FULL_V1.profileId) { "unexpected FULL delta profile_id: $profileId" }
+        require(overlay == KeySelection.SYNTHETIC_FULL_V1.executionOverlay) { "unexpected FULL delta overlay: $overlay" }
+        require(parentOverlay == parent.executionOverlay) { "FULL delta parent overlay mismatch: $parentOverlay" }
+        require(scalar(composition, 2, "inherit") == "ALL_PARENT_RULES_EXCEPT_EXPLICIT_DELTA")
+        require(scalar(composition, 2, "select_at") == "BUILD_AND_DEPLOYMENT")
+        require(scalar(composition, 2, "runtime_fallback") == "PROHIBITED")
+        return parent.copy(
+            profileId = profileId,
+            executionOverlay = overlay,
+            requiredKeyHistoryIds = parent.requiredKeyHistoryIds + KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS,
+            keyArtifactIds = parent.keyArtifactIds + CanonicalTrustProfile.FULL_KEY_ARTIFACT_IDS,
+            keyPurposes = parent.keyPurposes + CanonicalTrustProfile.FULL_KEY_PURPOSES,
         )
     }
 

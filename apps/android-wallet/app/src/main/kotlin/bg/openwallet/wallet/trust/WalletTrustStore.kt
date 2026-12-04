@@ -4,12 +4,14 @@ import android.content.Context
 import bg.openwallet.androidwallet.InMemoryReaderAccessCrlCheckpointStore
 import bg.openwallet.androidwallet.InMemoryRpProjectionCheckpointStore
 import bg.openwallet.androidwallet.LoteTrustListVerifier
+import bg.openwallet.androidwallet.MdocDeviceRequestVerifier
 import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.ReaderAccessCrlCheckpoint
 import bg.openwallet.androidwallet.ReaderAccessCrlCheckpointStore
 import bg.openwallet.androidwallet.RpProjectionCheckpoint
 import bg.openwallet.androidwallet.RpProjectionCheckpointStore
 import bg.openwallet.androidwallet.VerifiedLoteTrustList
+import bg.openwallet.androidwallet.VerifiedRpProjectionChainHead
 import bg.openwallet.androidwallet.WalletWireJson
 import bg.openwallet.wallet.json
 import bg.openwallet.wallet.storage.EncryptedWalletStorage
@@ -187,6 +189,48 @@ internal class WalletTrustStore(
 
     /** All mdoc/SD-JWT issuer roots (union of granted PID and EAA issuance services). */
     fun issuerRoots(): List<X509Certificate> = (pidIssuerRoots() + eaaIssuerRoots()).distinct()
+
+    @Synchronized
+    fun currentRpProjectionCheckpoint(
+        runId: String,
+        profileId: String = ProximityReaderAccessPolicy.DEFAULT_PROFILE_ID,
+    ): RpProjectionCheckpoint? = projectionCheckpointStore.load(profileId, runId)
+
+    /**
+     * Verifies a contiguous canonical `PROJECTION_RP_REGISTRY` chain against the current trusted
+     * signers, genesis pin, and rollback checkpoint, then atomically persists the verified head
+     * JWS, CRL, and advanced checkpoint so ReaderAuth stays active past the initial 24h window.
+     */
+    @Synchronized
+    fun importVerifiedRpRegistryProjectionChain(
+        chain: List<String>,
+        crlDer: ByteArray? = null,
+        expectedRunId: String? = null,
+        expectedGenesisDigest: String? = null,
+        now: Instant = clock(),
+    ): VerifiedRpProjectionChainHead {
+        val currentPolicy = proximityReaderAccessPolicy(expectedRunId, expectedGenesisDigest)
+        val verified = MdocDeviceRequestVerifier.verifyRpProjectionChain(
+            chain = chain,
+            policy = currentPolicy,
+            now = now,
+            commitCheckpoint = false,
+        )
+        val effectiveCrl = crlDer?.takeIf(ByteArray::isNotEmpty) ?: currentPolicy.accessCertificateCrlDer
+        require(effectiveCrl.isNotEmpty() && currentPolicy.trustedProjectionSigners.isNotEmpty()) {
+            "Reader access state requires CRL and trusted RP projection signers"
+        }
+        importReaderAccessState(
+            crlDer = effectiveCrl,
+            rpRegistryProjectionJws = verified.headJws,
+            projectionSigners = currentPolicy.trustedProjectionSigners,
+        )
+        val prior = projectionCheckpointStore.load(verified.profileId, verified.runId)
+        if (prior == null || verified.checkpoint.sequence > prior.sequence) {
+            projectionCheckpointStore.save(verified.checkpoint)
+        }
+        return verified
+    }
 
     /**
      * Persists refreshed ReaderAuth access-certificate CRL and canonical RP registry compact JWS

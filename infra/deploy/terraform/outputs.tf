@@ -147,7 +147,12 @@ output "kubernetes_ebs_csi_addon_version" {
   value       = module.kubernetes.ebs_csi_addon_version
 }
 
+output "kubernetes_efs_csi_addon_version" {
+  description = "Pinned Amazon EFS CSI driver managed add-on version."
+  value       = module.kubernetes.efs_csi_addon_version
+}
+
 output "trust_archive_efs_id" {
-  description = "KMS-encrypted Amazon EFS filesystem ID for the ReadOnlyMany sealed trust archive (Helm global.trustArchiveStorage.fileSystemId)."
+  description = "KMS-encrypted Amazon EFS filesystem ID for the sealed trust archive (Helm global.trustArchiveStorage.fileSystemId, ReadWriteMany PVC mounted readOnly: true)."
   value       = module.kubernetes.trust_archive_efs_id
 }

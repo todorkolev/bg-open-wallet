@@ -149,12 +149,40 @@ func nextPoaScheduledEpochSecond(
     guard let fields = try? await authorization.poaFlow(grant) else { return nil }
     let nowSec = Int64(trustedNow.timeIntervalSince1970)
     let teardownSec = Int64(plannedTeardown.timeIntervalSince1970)
+    guard nowSec < teardownSec else { return nil }
+
     let activeGeneration = fields[PoaField.activeGeneration].flatMap(Int64.init) ?? 0
-    if activeGeneration > 0 {
-        if let retNext = fields[PoaLeg.retirement.nextKey].flatMap(Int64.init),
-           fields[PoaField.retirementConfirmed] != "1" {
-            return retNext < teardownSec - PoaLeg.retirement.teardownBudget(daily: true) ? retNext : nil
+    // Check durable in-flight pending recovery slots FIRST (for BOTH generation 0 initial epochs
+    // and generation >= 1 daily epochs) before falling back to daily schedule or initialArmedSlot.
+    if activeGeneration > 0 && fields[PoaField.retirementConfirmed] != "1" {
+        if let retNext = fields[PoaLeg.retirement.nextKey].flatMap(Int64.init) {
+            let slot = PoaLeg.retirement.slotSeconds
+            let candidate = nowSec <= retNext
+                ? retNext
+                : (nowSec.isMultiple(of: slot) ? nowSec : (floorDiv(nowSec, slot) + 1) * slot)
+            return candidate <= teardownSec - PoaLeg.retirement.teardownBudget(daily: true) ? candidate : nil
         }
+        if let cutoverRaw = fields[PoaField.cutoverAt].flatMap(Double.init), cutoverRaw.isFinite {
+            let barrierEnd = Int64(cutoverRaw.rounded(.up)) + poaDrainingBarrierSeconds
+            return barrierEnd <= teardownSec - PoaLeg.retirement.teardownBudget(daily: true) ? barrierEnd : nil
+        }
+    }
+    for leg in [PoaLeg.batch, .derivationGrant, .refresh, .attestation, .nonce] {
+        if let legNext = fields[leg.nextKey].flatMap(Int64.init) {
+            let candidate: Int64
+            if leg.exactRetrySlot {
+                guard nowSec <= legNext else { return nil }
+                candidate = legNext
+            } else {
+                let slot = leg.slotSeconds
+                candidate = nowSec <= legNext
+                    ? legNext
+                    : (nowSec.isMultiple(of: slot) ? nowSec : (floorDiv(nowSec, slot) + 1) * slot)
+            }
+            return candidate < teardownSec ? candidate : nil
+        }
+    }
+    if activeGeneration > 0 {
         guard let offset = fields[PoaField.dailyOffsetSeconds].flatMap(Int64.init),
               (0..<PoaDailySchedule.daySeconds).contains(offset) else { return nil }
         let lastDue = fields[PoaField.lastDueEpochDay].flatMap(Int64.init)
@@ -368,6 +396,9 @@ func issueLiveProofOfAge(
             } else {
                 preparedBody = nil
             }
+            // Re-check full WIA/KA leg deadline budget against accepted trusted time and all
+            // expiring dependencies IMMEDIATELY before transmitting after 30-key generation.
+            try await requireLegBudget(.attestation)
             try await flow.attempt(.attestation)
             let (wia, ka): (LiveClientAttestation, String)
             do {
@@ -414,6 +445,7 @@ func issueLiveProofOfAge(
             ])
             let padded = try await flow.request(.refresh, size: 65_536) { body }
             let headers = try await authorization.poaRefreshHeaders(currentGrant, attestation: wia, issuer: pidIssuer, destination: destination)
+            try await requireLegBudget(.refresh)
             try await flow.attempt(.refresh)
             let token: [String: Any]
             do {
@@ -466,6 +498,7 @@ func issueLiveProofOfAge(
                 let firstNow = try requireTrustedNow()
                 try await flow.put([PoaField.grantFirstAttemptAt: String(firstNow.timeIntervalSince1970)])
             }
+            try await requireLegBudget(.derivationGrant)
             try await flow.attempt(.derivationGrant)
             let grant: [String: Any]
             do {
@@ -525,6 +558,7 @@ func issueLiveProofOfAge(
                 "proof_of_age_derivation_grant": grant, "proofs": ["jwt": [proof]]] as [String: Any])
         }
         try await requireNotExpired(flow.date(PoaField.proofExp))
+        try await requireLegBudget(.batch)
         try await flow.attempt(.batch)
         let response: [String: Any]
         do {

@@ -390,22 +390,44 @@ internal class PoaPublicHttp(
     @Synchronized
     private fun isFinalTrustCommitted(now: Instant): Boolean {
         if (now.isBefore(inputs.plannedTeardown)) return false
-        val snapshotBytes = runCatching { finalReader.pidSnapshot().bytes() }.getOrNull() ?: return false
-        val digest = sha256Hex(snapshotBytes)
-        val statusDigests = finalReader.statusDigests()
-        if (verifiedFinalSnapshotDigest == digest && verifiedFinalStatusDigests == statusDigests) {
+        val expiry = inputs.plannedTeardown.plus(Duration.ofDays(31))
+        if (!now.isBefore(expiry)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        val snapshotBytes = runCatching { finalReader.pidSnapshotOrNull()?.bytes() }
+            .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+        val digest = snapshotBytes?.let(::sha256Hex)
+        val statusDigests = if (digest == null) {
+            emptyList()
+        } else {
+            runCatching { finalReader.statusDigests() }
+                .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+        }
+        val warmHit = digest != null && verifiedFinalSnapshotDigest == digest
+        val committed = runCatching {
+            if (warmHit) {
+                val expectedDigests = verifiedFinalStatusDigests
+                    ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                if (statusDigests != expectedDigests) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                }
+                bg.openwallet.infra.keys.FinalStatusListDigest.requireComplete(statusDigests, inputs.runId)
+                true
+            } else {
+                inputs.finalTrustCommitted(digest, statusDigests)
+            }
+        }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+        if (committed || verifiedFinalSnapshotDigest != null) {
+            if (!committed || digest == null) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+            }
+            if (!warmHit) {
+                runCatching { bg.openwallet.infra.keys.FinalStatusListDigest.requireComplete(statusDigests, inputs.runId) }
+                    .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+            }
+            verifiedFinalSnapshotDigest = digest
+            verifiedFinalStatusDigests = statusDigests
             return true
         }
-        val committed = runCatching {
-            inputs.finalTrustCommitted(digest, statusDigests)
-        }.getOrElse { false }
-        if (!committed) return false
-        if (runCatching { bg.openwallet.infra.keys.FinalStatusListDigest.requireComplete(statusDigests, inputs.runId) }.isFailure) {
-            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-        }
-        verifiedFinalSnapshotDigest = digest
-        verifiedFinalStatusDigests = statusDigests
-        return true
+        return false
     }
 
     private class CoverTransportFailure : RuntimeException()
@@ -424,11 +446,16 @@ internal class PoaPublicHttp(
         return Mono.fromCallable {
             val loadNow = inputs.clock.instant()
             if (isFinalTrustCommitted(loadNow)) {
-                val tombstone = service.loadFinalTombstone(uri)
-                    ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                val expectedDigest = verifiedFinalStatusDigests?.singleOrNull { it.listUri == uri }?.compactJwtSha256
+                val tombstone = runCatching { service.loadFinalTombstone(uri) }
+                    .getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+                    ?: throw StatusRefusal(if (expectedDigest != null) RefusalCode.SNAPSHOT_INCOMPLETE else RefusalCode.TEARDOWN_SEALED)
                 val responseNow = inputs.clock.instant()
                 val bytes = tombstone.bytes()
-                val exp = extractCompactExp(bytes) ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                if (expectedDigest != null && sha256Hex(bytes) != expectedDigest) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                }
+                val exp = extractCompactExp(bytes) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 if (!responseNow.isBefore(exp)) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
                 val maxAge = minOf(STATUS_TTL_SECONDS, Duration.between(responseNow, exp).seconds).coerceAtLeast(0L)
                 return@fromCallable bytes to maxAge

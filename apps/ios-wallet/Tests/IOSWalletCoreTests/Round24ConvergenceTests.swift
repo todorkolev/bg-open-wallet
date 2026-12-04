@@ -113,13 +113,40 @@ struct Round24ConvergenceTests {
         let proofExpiresStr = formatter.string(from: baseUTC.addingTimeInterval(60))
         let transport = StaticTransport { request, _ in
             let path = request.url?.path ?? ""
-            if path == "/trusted-time/\(Self.testRunID)/chain" {
-                return WalletHTTPResponse(status: 200, contentType: "text/plain", body: Data((anchor0 + "\n").utf8))
+            if path == "/trusted-time/\(Self.testRunID)/current.jws" {
+                #expect(request.value(forHTTPHeaderField: "Accept") == WalletTrustedTime.signedChainObjectMediaType)
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: WalletTrustedTime.signedChainObjectMediaType,
+                    body: Data(anchor0.utf8)
+                )
+            }
+            if path == "/trusted-time/\(Self.testRunID)/chain-page/0/through/0.json" {
+                #expect(request.value(forHTTPHeaderField: "Accept") == WalletTrustedTime.signedChainMediaType)
+                let pageBody = try CanonicalJSON.encode([
+                    "artifact_id": "TRUSTED_TIME_SIGNED_ANCHOR",
+                    "first_sequence": 0,
+                    "has_more": false,
+                    "last_sequence": 0,
+                    "objects": [anchor0],
+                    "profile_id": WalletTrustedTime.profileID,
+                    "run_id": Self.testRunID,
+                    "schema_version": 1,
+                    "target_head_digest": genesisDigest,
+                    "target_head_sequence": 0,
+                ] as [String: Any])
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: WalletTrustedTime.signedChainMediaType,
+                    body: pageBody
+                )
             }
             if path == "/trusted-time/\(Self.testRunID)/refresh",
                let body = request.httpBody,
                let obj = try? LiveResponseJSON.object(body),
                let challenge = obj["client_challenge"] as? String {
+                #expect(request.value(forHTTPHeaderField: "Content-Type") == WalletTrustedTime.refreshRequestMediaType)
+                #expect(request.value(forHTTPHeaderField: "Accept") == WalletTrustedTime.refreshProofMediaType)
                 let proof = try Self.signTrustedTimeJWS(
                     signer: signerKey,
                     type: "refresh-proof",
@@ -713,5 +740,459 @@ struct Round24ConvergenceTests {
         )
         #expect(verified.validFrom == activation)
         #expect(verified.validUntil == teardown)
+    }
+
+    // MARK: - Zone 3 Final Blockers (#2, #4, #8, #9, #10)
+
+    @MainActor
+    @Test("Zone 3 #4: iOS refreshes RP registry projection across 24h expiry and keeps ReaderAuth alive")
+    func rpRegistryProjectionRefreshesAcross24HourExpiry() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let after25h = now.addingTimeInterval(25 * 3600)
+        let reader = try TestReaderPKI(now: now)
+        let crl0 = try reader.crlDER(now: now, crlNumber: 1, runID: Self.testRunID)
+        let crl0Digest = try WalletEncoding.sha256Hex(crl0)
+        let proj0 = try reader.rpRegistryProjectionJWS(now: now, runID: Self.testRunID, sequence: 0, crlSHA256: crl0Digest)
+        let genesisDigest = try WalletEncoding.sha256Hex(Data(proj0.utf8))
+
+        // Sequence 1 issued 25 hours later with a refreshed CRL.
+        let crl1 = try reader.crlDER(now: after25h, crlNumber: 2, runID: Self.testRunID)
+        let crl1Digest = try WalletEncoding.sha256Hex(crl1)
+        let proj1 = try reader.rpRegistryProjectionJWS(
+            now: after25h,
+            runID: Self.testRunID,
+            sequence: 1,
+            previousDigest: genesisDigest,
+            crlSHA256: crl1Digest
+        )
+        let proj1Digest = try WalletEncoding.sha256Hex(Data(proj1.utf8))
+
+        let storage = DictWalletStorage()
+        let initialPolicy = WalletViewModel.makeLiveReaderAccessPolicy(
+            storage: storage,
+            runID: Self.testRunID,
+            crlBase64: crl0.base64EncodedString(),
+            rpRegistryProjectionJWS: proj0,
+            projectionSignersSPKIBase64: reader.projectionSigner.publicKey.spkiDER.base64EncodedString(),
+            expectedGenesisDigest: genesisDigest
+        )
+
+        let transport = StaticTransport { request, _ in
+            let path = request.url?.path ?? ""
+            if path == "/rp-registry/\(Self.testRunID)/current.jws" {
+                #expect(request.value(forHTTPHeaderField: "Accept") == WalletTrustedTime.signedChainObjectMediaType)
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: WalletTrustedTime.signedChainObjectMediaType,
+                    body: Data(proj1.utf8)
+                )
+            }
+            if path == "/rp-registry/\(Self.testRunID)/chain-page/0/through/1.json" {
+                #expect(request.value(forHTTPHeaderField: "Accept") == WalletTrustedTime.signedChainMediaType)
+                let body = try CanonicalJSON.encode([
+                    "artifact_id": "PROJECTION_RP_REGISTRY",
+                    "first_sequence": 0,
+                    "has_more": false,
+                    "last_sequence": 1,
+                    "objects": [proj0, proj1],
+                    "profile_id": WalletTrustedTime.profileID,
+                    "run_id": Self.testRunID,
+                    "schema_version": 1,
+                    "target_head_digest": proj1Digest,
+                    "target_head_sequence": 1,
+                ] as [String: Any])
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: WalletTrustedTime.signedChainMediaType,
+                    body: body
+                )
+            }
+            if path == "/rp-access/\(Self.testRunID)/crl.crl" {
+                return WalletHTTPResponse(status: 200, contentType: "application/pkix-crl", body: crl1)
+            }
+            return WalletHTTPResponse(status: 404, contentType: "application/json", body: Data("{}".utf8))
+        }
+        let live = LiveWalletHTTPGateway(
+            transport: transport,
+            domains: .synthetic,
+            storage: storage,
+            trustedTime: { after25h }
+        )
+        let model = WalletViewModel(
+            demo: live,
+            live: live,
+            trustedTime: { after25h },
+            readerTrustRoots: [reader.rootDER],
+            readerAccessPolicy: initialPolicy,
+            allowsDemoMode: false
+        )
+
+        let transcript = CborEncoding.array(CborEncoding.null, CborEncoding.null, CborEncoding.null)
+        let items = MdocReaderRequestBuilder.itemsRequestBytes(
+            docType: DisclosureMinimizer.ageDocumentType,
+            elements: [(DisclosureMinimizer.ageDocumentType, [DisclosureMinimizer.ageAttribute])]
+        )
+        let request = try MdocReaderRequestBuilder.signedDeviceRequest(
+            sessionTranscript: transcript,
+            itemsRequestBytes: items,
+            x5chainDER: [reader.leafDER],
+            signRaw: { try reader.signRaw($0) }
+        )
+
+        // Before refresh at +25h, packaged sequence-0 projection is expired -> ReaderAuth refuses.
+        #expect(throws: MdocRequestRefused.self) {
+            _ = try MdocDeviceRequestVerifier.parse(
+                request,
+                sessionTranscript: transcript,
+                trustedReaderRoots: [reader.rootDER],
+                readerAccessPolicy: model.readerAccessPolicy,
+                now: after25h
+            )
+        }
+
+        // Refresh RP projection via live gateway -> ReaderAuth succeeds at +25h and persists across restart.
+        let refreshed = await model.refreshReaderAccessPolicy()
+        #expect(refreshed)
+        let parsed = try MdocDeviceRequestVerifier.parse(
+            request,
+            sessionTranscript: transcript,
+            trustedReaderRoots: [reader.rootDER],
+            readerAccessPolicy: model.readerAccessPolicy,
+            now: after25h
+        )
+        #expect(parsed.readerAuthVerified)
+
+        // Rebuilding live policy from persisted storage after app restart loads refreshed seq-1 state.
+        let reloadedPolicy = WalletViewModel.makeLiveReaderAccessPolicy(
+            storage: storage,
+            runID: Self.testRunID,
+            crlBase64: crl0.base64EncodedString(),
+            rpRegistryProjectionJWS: proj0,
+            projectionSignersSPKIBase64: reader.projectionSigner.publicKey.spkiDER.base64EncodedString(),
+            expectedGenesisDigest: genesisDigest
+        )
+        let parsedAfterRestart = try MdocDeviceRequestVerifier.parse(
+            request,
+            sessionTranscript: transcript,
+            trustedReaderRoots: [reader.rootDER],
+            readerAccessPolicy: reloadedPolicy,
+            now: after25h
+        )
+        #expect(parsedAfterRestart.readerAuthVerified)
+    }
+
+    @Test("Zone 3 #8: Generation-0 initial PoA issuance schedules UTC-minute retry after ambiguous WIA/KA response")
+    func initialPoaSchedulesMinuteBoundaryRetryAfterLostWiaKaResponse() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_015) // 15s into minute
+        let expectedRetrySlot = Int64(1_760_000_040) // next UTC minute boundary (1760000040 % 60 == 0)
+        #expect(expectedRetrySlot.isMultiple(of: 60))
+        let teardown = now.addingTimeInterval(10 * 86_400)
+        let storage = DictWalletStorage()
+        let keys = MemoryKeys()
+        _ = try keys.generate(alias: "dpop.init.1")
+        let grant = PIDReplenishmentGrant(
+            runID: Self.testRunID,
+            issuanceTransactionID: "BBBBBBBBBBBBBBBBBBBBBB",
+            refreshToken: "rt-initial-wia-loss",
+            keyAlias: "dpop.init.1",
+            ordinaryAlias: nil
+        )
+        let seededJournal: [String: Any] = [
+            "grants": [
+                "BBBBBBBBBBBBBBBBBBBBBB": [
+                    "issuanceTransactionID": "BBBBBBBBBBBBBBBBBBBBBB",
+                    "keyAlias": "dpop.init.1",
+                    "refreshToken": "rt-initial-wia-loss",
+                    "runID": Self.testRunID,
+                ],
+            ],
+            "pending": [:] as [String: Any],
+        ]
+        try storage.save(try CanonicalJSON.encode(seededJournal), partition: .pidOAuth)
+        let authorizer = LiveWalletCredentialAuthorizer(
+            keys: keys,
+            runID: Self.testRunID,
+            domains: .synthetic,
+            oauthStorage: storage,
+            requiresHolderHardware: false
+        )
+        _ = try await armInitialPoaBootstrap(
+            authorization: authorizer,
+            grant: grant,
+            clock: { now },
+            armOfflineSlot: true
+        )
+
+        final class LostWiaKaTransport: LiveProofOfAgeTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            var attestAttempts = 0
+            func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+                let nonce = WalletEncoding.base64URL(Data(repeating: 7, count: 32))
+                let inner = try CanonicalJSON.encode(["c_nonce": nonce])
+                let padded = try BGOWPadV1.encode(
+                    inner: inner,
+                    exactSize: 16_384,
+                    padding: Data(repeating: 0, count: 16_384 - 12 - inner.count)
+                )
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: "application/json",
+                    body: padded,
+                    headers: ["Content-Encoding": "bgow-pad-v1", "Cache-Control": "no-store"]
+                )
+            }
+            func attest(runID: String, nonce: String, holders: [LiveHolderKey]) async throws -> (LiveClientAttestation, String) {
+                lock.withLock { attestAttempts += 1 }
+                throw LiveWalletError.unexpectedResponse
+            }
+        }
+
+        // First attempt at an initial 5-minute slot: nonce succeeds (clears initialArmedSlot), WIA/KA loses response.
+        let initialSlotTime = Date(timeIntervalSince1970: Double(1_760_000_100)) // 1760000100 % 300 == 0
+        #expect(Int64(initialSlotTime.timeIntervalSince1970).isMultiple(of: 300))
+        let transport = LostWiaKaTransport()
+        let pool = PidBatchPool(lowWaterMark: 0)
+        let trust = LivePoaIssuerTrust(plannedTeardown: teardown) { _, _, _, _ in
+            throw LiveWalletError.trustRequired
+        }
+        do {
+            _ = try await issueLiveProofOfAge(
+                transport,
+                authorization: authorizer,
+                keys: keys,
+                pool: pool,
+                grant: grant,
+                pidIssuer: "https://pid.bg-open-wallet.test",
+                attestationIssuer: "https://attest.bg-open-wallet.test",
+                statusOrigin: "https://status.bg-open-wallet.test",
+                trust: trust,
+                clock: { initialSlotTime },
+                trustedTime: { initialSlotTime },
+                plannedTeardown: teardown
+            )
+            Issue.record("Expected WIA/KA failure")
+        } catch {
+            // Expected lost WIA/KA response.
+        }
+        #expect(transport.attestAttempts == 1)
+
+        // initialArmedSlot was removed after nonce succeeded, yet nextPoaScheduledEpochSecond MUST return the WIA/KA minute retry!
+        let nextSlot = await nextPoaScheduledEpochSecond(
+            authorization: authorizer,
+            grant: grant,
+            trustedNow: initialSlotTime.addingTimeInterval(10),
+            plannedTeardown: teardown
+        )
+        #expect(nextSlot == Int64(initialSlotTime.timeIntervalSince1970) + 60)
+    }
+
+    @MainActor
+    @Test("Zone 3 #9: approveIncomingBlePresentation fails closed if accepted trusted time expires during consent")
+    func consentApprovalFailsClosedWhenTrustedTimeExpires() throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let reader = try TestReaderPKI(now: now)
+        let pool = PidBatchPool(lowWaterMark: 0)
+        _ = try pool.addBatch([
+            SingleUsePidInstance(
+                instanceID: "age-1",
+                keyAlias: "k1",
+                statusIndex: 1,
+                encodedCredential: testIssuerSigned(),
+                validUntil: now.addingTimeInterval(3600)
+            ),
+        ])
+        let policy = try reader.accessPolicy(now: now)
+
+        final class ClockGate: @unchecked Sendable {
+            private let lock = NSLock()
+            var value: Date?
+            init(_ value: Date?) { self.value = value }
+            func read() -> Date? { lock.withLock { value } }
+            func expire() { lock.withLock { value = nil } }
+        }
+        let clockGate = ClockGate(now)
+        let live = LiveWalletHTTPGateway(transport: StaticTransport { _, _ in
+            WalletHTTPResponse(status: 404, contentType: "application/json", body: Data("{}".utf8))
+        }, domains: .synthetic)
+        let model = WalletViewModel(
+            demo: live,
+            live: live,
+            trustedTime: { clockGate.read() },
+            pidBatchPool: pool,
+            readerTrustRoots: [reader.rootDER],
+            readerAccessPolicy: policy,
+            allowsDemoMode: false
+        )
+
+        let engagement = try WalletOwnedMdocEngagement.start()
+        let readerSession = try TestReaderSession(engagement: engagement)
+        let establishment = try readerSession.establishment(readerSession.signedRequest(reader))
+        let sent = SentMessages()
+        let pending = try model.openIncomingBlePresentation(
+            engagement,
+            sessionEstablishment: establishment,
+            sendMessage: sent.append
+        )
+        #expect(sent.values.isEmpty)
+
+        // Trusted time expires while the user is looking at the consent screen.
+        clockGate.expire()
+        var signingCalled = false
+        do {
+            try model.approveIncomingBlePresentation(
+                pending,
+                deviceSecured: true,
+                signDeviceAuth: { _, _ in
+                    signingCalled = true
+                    return Data(repeating: 0, count: 64)
+                },
+                sendMessage: sent.append
+            )
+            Issue.record("Expected approval to fail closed after trusted time expired")
+        } catch let refused as MdocRequestRefused {
+            #expect(refused.reason == .readerTrustUnconfigured)
+        }
+        #expect(!signingCalled)
+        #expect(sent.values == [EstablishedMdocSession.encodeSessionTermination()])
+        #expect(pool.availableCount(at: now) == 1)
+    }
+
+    @Test("Zone 3 #10: Daily PoA WIA/KA aborts fail-closed when 30-key generation consumes 31s of 300s nonce")
+    func dailyPoaWiaKaAbortsWhenKeyGenerationConsumesBudget() async throws {
+        let baseNow = Date(timeIntervalSince1970: 1_760_000_000)
+        let teardown = baseNow.addingTimeInterval(10 * 86_400)
+        let storage = DictWalletStorage()
+
+        final class AdvancingClock: @unchecked Sendable {
+            private let lock = NSLock()
+            var current: Date
+            init(_ start: Date) { self.current = start }
+            func read() -> Date { lock.withLock { current } }
+            func advance(seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
+        }
+        let clockBox = AdvancingClock(baseNow)
+
+        final class SlowGeneratingKeys: LiveCredentialKeys, @unchecked Sendable {
+            private let lock = NSLock()
+            private var keys: [String: WalletECDSAKey] = [:]
+            private var generatedCount = 0
+            private let clockBox: AdvancingClock
+            var deletedCount = 0
+            init(_ clockBox: AdvancingClock) { self.clockBox = clockBox }
+            func generate(alias: String) throws -> WalletECPublicKey {
+                let key = try WalletECDSA.generate()
+                let shouldAdvance = lock.withLock { () -> Bool in
+                    keys[alias] = key
+                    if alias.hasPrefix("credential.poa.") {
+                        generatedCount += 1
+                        return generatedCount == 30
+                    }
+                    return false
+                }
+                if shouldAdvance {
+                    // Simulate 31s spent generating 30 hardware keys -> 269s remaining (< 270s daily WIA/KA budget).
+                    clockBox.advance(seconds: 31)
+                }
+                return key.publicKey
+            }
+            func publicKey(alias: String) -> WalletECPublicKey? { lock.withLock { keys[alias]?.publicKey } }
+            func sign(alias: String, payload: Data) throws -> Data {
+                guard let key = lock.withLock({ keys[alias] }) else { throw WalletIssue.reauthentication }
+                return try WalletECDSA.signRaw(payload, with: key)
+            }
+            func delete(alias: String) throws {
+                lock.withLock {
+                    if keys.removeValue(forKey: alias) != nil { deletedCount += 1 }
+                }
+            }
+        }
+
+        let keys = SlowGeneratingKeys(clockBox)
+        _ = try keys.generate(alias: "dpop.daily.slow")
+        let grant = PIDReplenishmentGrant(
+            runID: Self.testRunID,
+            issuanceTransactionID: "CCCCCCCCCCCCCCCCCCCCCC",
+            refreshToken: "rt-daily-slow-keys",
+            keyAlias: "dpop.daily.slow",
+            ordinaryAlias: nil
+        )
+        let seededJournal: [String: Any] = [
+            "grants": [
+                "CCCCCCCCCCCCCCCCCCCCCC": [
+                    "issuanceTransactionID": "CCCCCCCCCCCCCCCCCCCCCC",
+                    "keyAlias": "dpop.daily.slow",
+                    "refreshToken": "rt-daily-slow-keys",
+                    "runID": Self.testRunID,
+                ],
+            ],
+            "pending": [:] as [String: Any],
+        ]
+        try storage.save(try CanonicalJSON.encode(seededJournal), partition: .pidOAuth)
+        let authorizer = LiveWalletCredentialAuthorizer(
+            keys: keys,
+            runID: Self.testRunID,
+            domains: .synthetic,
+            oauthStorage: storage,
+            requiresHolderHardware: false
+        )
+        let todayStart = Int64(floor(baseNow.timeIntervalSince1970 / 86_400.0)) * 86_400
+        let offset = Int64(baseNow.timeIntervalSince1970) - todayStart
+        try await authorizer.savePoaFlow(grant, fields: [
+            "active_generation": "1",
+            "active_references": Data("[]".utf8).base64EncodedString(),
+            "daily_offset_seconds": String(offset),
+            "last_due_epoch_day": String(todayStart - 86_400),
+        ])
+
+        final class TrackingPoaTransport: LiveProofOfAgeTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            var attestCalls = 0
+            func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+                let nonce = WalletEncoding.base64URL(Data(repeating: 9, count: 32))
+                let inner = try CanonicalJSON.encode(["c_nonce": nonce])
+                let padded = try BGOWPadV1.encode(
+                    inner: inner,
+                    exactSize: 16_384,
+                    padding: Data(repeating: 0, count: 16_384 - 12 - inner.count)
+                )
+                return WalletHTTPResponse(
+                    status: 200,
+                    contentType: "application/json",
+                    body: padded,
+                    headers: ["Content-Encoding": "bgow-pad-v1", "Cache-Control": "no-store"]
+                )
+            }
+            func attest(runID: String, nonce: String, holders: [LiveHolderKey]) async throws -> (LiveClientAttestation, String) {
+                lock.withLock { attestCalls += 1 }
+                throw LiveWalletError.unexpectedResponse
+            }
+        }
+
+        let transport = TrackingPoaTransport()
+        let pool = PidBatchPool(lowWaterMark: 0)
+        let trust = LivePoaIssuerTrust(plannedTeardown: teardown) { _, _, _, _ in
+            throw LiveWalletError.trustRequired
+        }
+        do {
+            _ = try await issueLiveProofOfAge(
+                transport,
+                authorization: authorizer,
+                keys: keys,
+                pool: pool,
+                grant: grant,
+                pidIssuer: "https://pid.bg-open-wallet.test",
+                attestationIssuer: "https://attest.bg-open-wallet.test",
+                statusOrigin: "https://status.bg-open-wallet.test",
+                trust: trust,
+                clock: { clockBox.read() },
+                trustedTime: { clockBox.read() },
+                plannedTeardown: teardown
+            )
+            Issue.record("Expected daily WIA/KA budget refusal")
+        } catch let err as LiveWalletError {
+            #expect(err == .authorizationRequired)
+        }
+        #expect(transport.attestCalls == 0)
+        #expect(keys.deletedCount == 30)
     }
 }

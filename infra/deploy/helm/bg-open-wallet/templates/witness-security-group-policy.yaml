@@ -1,5 +1,5 @@
 {{- $group := .Values.global.hsm.witness.podSecurityGroupId | default "" -}}
-{{- if and (eq (include "bg-open-wallet.environment" .Values.global.environment) "production") (eq .Values.global.hsm.provider "cloudhsm") $group -}}
+{{- if and (eq .Values.global.hsm.provider "cloudhsm") $group -}}
 {{- if not (regexMatch "^sg-([0-9a-f]{8}|[0-9a-f]{17})$" $group) -}}
 {{- fail "global.hsm.witness.podSecurityGroupId must be the Terraform witness_pod_security_group_id" -}}
 {{- end }}

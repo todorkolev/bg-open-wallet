@@ -423,12 +423,87 @@ private class SignedCleanupCounterpart(
 }
 
 private val TEST_PID_NONCE_CALLBACK_SECRET = ByteArray(32) { (it + 77).toByte() }
-private val TEST_PID_NONCE_CALLBACK_SERVER = AtomicReference<com.sun.net.httpserver.HttpServer?>(null)
+private data class TestPidNonceCallbackServer(
+    val server: com.sun.net.httpserver.HttpsServer,
+    val caFile: Path,
+    val clientCertFile: Path,
+    val clientKeyFile: Path,
+)
+private val TEST_PID_NONCE_CALLBACK_SERVER = AtomicReference<TestPidNonceCallbackServer?>(null)
+
+internal fun issueInternalTestCert(
+    now: Instant,
+    subject: String,
+    pub: java.security.PublicKey,
+    issuer: String,
+    signerKey: PrivateKey,
+    serial: BigInteger,
+    isCa: Boolean,
+    loopbackSan: Boolean = false,
+    spiffeUri: String? = null,
+): X509Certificate {
+    val builder = JcaX509v3CertificateBuilder(
+        X500Name(issuer), serial,
+        Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(86_400)),
+        X500Name(subject), pub,
+    )
+    if (isCa) {
+        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+        builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    }
+    val sanEntries = mutableListOf<org.bouncycastle.asn1.x509.GeneralName>()
+    if (loopbackSan) {
+        sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1")
+        sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost")
+    }
+    if (spiffeUri != null) {
+        sanEntries += org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.uniformResourceIdentifier, spiffeUri)
+    }
+    if (sanEntries.isNotEmpty()) {
+        builder.addExtension(
+            Extension.subjectAlternativeName, false,
+            org.bouncycastle.asn1.x509.GeneralNames(sanEntries.toTypedArray()),
+        )
+    }
+    val signer = JcaContentSignerBuilder("SHA256withECDSA").build(signerKey)
+    return JcaX509CertificateConverter().getCertificate(builder.build(signer))
+}
+
+internal fun pemEncode(type: String, der: ByteArray): String =
+    "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
 
 private fun defaultTestPidNonceCallbackEnvironment(): Map<String, String> {
-    var server = TEST_PID_NONCE_CALLBACK_SERVER.get()
-    if (server == null) {
-        val created = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    var handle = TEST_PID_NONCE_CALLBACK_SERVER.get()
+    if (handle == null) {
+        val dir = Files.createTempDirectory("bgow-pid-default-nonce-mtls-")
+        dir.toFile().deleteOnExit()
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val caKey = ecKey()
+        val caCert = issueInternalTestCert(now, "CN=BGOW Test Default CA", caKey.public, "CN=BGOW Test Default CA", caKey.private, BigInteger.ONE, isCa = true)
+        val serverKey = ecKey()
+        val serverCert = issueInternalTestCert(now, "CN=wallet-provider-internal", serverKey.public, "CN=BGOW Test Default CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
+        val clientKey = ecKey()
+        val clientCert = issueInternalTestCert(
+            now, "CN=svc-pid-client", clientKey.public, "CN=BGOW Test Default CA", caKey.private, BigInteger.valueOf(3),
+            isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/pid-provider",
+        )
+        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, pemEncode("CERTIFICATE", caCert.encoded)) }
+        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", serverCert.encoded)) }
+        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", serverKey.private.encoded)) }
+        val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", clientCert.encoded)) }
+        val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", clientKey.private.encoded)) }
+        listOf(caFile, serverCertFile, serverKeyFile, clientCertFile, clientKeyFile).forEach { it.toFile().deleteOnExit() }
+
+        val serverSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(serverCertFile, serverKeyFile, caFile)
+        val created = com.sun.net.httpserver.HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        created.httpsConfigurator = object : com.sun.net.httpserver.HttpsConfigurator(serverSsl) {
+            override fun configure(params: com.sun.net.httpserver.HttpsParameters) {
+                params.setSSLParameters(serverSsl.defaultSSLParameters.apply {
+                    protocols = arrayOf("TLSv1.3")
+                    needClientAuth = true
+                })
+            }
+        }
         created.createContext("/internal/v1/issuer-nonces") { exchange ->
             exchange.use {
                 val ts = exchange.requestHeaders.getFirst("X-BGOW-Issuer-Timestamp")
@@ -449,16 +524,21 @@ private fun defaultTestPidNonceCallbackEnvironment(): Map<String, String> {
             }
         }
         created.start()
-        if (TEST_PID_NONCE_CALLBACK_SERVER.compareAndSet(null, created)) {
-            server = created
+        val candidate = TestPidNonceCallbackServer(created, caFile, clientCertFile, clientKeyFile)
+        if (TEST_PID_NONCE_CALLBACK_SERVER.compareAndSet(null, candidate)) {
+            handle = candidate
         } else {
             created.stop(0)
-            server = TEST_PID_NONCE_CALLBACK_SERVER.get()!!
+            dir.toFile().deleteRecursively()
+            handle = TEST_PID_NONCE_CALLBACK_SERVER.get()!!
         }
     }
     return mapOf(
-        "BGOW_WP_INTERNAL_BASE_URL" to "http://127.0.0.1:${server.address.port}",
+        "BGOW_WP_INTERNAL_BASE_URL" to "https://127.0.0.1:${handle.server.address.port}",
         "BGOW_WP_ISSUER_CALLBACK_SECRET" to B64.encodeToString(TEST_PID_NONCE_CALLBACK_SECRET),
+        ENV_INTERNAL_TLS_CA_FILE to handle.caFile.toString(),
+        ENV_INTERNAL_TLS_CERT_FILE to handle.clientCertFile.toString(),
+        ENV_INTERNAL_TLS_KEY_FILE to handle.clientKeyFile.toString(),
     )
 }
 
@@ -5498,7 +5578,7 @@ private fun testR23DpopNonceHeaderOrderAndNonceMetadata() {
     }
     wpInternal.start()
     try {
-        val cb = IssuerNonceCallback("http://127.0.0.1:${wpInternal.address.port}", callbackSecret)
+        val cb = IssuerNonceCallback("http://127.0.0.1:${wpInternal.address.port}", callbackSecret, allowLoopbackHttpForTest = true)
         val synced = Fixture(pidNonceCallback = cb, minimumKeyAssurance = PidKeyAssurance.BASIC)
         val wpNow = synced.clock.instant()
         val wpRepo = InMemoryWalletRepository()
@@ -5586,54 +5666,39 @@ private fun testR24PidMtlsNonceHandoffAndH2PseudoHeaders() {
     val dir = Files.createTempDirectory("bgow-pid-r24-mtls-")
     try {
         val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
-        fun issueBcCert(
-            subject: String,
-            pub: java.security.PublicKey,
-            issuer: String,
-            signerKey: PrivateKey,
-            serial: BigInteger,
-            isCa: Boolean,
-            loopbackSan: Boolean = false,
-        ): X509Certificate {
-            val builder = JcaX509v3CertificateBuilder(
-                X500Name(issuer), serial,
-                Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(86_400)),
-                X500Name(subject), pub,
-            )
-            if (isCa) {
-                builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
-                builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
-            }
-            if (loopbackSan) {
-                builder.addExtension(
-                    Extension.subjectAlternativeName, false,
-                    org.bouncycastle.asn1.x509.GeneralNames(arrayOf(
-                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.iPAddress, "127.0.0.1"),
-                        org.bouncycastle.asn1.x509.GeneralName(org.bouncycastle.asn1.x509.GeneralName.dNSName, "localhost"),
-                    )),
-                )
-            }
-            val signer = JcaContentSignerBuilder("SHA256withECDSA").build(signerKey)
-            return JcaX509CertificateConverter().getCertificate(builder.build(signer))
-        }
         val caKey = ecKey()
-        val caCert = issueBcCert("CN=BGOW Internal Test CA", caKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.ONE, isCa = true)
+        val caCert = issueInternalTestCert(now, "CN=BGOW Internal Test CA", caKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.ONE, isCa = true)
         val serverKey = ecKey()
-        val serverCert = issueBcCert("CN=wallet-provider-internal", serverKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
+        val serverCert = issueInternalTestCert(now, "CN=wallet-provider-internal", serverKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.TWO, isCa = false, loopbackSan = true)
         val clientKey = ecKey()
-        val clientCert = issueBcCert("CN=svc-pid-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3), isCa = false)
+        val clientCert = issueInternalTestCert(
+            now, "CN=svc-pid-client", clientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(3),
+            isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/pid-provider",
+        )
+        val attestClientKey = ecKey()
+        val attestClientCert = issueInternalTestCert(
+            now, "CN=svc-attest-client", attestClientKey.public, "CN=BGOW Internal Test CA", caKey.private, BigInteger.valueOf(4),
+            isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/attestation-provider",
+        )
 
-        fun pem(type: String, der: ByteArray) =
-            "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
-        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, pem("CERTIFICATE", caCert.encoded)) }
-        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, pem("CERTIFICATE", serverCert.encoded)) }
-        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pem("PRIVATE KEY", serverKey.private.encoded)) }
-        val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pem("CERTIFICATE", clientCert.encoded)) }
-        val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pem("PRIVATE KEY", clientKey.private.encoded)) }
+        val caFile = dir.resolve("ca.pem").also { Files.writeString(it, pemEncode("CERTIFICATE", caCert.encoded)) }
+        val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", serverCert.encoded)) }
+        val serverKeyFile = dir.resolve("server.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", serverKey.private.encoded)) }
+        val clientCertFile = dir.resolve("client.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", clientCert.encoded)) }
+        val clientKeyFile = dir.resolve("client.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", clientKey.private.encoded)) }
+        val attestClientCertFile = dir.resolve("attest-client.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", attestClientCert.encoded)) }
+        val attestClientKeyFile = dir.resolve("attest-client.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", attestClientKey.private.encoded)) }
 
         val callbackSecret = ByteArray(32) { (it + 33).toByte() }
+        val cleanupWorkloadKey = ecKey()
         val f = Fixture(initialNow = now)
-        val wpRepo = InMemoryWalletRepository()
+        val delegateRepo = InMemoryWalletRepository()
+        val wpRepo = object : bg.openwallet.walletprovider.WalletRepository by delegateRepo {
+            override fun commitCleanup(
+                command: bg.openwallet.walletprovider.CleanupCommand,
+                compactReceipt: String,
+            ): bg.openwallet.walletprovider.CleanupCommit = bg.openwallet.walletprovider.CleanupCommit(compactReceipt, true)
+        }
         val wpNow = f.clock.instant()
         fun wpBinding(logicalId: String, chain: AttestationCertFixture) = SignerBinding(
             logicalId, listOf(Base64.getEncoder().encodeToString(chain.leaf.encoded)),
@@ -5658,6 +5723,7 @@ private fun testR24PidMtlsNonceHandoffAndH2PseudoHeaders() {
                 wpBinding("wp-wia-signer", f.walletCertificates),
                 mapOf(IssuanceKind.PID_MDOC to CanonicalPidProfile.credentialIssuer, IssuanceKind.PID_SD_JWT_VC to CanonicalPidProfile.credentialIssuer),
                 callbackSecret,
+                pidCleanupWorkloadKey = cleanupWorkloadKey.public,
             ),
             f.clock,
         )
@@ -5671,22 +5737,76 @@ private fun testR24PidMtlsNonceHandoffAndH2PseudoHeaders() {
         ))!!
         val wpSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(wpTlsConfig.certFile, wpTlsConfig.keyFile, wpTlsConfig.clientCaFile)
         bg.openwallet.walletprovider.WalletProviderInternalTlsServer.start(realWallet, wpSsl, host = "127.0.0.1", port = 0).use { wpServer ->
-            val mtlsClient = internalTlsHttpClientFromEnvironment(mapOf(
+            val pidTlsEnv = mapOf(
                 ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
                 ENV_INTERNAL_TLS_CERT_FILE to clientCertFile.toString(),
                 ENV_INTERNAL_TLS_KEY_FILE to clientKeyFile.toString(),
-            ))
+            )
+            val attestTlsEnv = mapOf(
+                ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
+                ENV_INTERNAL_TLS_CERT_FILE to attestClientCertFile.toString(),
+                ENV_INTERNAL_TLS_KEY_FILE to attestClientKeyFile.toString(),
+            )
+            val mtlsClient = internalTlsHttpClientFromEnvironment(pidTlsEnv)
             val pidCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, mtlsClient)
             val synced = Fixture(initialNow = f.clock.instant(), pidNonceCallback = pidCallback)
             val issued = synced.service.nonce(synced.runId)
             val expectedDigest = bg.openwallet.walletprovider.pidNonceDigest(synced.runId, issued.nonce)
-            check(wpRepo.findPidNonce(expectedDigest) != null) { "mTLS PID nonce callback must persist nonce in SVC-WP" }
+            check(delegateRepo.findPidNonce(expectedDigest) != null) { "mTLS PID nonce callback must persist nonce in SVC-WP" }
+
+            // Zone 2 #8: Cross-issuer mTLS attempt (attestation-provider SVID trying to register a PID nonce) fails closed (403)!
+            val attestMtlsClient = internalTlsHttpClientFromEnvironment(attestTlsEnv)
+            val crossNonce = NonceResult(
+                nonce = B64.encodeToString(ByteArray(32) { (it + 5).toByte() }),
+                expiresAt = f.clock.instant().plusSeconds(300),
+                issuedAt = f.clock.instant(),
+            )
+            expectReason(FailureReason.SIGNER_UNAVAILABLE) {
+                IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret, attestMtlsClient)
+                    .registerPid(synced.runId, crossNonce, f.clock.instant())
+            }
+            check(delegateRepo.findPidNonce(bg.openwallet.walletprovider.pidNonceDigest(synced.runId, crossNonce.nonce)) == null) {
+                "cross-issuer attestation peer must never register a PID nonce"
+            }
 
             // Without client cert, TLS 1.3 mTLS handshake must fail closed!
             val noClientCertCallback = IssuerNonceCallback("https://127.0.0.1:${wpServer.port}", callbackSecret)
             expectReason(FailureReason.SIGNER_UNAVAILABLE) {
                 noClientCertCallback.registerPid(synced.runId, issued, f.clock.instant())
             }
+
+            // Zone 2 #6: configuredWalletCleanup uses BGOW_INTERNAL_TLS_* mTLS client and authenticates cleanly on :8444!
+            val cleanupBase = mapOf(
+                "BGOW_PID_WALLET_CLEANUP_URL" to "https://127.0.0.1:${wpServer.port}/internal/v1/wia-ka-cleanups",
+                "BGOW_PID_WALLET_CLEANUP_PRIVATE_KEY_PKCS8" to Base64.getEncoder().encodeToString(cleanupWorkloadKey.private.encoded),
+            )
+            val cleanupIssuanceId = "issuance-mtls-1"
+            val cleanupWia = "a".repeat(64)
+            val cleanupKa = "b".repeat(64)
+            val cleanupDigest = sha256Hex(Jcs.encode(JSON.createObjectNode()
+                .put("issuance_id", cleanupIssuanceId)
+                .put("ka_sha256", cleanupKa)
+                .put("run_id", f.runId)
+                .put("wia_sha256", cleanupWia)))
+            val cleanupCommand = WalletCleanupCommand(
+                commandDigest = cleanupDigest,
+                runId = f.runId,
+                issuanceId = cleanupIssuanceId,
+                wiaDigest = cleanupWia,
+                kaDigest = cleanupKa,
+            )
+            val mtlsCleanup = configuredWalletCleanup(cleanupBase + pidTlsEnv, f.clock)
+            val cleanupReceipt = mtlsCleanup.command(cleanupCommand)
+            check(cleanupReceipt.count { it == '.' } == 2) {
+                "configuredWalletCleanup must authenticate over TLS 1.3 mTLS and receive signed cleanup receipt"
+            }
+            // Wrong peer SVID (attestation-provider cert) on /internal/v1/wia-ka-cleanups fails closed (403 -> AMBIGUOUS_FAILURE)!
+            val wrongPeerCleanup = configuredWalletCleanup(cleanupBase + attestTlsEnv, f.clock)
+            expectReason(FailureReason.AMBIGUOUS_FAILURE) { wrongPeerCleanup.command(cleanupCommand) }
+            // Missing client certs fails TLS 1.3 mTLS handshake!
+            val noCertCleanup = configuredWalletCleanup(cleanupBase, f.clock)
+            expectReason(FailureReason.AMBIGUOUS_FAILURE) { noCertCleanup.command(cleanupCommand) }
+            println("PROOF ZONE2-#6/#8 pid_mtls_cleanup_and_cross_issuer_rejection=verified")
         }
     } finally {
         dir.toFile().deleteRecursively()
@@ -5973,7 +6093,7 @@ fun main(args: Array<String>) {
         }
     } finally {
         HttpContractHarness.closeAll()
-        TEST_PID_NONCE_CALLBACK_SERVER.getAndSet(null)?.stop(0)
+        TEST_PID_NONCE_CALLBACK_SERVER.getAndSet(null)?.server?.stop(0)
     }
 }
 
@@ -6937,18 +7057,21 @@ private fun testEAuthRegiXRecordTranslation() {
 private fun testIssuerNonceCallbackOriginValidation() {
     val signer = ecKey()
     val secret = ByteArray(32) { (it + 1).toByte() }
-    for (valid in listOf("http://127.0.0.1:8080", "https://wp.internal.bg:8443", "http://127.0.0.1", "https://[::1]:8443/")) {
+    for (valid in listOf("https://127.0.0.1:8444", "https://wp.internal.bg:8443", "https://127.0.0.1", "https://[::1]:8443/")) {
         IssuerNonceTokens(signer, valid, secret)
     }
     for (invalid in listOf(
-        "http://127.0.0.1:65536",
-        "http://127.0.0.1:2147483648",
-        "http://127.0.0.1:0",
-        "http://127.0.0.1:",
-        "http://127.0.0.1:08080",
-        "http://user@127.0.0.1:8080",
-        "http://127.0.0.1:8080/internal",
-        "http://127.0.0.1:8080?x=1",
+        "http://127.0.0.1:8080",
+        "http://127.0.0.1",
+        "http://wp.internal.bg:8444",
+        "https://127.0.0.1:65536",
+        "https://127.0.0.1:2147483648",
+        "https://127.0.0.1:0",
+        "https://127.0.0.1:",
+        "https://127.0.0.1:08080",
+        "https://user@127.0.0.1:8080",
+        "https://127.0.0.1:8080/internal",
+        "https://127.0.0.1:8080?x=1",
         "ftp://127.0.0.1:8080",
     )) {
         val failure = runCatching { IssuerNonceTokens(signer, invalid, secret) }.exceptionOrNull()
@@ -6956,7 +7079,7 @@ private fun testIssuerNonceCallbackOriginValidation() {
             "expected IllegalArgumentException for BGOW_WP_INTERNAL_BASE_URL='$invalid', got $failure"
         }
     }
-    println("PROOF issuer-nonce-callback-origin-validation invalid_ports=rejected")
+    println("PROOF issuer-nonce-callback-origin-validation https_only=enforced invalid_ports=rejected")
 }
 
 private fun testRound22PidAstraConvergenceGuards() {

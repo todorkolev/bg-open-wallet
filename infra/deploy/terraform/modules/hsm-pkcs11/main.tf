@@ -162,10 +162,10 @@ resource "aws_cloudhsm_v2_hsm" "nodes" {
 }
 
 # Independent witness cluster: separate cluster CSR, activation, CO/CU credentials and SG.
-# AWS CloudHSM v2 supports Ed25519 (CKM_EDDSA for C2SP tlog-cosignature v1.0.1 type-0x04,
-# docs/components/svc-wit.md) ONLY on hsm2m.medium clusters configured in NON_FIPS mode;
-# FIPS-mode CloudHSM clusters do not expose Ed25519 signing mechanisms. The main cluster
-# (ECDSA P-256/P-384 only) remains mode = "FIPS".
+# AWS CloudHSM v2 supports Ed25519 (CKM_CLOUDHSM_EDDSA in AWS CloudHSM Client SDK 5 for C2SP
+# tlog-cosignature v1.0.1 type-0x04, docs/components/svc-wit.md) ONLY on hsm2m.medium clusters
+# configured in NON_FIPS mode; FIPS-mode CloudHSM clusters do not expose Ed25519 signing
+# mechanisms. The main cluster (ECDSA P-256/P-384 only) remains mode = "FIPS".
 resource "aws_cloudhsm_v2_cluster" "witness" {
   hsm_type   = "hsm2m.medium"
   subnet_ids = var.witness_hsm_subnet_ids

@@ -6,11 +6,13 @@ import bg.openwallet.apps.operatorportal.parseJson
 import bg.openwallet.trustpublication.BootstrapVerifier
 import bg.openwallet.trustpublication.CanonicalTrustProfile
 import bg.openwallet.trustpublication.FileChainPersistence
+import bg.openwallet.trustpublication.FinalStatusPublicationSource
 import bg.openwallet.trustpublication.PersistedChain
 import bg.openwallet.trustpublication.ProjectionCodec
 import bg.openwallet.trustpublication.ProjectionNamespace
 import bg.openwallet.trustpublication.ProjectionSigner
 import bg.openwallet.trustpublication.RefusalCode
+import bg.openwallet.trustpublication.RuntimeFinalStatusPublicationSource
 import bg.openwallet.trustpublication.TrustProjectionService
 import bg.openwallet.trustpublication.TrustPublicationApplication
 import bg.openwallet.trustpublication.TrustRefusal
@@ -43,6 +45,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Base64
@@ -177,6 +180,7 @@ private fun loadAndVerifyRpGenesis(
     rpPublicKey: PublicKey,
     runId: String,
     profileId: String,
+    expectedRunStart: Instant,
 ): ByteArray {
     val compact = when {
         Files.isRegularFile(genesisPath) -> Files.readString(genesisPath).trim()
@@ -206,6 +210,10 @@ private fun loadAndVerifyRpGenesis(
         jsonInteger(claims["sequence"]) == 0L && claims["previous_digest"] == "0".repeat(64)) {
         "RP genesis payload does not match run"
     }
+    val issuedAt = Instant.parse(claims["issued_at"] as String)
+    require(issuedAt == expectedRunStart.truncatedTo(ChronoUnit.SECONDS)) {
+        "RP genesis issued_at=$issuedAt does not match run_start=${expectedRunStart.truncatedTo(ChronoUnit.SECONDS)}"
+    }
     return compact.toByteArray(Charsets.US_ASCII)
 }
 
@@ -214,10 +222,11 @@ private fun loadAndVerifyPidGenesis(
     pidPublicKey: PublicKey,
     runId: String,
     profileId: String,
+    expectedRunStart: Instant,
 ): ByteArray {
     check(Files.isRegularFile(genesisPath)) { "missing staged PID status snapshot genesis at $genesisPath" }
     val compact = Files.readString(genesisPath).trim()
-    verifyPidSnapshotGenesis(compact, pidPublicKey, runId, profileId)
+    verifyPidSnapshotGenesis(compact, pidPublicKey, runId, profileId, expectedRunStart)
     return compact.toByteArray(Charsets.US_ASCII)
 }
 
@@ -234,6 +243,9 @@ internal fun prepareDemoTrustRuntime(
     runtimeClock: Clock = clock,
     initialStartLeadSeconds: Long = 3L,
     waitForInitialSecond: Boolean = true,
+    environment: Map<String, String> = System.getenv(),
+    finalStatusSource: FinalStatusPublicationSource? = null,
+    awaitRunStart: ((Instant) -> Unit)? = null,
 ): TrustRuntimeInputs {
     Files.createDirectories(stateDir)
     val stateFile = stateDir.resolve("run-bootstrap.json")
@@ -269,11 +281,24 @@ internal fun prepareDemoTrustRuntime(
             ?: error("missing mounted rp-projection-signer.pub in $materialDir")
         val pidStatusPublicKey = optionalPublicKey(materialDir, "demo-pid-status")
             ?: error("missing mounted demo-pid-status.pub in $materialDir")
-        val rpGenesisBytes = loadAndVerifyRpGenesis(rpGenesisPath, rpChainPath, rpPublicKey, runId, profile.profileId)
-        val pidGenesisBytes = loadAndVerifyPidGenesis(pidGenesisPath, pidStatusPublicKey, runId, profile.profileId)
 
-        val start = runtimeClock.instant().truncatedTo(ChronoUnit.SECONDS).plusSeconds(initialStartLeadSeconds)
-        val end = start.plusSeconds(2 * 86_400L)
+        val generatedAt = runtimeClock.instant().truncatedTo(ChronoUnit.SECONDS)
+        val sharedHorizon = loadDemoRunHorizon(materialDir, runId, environment)
+        val start = sharedHorizon?.runStart
+            ?: generatedAt.plusSeconds(initialStartLeadSeconds)
+        val end = sharedHorizon?.plannedTeardown
+            ?: start.plusSeconds(2 * 86_400L)
+        require(generatedAt.isBefore(start.minusSeconds(1))) {
+            "bootstrap generated_at=$generatedAt must precede run_start=$start by at least 2 seconds without backdating"
+        }
+        require(Duration.between(generatedAt, start) <= Duration.ofMinutes(profile.preparationGapMinutes)) {
+            "bootstrap preparation gap exceeds ${profile.preparationGapMinutes} minutes"
+        }
+        val retiredAt = generatedAt.plusSeconds(1)
+
+        val rpGenesisBytes = loadAndVerifyRpGenesis(rpGenesisPath, rpChainPath, rpPublicKey, runId, profile.profileId, start)
+        val pidGenesisBytes = loadAndVerifyPidGenesis(pidGenesisPath, pidStatusPublicKey, runId, profile.profileId, start)
+
         val archive = end.plusSeconds(31 * 86_400L)
         val rotation = start.plusSeconds(profile.rotationHours * 3600)
         val bootstrap = TrustSigner(profile.bootstrapLogicalKeyId, p256())
@@ -342,9 +367,12 @@ internal fun prepareDemoTrustRuntime(
             "WIA_KA" to optionalCertificate(materialDir.resolve("demo-wallet-root.der")),
             "TOKEN_STATUS_LISTS" to optionalCertificate(materialDir.resolve("demo-wallet-status-root.der")),
             "PID_MDOC" to optionalCertificate(materialDir.resolve("pid-iaca.der")),
+            "PID_SD_JWT" to optionalCertificate(materialDir.resolve("pid-sd-jwt-ca.der")),
             "TRANSPORT_TLS" to optionalCertificate(tlsRootCertPath),
         )
         val sharedLeafCerts = mapOf(
+            "pid-mdoc-document-signer" to optionalCertificate(materialDir.resolve("pid-document-signer.der")),
+            "pid-sd-jwt-signer" to optionalCertificate(materialDir.resolve("pid-sd-jwt.der")),
             "wp-wia-signer" to optionalCertificate(materialDir.resolve("wp-wia-signer.der")),
             "wp-ka-signer" to optionalCertificate(materialDir.resolve("wp-ka-signer.der")),
             "wia-status-signer" to optionalCertificate(materialDir.resolve("wia-status-signer.der")),
@@ -397,6 +425,14 @@ internal fun prepareDemoTrustRuntime(
             val leafRecords = domainRow.putArray("leaf_records")
             template.leaves.forEach { leaf ->
                 val mountedLeafCert = sharedLeafCerts[leaf.logicalKeyId]
+                if (mountedCert != null && mountedLeafCert == null &&
+                    leaf.logicalKeyId in setOf("pid-mdoc-document-signer", "pid-sd-jwt-signer")
+                ) {
+                    error("missing staged leaf certificate for ${leaf.logicalKeyId} under mounted ${template.trustDomainId} root")
+                }
+                if (mountedLeafCert != null) {
+                    mountedLeafCert.verify(rootPublic)
+                }
                 val leafPublicKey = mountedLeafCert?.publicKey ?: sharedLeafPublicKeys[leaf.logicalKeyId] ?: p256().public
                 val leafCert = mountedLeafCert ?: certificateForPublic(
                     "Demo ${leaf.logicalKeyId}", "Demo ${template.trustDomainId}",
@@ -435,7 +471,6 @@ internal fun prepareDemoTrustRuntime(
             }
             trustDomains.add(domainRow)
         }
-        val bootstrapFrom = start.minusSeconds(600)
         val timeRow = keyRow(time, "CURRENT", 1, start, archive, start, archive)
         val rpProjectionRow = keyRowForPublic("rp-projection-signer", rpPublicKey, "CURRENT", 1, start, archive, start, archive)
         val coreAndStaticRows = staticRootRows + staticLeafRows + listOf(timeRow, rpProjectionRow)
@@ -480,11 +515,11 @@ internal fun prepareDemoTrustRuntime(
         val sharedCatalogueRows = (coreAndStaticRows + extraCatalogueRows).map(ObjectNode::deepCopy)
         val bootstrapPayload = json.createObjectNode().put("schema_version", 1).put("profile_id", profile.profileId)
             .put("execution_overlay", profile.executionOverlay).put("run_id", runId)
-            .put("generated_at", start.minusSeconds(300).toString()).put("run_start", start.toString()).put("expires_at", end.toString())
+            .put("generated_at", generatedAt.toString()).put("run_start", start.toString()).put("expires_at", end.toString())
             .put("bootstrap_signer_spki_sha256", digest(bootstrap.publicKeySpki()))
             .put("initial_trust_projection_signer_key_version_id", active.keyVersionId)
             .set("trust_roots", roots).set("key_history", history(listOf(
-                keyRow(bootstrap, "CURRENT", 1, bootstrapFrom, end, bootstrapFrom, end),
+                keyRow(bootstrap, "CURRENT", 1, generatedAt, end, generatedAt, end),
                 keyRow(active, "CURRENT", 1, start, archive, start, archive),
             ) + sharedCatalogueRows.map(ObjectNode::deepCopy))).set("initial_monotonic_chain_genesis_digests", genesis)
         val compact = jws(mapOf("alg" to profile.jwsAlgorithm, "kid" to bootstrap.keyVersionId, "typ" to profile.bootstrapTyp),
@@ -497,7 +532,7 @@ internal fun prepareDemoTrustRuntime(
         val createdDecision = json.createObjectNode().put("schema_version", 1).put("profile_id", profile.profileId).put("run_id", runId)
             .put("bootstrap_digest", verifiedBootstrap.compactDigest).set("trust_domains", trustDomains)
             .set("key_history", history(listOf(
-                keyRow(bootstrap, "RETIRED_VALIDATION_ONLY", 1, bootstrapFrom, end, bootstrapFrom, start.minusSeconds(299)),
+                keyRow(bootstrap, "RETIRED_VALIDATION_ONLY", 1, generatedAt, end, generatedAt, retiredAt),
                 keyRow(active, "CURRENT", 1, start, archive, start, rotation),
                 keyRow(createdSuccessor, "NEXT", 2, start, archive, rotation, end),
             ) + sharedCatalogueRows.map(ObjectNode::deepCopy))).put("final_teardown_publication", "NONE")
@@ -517,11 +552,16 @@ internal fun prepareDemoTrustRuntime(
         Triple(verifiedBootstrap, createdSuccessor, createdDecision)
     }
 
+    val resolvedFinalStatus = finalStatusSource
+        ?: RuntimeFinalStatusPublicationSource.fromEnvironmentOrNull(profile, verified.context, environment)
+
     // Never backdate sequence 0: if the projection chain has not been initialized yet, wait only for
     // the exact run_start second and refuse cleanly if that second was already missed.
     if (projectionStore.load(projectionNs) == null) {
         val targetSecond = verified.context.runStart.epochSecond
-        if (waitForInitialSecond) {
+        if (awaitRunStart != null) {
+            awaitRunStart(verified.context.runStart)
+        } else if (waitForInitialSecond) {
             while (runtimeClock.instant().epochSecond < targetSecond) {
                 Thread.sleep(50)
             }
@@ -534,15 +574,19 @@ internal fun prepareDemoTrustRuntime(
             verified.genesisDigests.getValue(profile.trustedTime.artifactId),
         )
         TrustProjectionService(
-            profile, verified, active, successor, decision, projectionStore, runtimeClock, anchors = anchors,
+            profile, verified, active, successor, decision, projectionStore, runtimeClock,
+            finalStatus = resolvedFinalStatus, anchors = anchors,
         )
     }
 
-    return TrustRuntimeInputs(verified, active, successor, time, decision, projectionStore, timeStore, runtimeClock)
+    return TrustRuntimeInputs(
+        verified, active, successor, time, decision, projectionStore, timeStore, runtimeClock,
+        finalStatus = resolvedFinalStatus,
+    )
 }
 
 internal fun trust() {
-    val profile = CanonicalTrustProfile.load()
+    val profile = CanonicalTrustProfile.loadForEnvironment(System.getenv())
     val stateDir = Path.of(System.getenv("BGOW_TRUST_STATE_DIR")?.takeIf(String::isNotBlank) ?: "/run/trust-state")
     val inputs = prepareDemoTrustRuntime(profile, run, stateDir)
     SpringApplicationBuilder(TrustPublicationApplication::class.java)

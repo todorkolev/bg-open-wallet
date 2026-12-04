@@ -54,6 +54,7 @@ fun main(args: Array<String>) {
         "trust-round22" to ::runTrustRound22Tests,
         "trust-round23" to ::runTrustRound23Tests,
         "trust-round24" to ::runTrustRound24Tests,
+        "trust-round25" to ::runTrustRound25Tests,
     )
     val selected = if (args.isEmpty()) tests else {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }

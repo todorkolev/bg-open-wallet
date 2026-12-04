@@ -24,6 +24,8 @@ interface ProjectionSigner {
     fun publicKeySpki(): ByteArray
     fun signP1363(signingInput: ByteArray): ByteArray
     fun signFinalP1363(signingInput: ByteArray): ByteArray = signP1363(signingInput)
+    /** Logical identity of the underlying broker client, used to deduplicate time-anchor fan-out. */
+    val brokerIdentity: Any get() = this
     /** Delivers a newly committed trusted-time anchor compact JWS to the backing broker. */
     fun onCommittedTimeAnchor(compactJws: String) {}
     /** Delivers one or more contiguous committed trusted-time anchors to the backing broker. */
@@ -35,7 +37,7 @@ interface ProjectionSigner {
 /** Exact CTR-036 opaque broker operation; no trust or time private material enters this service. */
 class OpsKeysProjectionSigner(
     private val broker: OpaqueKeyOperations,
-    private val svid: WorkloadSvid,
+    private val svidProvider: () -> WorkloadSvid,
     override val logicalKeyId: String,
     private val purpose: String,
     private val domain: String,
@@ -48,24 +50,36 @@ class OpsKeysProjectionSigner(
         logicalKeyId: String,
         purpose: String,
         domain: String,
+        keyVersionId: String,
+        publicKeySpki: ByteArray,
+    ) : this(broker, { svid }, logicalKeyId, purpose, domain, keyVersionId, publicKeySpki)
+
+    constructor(
+        broker: OpaqueKeyOperations,
+        svid: WorkloadSvid,
+        logicalKeyId: String,
+        purpose: String,
+        domain: String,
         public: PreparedSignerPublic,
-    ) : this(broker, svid, logicalKeyId, purpose, domain, public.keyVersionId, public.spki)
+    ) : this(broker, { svid }, logicalKeyId, purpose, domain, public.keyVersionId, public.spki)
 
     private val spki = publicKeySpki.copyOf()
+
+    override val brokerIdentity: Any get() = broker
 
     override fun publicKeySpki(): ByteArray = spki.copyOf()
 
     override fun signP1363(signingInput: ByteArray): ByteArray =
-        signature(broker.sign(svid, logicalKeyId, purpose, domain, signingInput.copyOf()))
+        signature(broker.sign(svidProvider(), logicalKeyId, purpose, domain, signingInput.copyOf()))
 
     override fun signFinalP1363(signingInput: ByteArray): ByteArray {
         val temporal = broker as? TemporalRunOperations ?: throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
-        return signature(temporal.finalSign(svid, logicalKeyId, keyVersionId, purpose, domain, signingInput.copyOf()))
+        return signature(temporal.finalSign(svidProvider(), logicalKeyId, keyVersionId, purpose, domain, signingInput.copyOf()))
     }
 
     override fun onCommittedTimeAnchor(compactJws: String) {
         val temporal = broker as? TemporalRunOperations ?: return
-        if (!temporal.acceptTimeAnchor(svid, compactJws)) {
+        if (!temporal.acceptTimeAnchor(svidProvider(), compactJws)) {
             throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         }
     }
@@ -73,6 +87,7 @@ class OpsKeysProjectionSigner(
     override fun onCommittedTimeChain(compactAnchors: List<String>) {
         if (compactAnchors.isEmpty()) return
         val temporal = broker as? TemporalRunOperations ?: return
+        val svid = svidProvider()
         val accepted = if (compactAnchors.size == 1) {
             temporal.acceptTimeAnchor(svid, compactAnchors.single())
         } else {

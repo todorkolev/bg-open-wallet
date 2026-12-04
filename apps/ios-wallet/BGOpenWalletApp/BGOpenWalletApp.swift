@@ -168,14 +168,22 @@ struct BGOpenWalletApp: App {
             let poaStatusKey = info("BGOWPoAStatusSignerSPKI").flatMap { Data(base64Encoded: $0) }
                 .flatMap { try? WalletECDSA.publicKey(fromSPKI: $0) }
             let issuerRoots = derRoots(infoKey: "BGOWIssuerRootsDERBase64")
-            let poaTrust = signingHistory.flatMap { history in
-                info("BGOWPoADocumentCRLBase64").flatMap { Data(base64Encoded: $0) }.flatMap { crlData in
-                    guard let requiredTeardown = runPlannedTeardown else { return nil }
-                    return LivePoaIssuerTrust(roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"), history: history,
-                        crl: crlData, trustOrigin: domains.issuerIdentifier("trust"), statusSigner: poaStatusKey,
-                        pidRoots: issuerRoots, plannedTeardown: requiredTeardown,
-                        crlStore: PartitionedLivePoaCRLStore(storage: storage))
-                }
+            let poaTrust: LivePoaIssuerTrust? = if let history = signingHistory,
+                                                   let crlEncoded = info("BGOWPoADocumentCRLBase64"),
+                                                   let crlData = Data(base64Encoded: crlEncoded),
+                                                   let requiredTeardown = runPlannedTeardown {
+                LivePoaIssuerTrust(
+                    roots: derRoots(infoKey: "BGOWPoAIssuerRootsDERBase64"),
+                    history: history,
+                    crl: crlData,
+                    trustOrigin: domains.issuerIdentifier("trust"),
+                    statusSigner: poaStatusKey,
+                    pidRoots: issuerRoots,
+                    plannedTeardown: requiredTeardown,
+                    crlStore: PartitionedLivePoaCRLStore(storage: storage)
+                )
+            } else {
+                nil
             }
             let pidPool = try PidBatchPool(
                 persistence: WalletPlatformPidBatchPoolStore(storage: storage),
@@ -243,13 +251,18 @@ struct BGOpenWalletApp: App {
             #endif
             liveEnrollmentKeys = liveKeys
             liveMembership = membership
-            model = WalletViewModel(demo: demo, live: live, locale: language, pidBatchPool: pidPool,
-                                    readerTrustRoots: readerTrustRoots(),
-                                    readerAccessPolicy: readerAccessPolicy,
-                                    issuerTrustRoots: issuerRoots,
-                                    pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
-                                    allowsDemoMode: walletAllowsDemoMode,
-                                    trustedTime: trustedTimeReader)
+            let createdModel = WalletViewModel(
+                demo: demo, live: live, locale: language,
+                trustedTime: trustedTimeReader,
+                pidBatchPool: pidPool,
+                readerTrustRoots: readerTrustRoots(),
+                readerAccessPolicy: readerAccessPolicy,
+                issuerTrustRoots: issuerRoots,
+                pidDeviceKey: { SecureEnclaveOperationFacade.pidPublicKey(alias: $0) },
+                allowsDemoMode: walletAllowsDemoMode
+            )
+            model = createdModel
+            Task { await createdModel.refreshReaderAccessPolicy() }
             credentialRedirect = URL(string: "https://" + domains.authority("wallet") + "/oauth2/ios/callback")
             loadFailure = nil
         } catch StartupFailure.trustAnchorsMissing {

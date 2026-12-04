@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
@@ -96,9 +98,21 @@ private data class ParsedFinalManifest(
     val priorPidHead: PriorPidSnapshotHead?,
 )
 
+private data class CachedFileManifest(
+    val resolvedPath: Path,
+    val canonicalDirectory: Path,
+    val fileKey: Any?,
+    val lastModifiedTime: FileTime,
+    val size: Long,
+    val sha256: String,
+    val parsed: ParsedFinalManifest,
+)
+
 /**
  * File-backed runtime [FinalStatusPublicationSource] reading a manifest and immutable prepared
  * status/snapshot artifacts from a mounted directory (supporting contained Kubernetes Secret symlinks).
+ * Caches the parsed immutable manifest by resolved file identity and content digest so 250-list
+ * teardown discovery and verification complete well within the single teardown second.
  */
 class FileFinalStatusPublicationSource(
     private val directory: Path,
@@ -113,51 +127,105 @@ class FileFinalStatusPublicationSource(
 
     override val requirePerIndexLayout: Boolean = true
     override val requirePriorPidSnapshot: Boolean = true
+    @Volatile private var cachedManifest: CachedFileManifest? = null
 
     override fun discoverPreparedFinal(): PreparedFinalStatusPublication? {
-        val manifest = loadManifest() ?: return null
+        val loaded = loadManifest() ?: return null
+        val manifest = loaded.parsed
         if (manifest.priorPidHead == null) return null
-        if (fetchPidSnapshot(manifest.pidSnapshotDigest) == null) return null
-        if (manifest.orderedRows.any { fetchList(it.listUri, it.compactJwtSha256) == null }) return null
+        if (readPidSnapshot(loaded, manifest.pidSnapshotDigest) == null) return null
+        if (manifest.orderedRows.any { readList(loaded, it.listUri, it.compactJwtSha256) == null }) return null
         return PreparedFinalStatusPublication(manifest.orderedRows, manifest.pidSnapshotDigest)
     }
 
     override fun expectedLists(): Map<String, String> =
-        loadManifest()?.entriesByUri?.mapValues { it.value.digestRow.statusType } ?: emptyMap()
+        loadManifest()?.parsed?.entriesByUri?.mapValues { it.value.digestRow.statusType } ?: emptyMap()
 
     override fun fetchList(uri: String, digest: String): ByteArray? {
-        val entry = loadManifest()?.entriesByUri?.get(uri) ?: return null
-        if (entry.digestRow.compactJwtSha256 != digest) return null
-        val path = entry.location ?: return null
-        return readBoundedDigestFile(path, digest)
+        val loaded = loadManifest() ?: return null
+        return readList(loaded, uri, digest)
     }
 
     override fun fetchPidSnapshot(digest: String): ByteArray? {
-        val manifest = loadManifest() ?: return null
-        if (manifest.pidSnapshotDigest != digest) return null
-        val path = manifest.pidSnapshotLocation ?: return null
-        return readBoundedDigestFile(path, digest)
+        val loaded = loadManifest() ?: return null
+        return readPidSnapshot(loaded, digest)
     }
 
     override fun expectedListLayout(uri: String): FrozenFinalListLayout? =
-        loadManifest()?.entriesByUri?.get(uri)?.layout
+        loadManifest()?.parsed?.entriesByUri?.get(uri)?.layout
 
     override fun priorPidSnapshotHead(): PriorPidSnapshotHead? =
-        loadManifest()?.priorPidHead
+        loadManifest()?.parsed?.priorPidHead
 
-    private fun loadManifest(): ParsedFinalManifest? {
-        val manifestPath = directory.resolve(manifestFileName)
-        val resolved = runCatching { resolveContainedRegularFile(manifestPath, allowContainedSymlink = true) }.getOrNull()
-            ?: return null
-        val bytes = readBoundedNoFollow(resolved, MAX_MANIFEST_BYTES) ?: return null
-        return runCatching { parseFinalManifest(bytes, profile, runId, requireFileLocations = true) }.getOrNull()
+    private fun readList(loaded: CachedFileManifest, uri: String, digest: String): ByteArray? {
+        val entry = loaded.parsed.entriesByUri[uri] ?: return null
+        if (entry.digestRow.compactJwtSha256 != digest) return null
+        val path = entry.location ?: return null
+        return readBoundedDigestFile(loaded.canonicalDirectory, path, digest)
     }
 
-    private fun readBoundedDigestFile(relativePath: String, expectedDigest: String): ByteArray? {
+    private fun readPidSnapshot(loaded: CachedFileManifest, digest: String): ByteArray? {
+        val manifest = loaded.parsed
+        if (manifest.pidSnapshotDigest != digest) return null
+        val path = manifest.pidSnapshotLocation ?: return null
+        return readBoundedDigestFile(loaded.canonicalDirectory, path, digest)
+    }
+
+    @Synchronized
+    private fun loadManifest(): CachedFileManifest? {
+        val manifestPath = directory.resolve(manifestFileName)
+        val resolved = runCatching { resolveContainedRegularFile(manifestPath, allowContainedSymlink = true) }.getOrNull()
+        if (resolved == null) {
+            cachedManifest = null
+            return null
+        }
+        val attrs = runCatching {
+            Files.readAttributes(resolved, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull()
+        if (attrs == null || !attrs.isRegularFile) {
+            cachedManifest = null
+            return null
+        }
+        val existing = cachedManifest
+        if (existing != null &&
+            existing.resolvedPath == resolved &&
+            existing.fileKey == attrs.fileKey() &&
+            existing.size == attrs.size() &&
+            existing.lastModifiedTime == attrs.lastModifiedTime()
+        ) {
+            return existing
+        }
+        val canonicalDir = runCatching { directory.toRealPath() }.getOrNull() ?: return null
+        val bytes = readBoundedNoFollow(resolved, MAX_MANIFEST_BYTES)
+        if (bytes == null) {
+            cachedManifest = null
+            return null
+        }
+        val digest = sha256Hex(bytes)
+        val parsed = if (existing != null && existing.sha256 == digest) {
+            existing.parsed
+        } else {
+            runCatching { parseFinalManifest(bytes, profile, runId, requireFileLocations = true) }.getOrNull()
+        }
+        if (parsed == null) {
+            cachedManifest = null
+            return null
+        }
+        return CachedFileManifest(
+            resolvedPath = resolved,
+            canonicalDirectory = canonicalDir,
+            fileKey = attrs.fileKey(),
+            lastModifiedTime = attrs.lastModifiedTime(),
+            size = attrs.size(),
+            sha256 = digest,
+            parsed = parsed,
+        ).also { cachedManifest = it }
+    }
+
+    private fun readBoundedDigestFile(canonicalDir: Path, relativePath: String, expectedDigest: String): ByteArray? {
         val target = resolveRelativeUnderDirectory(directory, relativePath) ?: return null
         val resolved = runCatching { resolveContainedRegularFile(target, allowContainedSymlink = true) }.getOrNull()
             ?: return null
-        val canonicalDir = runCatching { directory.toRealPath() }.getOrNull() ?: return null
         if (!resolved.startsWith(canonicalDir) || resolved == canonicalDir) return null
         val bytes = readBoundedNoFollow(resolved, profile.chainObjectMaximumBytes) ?: return null
         return bytes.takeIf { sha256Hex(it) == expectedDigest }

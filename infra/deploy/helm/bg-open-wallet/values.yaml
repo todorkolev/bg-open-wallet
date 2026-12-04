@@ -48,9 +48,11 @@ global:
       type: gp3
       # Customer-managed KMS key ARN (terraform output kubernetes_pv_kms_key_arn). Required in production.
       kmsKeyId: ""
-  # Dedicated encrypted multi-reader StorageClass (Amazon EFS CSI with KMS encryption at rest and
-  # TLS in transit) for the ReadOnlyMany 5-file sealed trust archive (trust-publication).
-  # AWS EBS gp3 supports ReadWriteOnce only and MUST NOT be used for ReadOnlyMany archives.
+  # Dedicated encrypted multi-replica StorageClass (Amazon EFS CSI with KMS encryption at rest and
+  # TLS in transit) for the sealed 5-file trust archive (trust-publication, ReadWriteMany PVC
+  # mounted strictly readOnly: true across replicas; AWS EFS CSI requires gidRangeEnd > gidRangeStart
+  # and rejects ReadOnlyMany on dynamic access-point provisioning).
+  # AWS EBS gp3 supports ReadWriteOnce only and MUST NOT be used for multi-replica archives.
   trustArchiveStorageClass: bgow-efs-encrypted
   trustArchiveStorage:
     create: true
@@ -59,6 +61,8 @@ global:
     fileSystemId: fs-0123456789abcdef0
     basePath: /trust-archive
     directoryPerms: "0550"
+    gidRangeStart: "10001"
+    gidRangeEnd: "10100"
     kmsKeyId: ""
     tlsInTransit: true
   postgres:
@@ -170,6 +174,9 @@ global:
     edgeTlsCustody: k8s-secret
     hsmEdge:
       provider: openssl-pkcs11-provider
+      # Requires NGINX >= 1.29.0 built with OpenSSL 3 pkcs11-provider (infra/key-management/Dockerfile.edge)
+      # for ssl_certificate_key "store:pkcs11:..." support (stock ingress-nginx v1.15.1 ships NGINX 1.27.1).
+      nginxVersion: "1.29.0"
       sslRejectHandshake: true
       certificatePath: /etc/bgow/edge-tls/fullchain.pem
       pkcs11KeyUri: "pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private"
@@ -191,7 +198,10 @@ global:
     selfcareTrustedProxyCidr: 10.40.8.0/21
     # Gateway API (gateway.networking.k8s.io/v1) HTTPRoutes + BackendTLSPolicy instead of Ingress.
     # TLS (1.3-only) terminates on the referenced Gateway listener.
-    # HTTPRouteRule.sessionPersistence requires Gateway API >= v1.2 experimental channel (or v1.4+).
+    # HTTPRouteRule.sessionPersistence remains in the experimental channel (even on v1.4+) and
+    # requires Gateway API >= v1.2 with channel: experimental.
+    # BackendTLSPolicy renders gateway.networking.k8s.io/v1 for crdVersion >= v1.4.0 (standard or
+    # experimental) and gateway.networking.k8s.io/v1alpha3 for v1.2.x/v1.3.x (experimental only).
     # Operator BFF mTLS (OPERATOR_TLS_CLIENT_AUTH=require) requires Gateway backend client cert
     # presentation (Gateway.spec.backendTLS.clientCertificateRef / controller ClientTrafficPolicy).
     gatewayApi:
@@ -522,7 +532,9 @@ services:
       enabled: true
       claimName: '{{ include "bg-open-wallet.resourceName" (dict "root" . "suffix" "trust-publication-archive") }}'
       storageClassName: '{{ .Values.global.trustArchiveStorageClass }}'
-      accessMode: ReadOnlyMany
+      # AWS EFS CSI dynamic access-point provisioning supports ReadWriteMany (not ReadOnlyMany);
+      # pods enforce strict read-only access via persistentVolumeClaim.readOnly=true and volumeMounts[].readOnly=true.
+      accessMode: ReadWriteMany
       size: 2Gi
       mountPath: /etc/bgow/trust-archive
       readOnly: true
@@ -1135,6 +1147,15 @@ services:
         - service: catalogue
         - service: provider-registry
         - service: incident-orchestration
+        extraEgress:
+        - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: operator-backend
+                bgow.eudi.bg/operator-module: approval
+          ports:
+          - protocol: TCP
+            port: 8444
       audit:
         module: audit
         host: audit.operator.bg-open-wallet.test
@@ -1147,6 +1168,15 @@ services:
         - service: catalogue
         - service: provider-registry
         - service: incident-orchestration
+        extraEgress:
+        - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: operator-backend
+                bgow.eudi.bg/operator-module: audit
+          ports:
+          - protocol: TCP
+            port: 8444
       incident-review:
         module: incident
         host: incident-review.operator.bg-open-wallet.test
@@ -1154,6 +1184,15 @@ services:
         egressTargets:
         - service: incident-orchestration
         - service: wallet-provider
+        extraEgress:
+        - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: operator-backend
+                bgow.eudi.bg/operator-module: incident
+          ports:
+          - protocol: TCP
+            port: 8444
       provider-registrar:
         module: provider-registrar
         host: provider-registrar.operator.bg-open-wallet.test
@@ -1161,12 +1200,30 @@ services:
         egressTargets:
         - service: provider-registry
         - service: catalogue
+        extraEgress:
+        - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: operator-backend
+                bgow.eudi.bg/operator-module: provider-registrar
+          ports:
+          - protocol: TCP
+            port: 8444
       rp-registrar:
         module: rp-registrar
         host: rp-registrar.operator.bg-open-wallet.test
         backendWrites: "true"
         egressTargets:
         - service: rp-registry
+        extraEgress:
+        - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: operator-backend
+                bgow.eudi.bg/operator-module: rp-registrar
+          ports:
+          - protocol: TCP
+            port: 8444
     extraEnv: []
     envFrom: []
     tls:
@@ -1338,7 +1395,7 @@ services:
     databaseAccess: false
     env:
       BGOW_BROKER_MODE: normal
-      BGOW_BROKER_DOMAIN: release-operator
+      BGOW_BROKER_DOMAIN: witness-release-operator
       BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-release-operator/state
       BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-release-operator/tokens
       BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
@@ -1409,7 +1466,7 @@ services:
     databaseAccess: false
     env:
       BGOW_BROKER_MODE: normal
-      BGOW_BROKER_DOMAIN: independent-review
+      BGOW_BROKER_DOMAIN: witness-independent-review
       BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-independent-review/state
       BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-independent-review/tokens
       BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'
@@ -1480,7 +1537,7 @@ services:
     databaseAccess: false
     env:
       BGOW_BROKER_MODE: normal
-      BGOW_BROKER_DOMAIN: audit
+      BGOW_BROKER_DOMAIN: witness-audit
       BGOW_BROKER_STATE_DIR: /var/lib/bgow/ops-keys-witness-audit/state
       BGOW_TOKEN_STATE_DIR: /var/lib/bgow/ops-keys-witness-audit/tokens
       BGOW_PKCS11_LIBRARY: '{{ .Values.global.hsm.libraryPath }}'

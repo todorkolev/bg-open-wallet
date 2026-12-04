@@ -216,8 +216,18 @@ services:
   svc-attest:
     <<: *jvm
     command: [attest]
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_WP_INTERNAL_BASE_URL: https://svc-wp:8444
+      BGOW_WP_ISSUER_CALLBACK_SECRET: ${BGOW_DEMO_ISSUER_CALLBACK_SECRET:-}
+      BGOW_INTERNAL_TLS_CA_FILE: /run/tls/root-ca.pem
+      BGOW_INTERNAL_TLS_CERT_FILE: /run/tls/internal-client.pem
+      BGOW_INTERNAL_TLS_KEY_FILE: /run/tls/internal-client.key
     volumes:
       - ./.runtime/tls/membership-workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
+      - ./.runtime/tls/attest-internal-client.pem:/run/tls/internal-client.pem:ro
+      - ./.runtime/tls/attest-internal-client.key:/run/tls/internal-client.key:ro
       - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
       - ./.runtime/material/membership-credential-signer.key:/run/material/membership-credential-signer.key:ro
       - ./.runtime/material/membership-authorisation-signer.pub:/run/material/membership-authorisation-signer.pub:ro
@@ -229,6 +239,7 @@ services:
       - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
     depends_on:
       svc-catalogue: {condition: service_healthy}
+      svc-wp: {condition: service_healthy}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
@@ -253,13 +264,19 @@ services:
         required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_TRUST_PROFILE_ID: ${BGOW_TRUST_PROFILE_ID:-onboarding-synthetic-v1}
       BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP: *edge-address
       BGOW_TRUST_STATE_DIR: /run/trust-state
+      BGOW_TRUST_FINAL_STATUS_DIR: ${BGOW_TRUST_FINAL_STATUS_DIR:-/run/final-status}
+      BGOW_TRUST_FINAL_STATUS_URL: ${BGOW_TRUST_FINAL_STATUS_URL:-}
+      BGOW_TRUST_FINAL_STATUS_CA_CERT_PATH: ${BGOW_TRUST_FINAL_STATUS_CA_CERT_PATH:-/run/tls/root-ca.pem}
     volumes:
       - trust-state:/run/trust-state
       - device-signing-state:/run/device-signing:ro
       - ./.runtime/rp-projection:/run/rp-projection:ro
       - ./.runtime/pid-status:/run/pid-status:ro
+      - ./.runtime/final-status:/run/final-status:ro
+      - ./.runtime/material/run-horizon.json:/run/material/run-horizon.json:ro
       - ./.runtime/tls/trust-workload.p12:/run/tls/workload.p12:ro
       - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
       - ./.runtime/material/trust-projection.key:/run/material/trust-projection.key:ro
@@ -275,6 +292,9 @@ services:
       - ./.runtime/wallet-material/wia-status-signer.der:/run/material/wia-status-signer.der:ro
       - ./.runtime/wallet-material/ka-status-signer.der:/run/material/ka-status-signer.der:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
+      - ./.runtime/material/pid-document-signer.der:/run/material/pid-document-signer.der:ro
+      - ./.runtime/material/pid-sd-jwt-ca.der:/run/material/pid-sd-jwt-ca.der:ro
+      - ./.runtime/material/pid-sd-jwt.der:/run/material/pid-sd-jwt.der:ro
       - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
       - ./.runtime/material/pid-receipt.pub:/run/material/pid-receipt.pub:ro
       - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
@@ -307,6 +327,7 @@ services:
       - path: .runtime/wallet.env
         required: false
     volumes:
+      - ./.runtime/material/run-horizon.json:/run/material/run-horizon.json:ro
       - ./.runtime/material/device-root.key:/run/material/device-root.key:ro
       - ./.runtime/material/device-root.pub:/run/material/device-root.pub:ro
       - device-signing-state:/run/device-signing
@@ -324,6 +345,15 @@ services:
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
       BGOW_SELFCARE_TRUSTED_PROXY_CIDRS: *edge-cidr
       BGOW_DEMO_ISSUER_CALLBACK_SECRET: ${BGOW_DEMO_ISSUER_CALLBACK_SECRET:-}
+      BGOW_WP_ISSUER_CALLBACK_SECRET: ${BGOW_DEMO_ISSUER_CALLBACK_SECRET:-}
+      BGOW_WP_INTERNAL_TLS_ENABLED: "true"
+      BGOW_WP_INTERNAL_BIND_HOST: 0.0.0.0
+      BGOW_WP_INTERNAL_PORT: "8444"
+      BGOW_WP_INTERNAL_TLS_CERT_FILE: /run/tls/wp-internal.pem
+      BGOW_WP_INTERNAL_TLS_KEY_FILE: /run/tls/wp-internal.key
+      BGOW_WP_INTERNAL_TLS_CLIENT_CA_FILE: /run/tls/root-ca.pem
+      BGOW_WP_PID_ISSUER_SVID: spiffe://bg-open-wallet.test/pid-provider
+      BGOW_WP_POA_ISSUER_SVID: spiffe://bg-open-wallet.test/attestation-provider
       BGOW_WP_HARDWARE_ATTESTATION_ENABLED: ${BGOW_WP_HARDWARE_ATTESTATION_ENABLED:-}
       BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS: ${BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS:-}
       BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES: ${BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES:-}
@@ -334,6 +364,9 @@ services:
       BGOW_WP_APPLE_APP_ATTEST_APP_ID: ${BGOW_WP_APPLE_APP_ATTEST_APP_ID:-}
       BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT: ${BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT:-}
     volumes:
+      - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
+      - ./.runtime/tls/wp-internal.pem:/run/tls/wp-internal.pem:ro
+      - ./.runtime/tls/wp-internal.key:/run/tls/wp-internal.key:ro
       - ./.runtime/wallet-status:/run/wallet-status
       - ./.runtime/wallet-material/demo-wallet-root.der:/run/material/demo-wallet-root.der:ro
       - ./.runtime/wallet-material/demo-device-evidence.pub:/run/material/demo-device-evidence.pub:ro
@@ -356,7 +389,7 @@ services:
       postgres-lockdown: {condition: service_completed_successfully}
     healthcheck:
       <<: *jvm-health
-      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/readyz']
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/readyz && nc -z 127.0.0.1 8444']
 
   svc-pid:
     <<: *jvm
@@ -369,10 +402,19 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: framework
       BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
       BGOW_PID_TRUSTED_PROXY_IP: *edge-address
+      BGOW_WP_INTERNAL_BASE_URL: https://svc-wp:8444
+      BGOW_WP_ISSUER_CALLBACK_SECRET: ${BGOW_DEMO_ISSUER_CALLBACK_SECRET:-}
+      BGOW_INTERNAL_TLS_CA_FILE: /run/tls/root-ca.pem
+      BGOW_INTERNAL_TLS_CERT_FILE: /run/tls/internal-client.pem
+      BGOW_INTERNAL_TLS_KEY_FILE: /run/tls/internal-client.key
     volumes:
+      - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
+      - ./.runtime/tls/pid-internal-client.pem:/run/tls/internal-client.pem:ro
+      - ./.runtime/tls/pid-internal-client.key:/run/tls/internal-client.key:ro
       - ./.runtime/wallet-status:/run/wallet-status:ro
     depends_on:
       postgres-lockdown: {condition: service_completed_successfully}
+      svc-wp: {condition: service_healthy}
     healthcheck: *jvm-health
 
   pid-status:
@@ -385,6 +427,7 @@ services:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_PID_STATUS_DATABASE_PASSWORD: ${BGOW_PID_STATUS_DATABASE_PASSWORD:-}
     volumes:
+      - ./.runtime/material/run-horizon.json:/run/material/run-horizon.json:ro
       - ./.runtime/wallet-material/demo-pid-status.key:/run/material/demo-pid-status.key:ro
       - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
       - ./.runtime/pid-status:/run/pid-status

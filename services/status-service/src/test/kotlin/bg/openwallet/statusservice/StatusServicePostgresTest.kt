@@ -2030,6 +2030,58 @@ private fun r23FinalDiscoveryAndZeroPoaTeardownProof(postgres: EmbeddedPostgres)
             check(get("/ka/v1/$runId/list-1").let { it.statusCode() == 200 && it.body().contentEquals(tombstone.statusObjects.getValue(kaUri).bytes()) })
             check(get("/poa/v1/$runId/list-1").let { it.statusCode() == 200 && it.body().contentEquals(tombstone.statusObjects.getValue(poaUri).bytes()) })
             println("PROOF R24-#1 all_5_public_list_urls_gated_on_trust_commit=true pre_commit=ordinary post_commit=tombstone")
+
+            // Zone 2 #1: After final trust commits, corrupted or unavailable final rows MUST fail closed (HTTP 503)
+            // and NEVER fall back to serving pre-teardown ordinary VALID bytes (HTTP 200).
+            val committedSnapshotDigest = sha256Hex(tombstone.finalPidSnapshot.bytes())
+            val committedStatusDigests = finalReader.statusDigests()
+            val strictInputs = inputs.copy(finalTrustCommitted = { snapDigest, statuses ->
+                if (snapDigest != committedSnapshotDigest || statuses != committedStatusDigests) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                }
+                true
+            })
+            val coldPoaPublic = PoaPublicHttp(
+                strictInputs, R2dbcStatusRepository(database, transactions), database, transactions, seal, releaseDelay = Duration.ZERO,
+            )
+            val coldServer = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+                .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(
+                    org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(poaPublicRouter(coldPoaPublic)),
+                )).bindNow()
+            try {
+                fun coldGet(path: String) = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:${coldServer.port()}$path")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                )
+                // 1) Corrupt committed final PoA row in DB -> both latched and cold PoA handlers return 503, never 200 ordinary bytes.
+                val tampered = tombstone.statusObjects.getValue(poaUri).bytes().also { it[0] = (it[0].toInt() xor 0x01).toByte() }
+                database.sql("UPDATE final_status_publication SET exact_compact_jws=:bad WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri")
+                    .bind("bad", tampered).bind("profile", profileId).bind("run", runId).bind("uri", poaUri)
+                    .fetch().rowsUpdated().block()
+                check(get("/poa/v1/$runId/list-1").statusCode() == 503) {
+                    "latched PoaPublicHttp must fail closed (503) when committed final PoA row is corrupted"
+                }
+                check(coldGet("/poa/v1/$runId/list-1").statusCode() == 503) {
+                    "cold PoaPublicHttp must fail closed (503) when verifier rejects corrupted final PoA row"
+                }
+
+                // 2) Delete final PoA row and final PID snapshot row -> both latched and cold PoA handlers return 503, never 200.
+                database.sql("DELETE FROM final_status_publication WHERE profile_id=:profile AND run_id=:run AND list_uri=:uri")
+                    .bind("profile", profileId).bind("run", runId).bind("uri", poaUri)
+                    .fetch().rowsUpdated().block()
+                database.sql("DELETE FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run")
+                    .bind("profile", profileId).bind("run", runId)
+                    .fetch().rowsUpdated().block()
+                check(get("/poa/v1/$runId/list-1").statusCode() == 503) {
+                    "latched PoaPublicHttp must fail closed (503) when final rows disappear after commit"
+                }
+                check(coldGet("/poa/v1/$runId/list-1").statusCode() == 503) {
+                    "cold PoaPublicHttp must fail closed (503) when final rows are missing after commit"
+                }
+                println("PROOF ZONE2-#1 poa_final_corrupted_and_missing_fail_closed=503 never_reverts_to_ordinary_200=true")
+            } finally {
+                coldServer.disposeNow()
+            }
         }
     } finally {
         server.disposeNow()

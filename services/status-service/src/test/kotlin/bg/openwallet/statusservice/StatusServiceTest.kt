@@ -1534,6 +1534,44 @@ private fun r24PidSnapshotConsumerGenesisPinAndTimeRules() {
     val (finalSnap, fnM, fnS) = buildSnapshot(1L, teardown, teardown.plus(Duration.ofDays(31)), genesisDigest)
     check(consumer.stageAndCommit(finalSnap, fnM, fnS) && consumer.current()?.sequence == 1L)
     println("PROOF R24-#9 genesis_pin=enforced ordinary_24h=enforced skew_5m=enforced final_teardown_31d=enforced")
+
+    // Zone 2 #3: Fresh PidSnapshotConsumer at 24h + 1s walks pinned expired genesis seq 0 -> unexpired seq 1,
+    // while refusing to serve expired seq 0 alone from current() or accept chains ending on an expired head.
+    val seq1IssuedAt = start.plus(Duration.ofHours(12))
+    val seq1ExpiresAt = seq1IssuedAt.plus(Duration.ofHours(24))
+    val (seq1Snap, s1M, s1S) = buildSnapshot(1L, seq1IssuedAt, seq1ExpiresAt, genesisDigest)
+    val recoveryClock = MutableClock(start.plus(Duration.ofHours(24)).plusSeconds(1))
+    val freshConsumer = PidSnapshotConsumer(profileId, runId, signer, store, recoveryClock, genesisDigest, teardown)
+    // Expired genesis alone MUST NOT commit or be served from current().
+    check(!freshConsumer.stageAndCommit(genesis, gMdoc, gSd) && freshConsumer.current() == null) {
+        "expired genesis seq 0 alone must never be served by current()"
+    }
+    // Skipping genesis directly to seq 1 MUST be rejected.
+    check(!freshConsumer.stageAndCommit(seq1Snap, s1M, s1S) && freshConsumer.current() == null) {
+        "fresh consumer must not skip pinned genesis seq 0"
+    }
+    // Tampered genesis pin MUST reject the entire chain atomically.
+    val wrongPinChainConsumer = PidSnapshotConsumer(profileId, runId, signer, store, recoveryClock, "f".repeat(64), teardown)
+    check(!wrongPinChainConsumer.stageAndCommitChain(listOf(
+        SnapshotChainLink(genesis, gMdoc, gSd),
+        SnapshotChainLink(seq1Snap, s1M, s1S),
+    )) && wrongPinChainConsumer.current() == null)
+    // Valid historical chain walk (expired seq 0 -> unexpired seq 1) succeeds and serves seq 1!
+    check(freshConsumer.stageAndCommitChain(listOf(
+        SnapshotChainLink(genesis, gMdoc, gSd),
+        SnapshotChainLink(seq1Snap, s1M, s1S),
+    ))) {
+        "fresh consumer at 24h+1s must walk pinned expired genesis seq 0 -> unexpired seq 1"
+    }
+    check(freshConsumer.current()?.sequence == 1L) { "fresh consumer must serve unexpired seq 1" }
+    // Chain whose final head is ALSO expired (at 36h + 1s) MUST be rejected!
+    val allExpiredClock = MutableClock(seq1ExpiresAt.plusSeconds(1))
+    val allExpiredConsumer = PidSnapshotConsumer(profileId, runId, signer, store, allExpiredClock, genesisDigest, teardown)
+    check(!allExpiredConsumer.stageAndCommitChain(listOf(
+        SnapshotChainLink(genesis, gMdoc, gSd),
+        SnapshotChainLink(seq1Snap, s1M, s1S),
+    )) && allExpiredConsumer.current() == null)
+    println("PROOF ZONE2-#3 fresh_consumer_chain_walk_past_genesis_expiry=ok expired_genesis_alone=rejected")
 }
 
 private fun r24StatusListReaderSignedAndHttpContracts() {

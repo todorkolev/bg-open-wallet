@@ -20,6 +20,9 @@ metadata:
     bgow.eudi.bg/hsm-cluster: {{ $cluster | quote }}
     bgow.eudi.bg/hsm-cluster-mode: {{ ternary "NON_FIPS" "FIPS" (eq $cluster "witness") | quote }}
     bgow.eudi.bg/hsm-ed25519-capable: {{ ternary "true" "false" (eq $cluster "witness") | quote }}
+    {{- if eq $cluster "witness" }}
+    bgow.eudi.bg/hsm-eddsa-mechanism: {{ ternary "CKM_CLOUDHSM_EDDSA" "CKM_EDDSA" (eq $.Values.global.hsm.provider "cloudhsm") | quote }}
+    {{- end }}
 data:
   {{- if eq $.Values.global.hsm.provider "cloudhsm" }}
   {{- $endpoints := $hsmCluster.endpoints | default list }}
@@ -56,7 +59,11 @@ data:
         CKM_ECDSA_SHA384
         CKM_ECDSA_SHA512
         {{- if eq $cluster "witness" }}
+        {{- if eq $.Values.global.hsm.provider "cloudhsm" }}
+        CKM_CLOUDHSM_EDDSA
+        {{- else }}
         CKM_EDDSA
+        {{- end }}
         {{- end }}
         CKM_SHA256
         CKM_SHA384

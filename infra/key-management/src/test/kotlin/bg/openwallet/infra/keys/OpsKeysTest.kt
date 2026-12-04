@@ -2420,6 +2420,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "round23-cutover-missed-teardown-reaper-and-state-size-bound" to { testRound23CutoverMissedTeardownReaperAndStateSizeBound(e2eCatalogue()) },
     "round24-bootstrap-roots-catalogue-and-successor-horizon" to ::testRound24BootstrapRootsCatalogueAndSuccessorHorizon,
     "round24-wrap-rechecks-horizon-before-token-encryption" to { testRound24WrapReChecksHorizonBeforeTokenEncryption(e2eCatalogue()) },
+    "round25-cloudhsm-eddsa-mechanism-resolution" to ::testRound25CloudHsmEdDsaMechanismResolution,
 )
 
 fun main() {

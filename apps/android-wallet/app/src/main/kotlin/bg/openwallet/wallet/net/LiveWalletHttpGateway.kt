@@ -698,13 +698,15 @@ internal class LiveWalletHttpGateway(
                 connection.setRequestProperty("Cache-Control", "no-store")
                 connection.setRequestProperty("User-Agent", transport.userAgent)
                 type?.let { connection.setRequestProperty("Accept", it) }
+                if (payload != null) {
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", requestType)
+                }
                 headers.forEach { (name, value) ->
                     require(value.length in 1..32_768 && value.all { it in ' '..'~' })
                     connection.setRequestProperty(name, value)
                 }
                 if (payload != null) {
-                    connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", requestType)
                     connection.setFixedLengthStreamingMode(payload.size)
                     connection.outputStream.use { it.write(payload) }
                 }
@@ -1451,25 +1453,207 @@ internal class LiveWalletHttpGateway(
     internal suspend fun refreshTrustedTime(): Instant? {
         val client = trustedTimeClient ?: return poaTrustedTime()
         val origin = trustedTimeOrigin ?: return client.now()
-        val normalizedOrigin = origin.toASCIIString().trimEnd('/')
-        val chainEndpoint = URI("$normalizedOrigin/trusted-time/${runId.opaqueId()}/chain")
-        val chainResp = exchangeAt(chainEndpoint, "GET", null, limit = 262_144)
-        val anchorLinks = chainResp.body.toString(Charsets.US_ASCII)
-            .lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        val anchorLinks = fetchSignedChain(
+            origin = origin,
+            prefix = "trusted-time",
+            targetRunId = client.runId,
+            artifactId = "TRUSTED_TIME_SIGNED_ANCHOR",
+            acceptedHead = client.acceptedHead(),
+        )
         client.captureChain(anchorLinks)
         val requestBody = client.begin()
-        val refreshEndpoint = URI("$normalizedOrigin/trusted-time/${runId.opaqueId()}/refresh")
+        val normalizedOrigin = origin.toASCIIString().trimEnd('/')
+        val refreshEndpoint = URI("$normalizedOrigin/trusted-time/${client.runId.opaqueId()}/refresh")
         val proofResp = exchangeAt(
-            refreshEndpoint, "POST", requestBody,
-            headers = mapOf(
-                "Content-Type" to WalletTrustedTime.REFRESH_REQUEST_MEDIA_TYPE,
-                "Accept" to WalletTrustedTime.REFRESH_PROOF_MEDIA_TYPE,
-                "Cache-Control" to "no-store",
-            ),
+            origin = refreshEndpoint,
+            method = "POST",
+            payload = requestBody,
+            requestType = WalletTrustedTime.REFRESH_REQUEST_MEDIA_TYPE,
+            headers = mapOf("Cache-Control" to "no-store"),
+            type = WalletTrustedTime.REFRESH_PROOF_MEDIA_TYPE,
             limit = 16_384,
         )
         client.accept(proofResp.body.toString(Charsets.US_ASCII))
         return client.now()
+    }
+
+    /**
+     * Refreshes the canonical `PROJECTION_RP_REGISTRY` monotonic chain (and updated access-certificate
+     * CRL when rotated) from the trust origin, verifying every link against the pinned genesis/checkpoint
+     * and persisting the latest verified projection into [trustStore].
+     */
+    internal suspend fun refreshRpRegistryProjection(
+        trustStore: bg.openwallet.wallet.trust.WalletTrustStore,
+        expectedRunId: String? = runId.takeIf(String::isNotBlank),
+        expectedGenesisDigest: String? = null,
+    ): String? {
+        val origin = trustedTimeOrigin ?: return null
+        val acceptedNow = poaTrustedTime() ?: runCatching { refreshTrustedTime() }.getOrNull() ?: return null
+        val policy = trustStore.proximityReaderAccessPolicy(expectedRunId, expectedGenesisDigest)
+        if (policy.trustedProjectionSigners.isEmpty()) return null
+        val resolvedRunId = resolveRpProjectionRunId(expectedRunId, policy) ?: return null
+        val prior = trustStore.currentRpProjectionCheckpoint(resolvedRunId, policy.expectedProfileId)
+        val chain = fetchSignedChain(
+            origin = origin,
+            prefix = "rp-registry",
+            targetRunId = resolvedRunId,
+            artifactId = "PROJECTION_RP_REGISTRY",
+            acceptedHead = prior?.let { it.sequence to it.compactDigest },
+        )
+        val verified = MdocDeviceRequestVerifier.verifyRpProjectionChain(
+            chain = chain,
+            policy = policy,
+            now = acceptedNow,
+            commitCheckpoint = false,
+        )
+        var crlDer: ByteArray? = policy.accessCertificateCrlDer.takeIf(ByteArray::isNotEmpty)
+        val expectedCrlSha = verified.expectedCrlSha256
+        val currentCrlSha = crlDer?.let { bytes ->
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        if (expectedCrlSha != null && currentCrlSha != expectedCrlSha) {
+            val dp = verified.crlDistributionPoint ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+            val crlUri = parseUri(dp) ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
+            requireRefusal(
+                crlUri.scheme.equals(origin.scheme, ignoreCase = true) &&
+                    crlUri.host.equals(origin.host, ignoreCase = true) &&
+                    crlUri.withoutDefaultHttpsPort().port == origin.withoutDefaultHttpsPort().port &&
+                    crlUri.rawQuery == null && crlUri.rawFragment == null,
+            )
+            val crlResp = exchangeAt(
+                origin = crlUri,
+                method = "GET",
+                payload = null,
+                type = null,
+                headers = mapOf("Accept" to "application/pkix-crl"),
+                limit = 262_144,
+            )
+            val fetchedSha = MessageDigest.getInstance("SHA-256").digest(crlResp.body).joinToString("") { "%02x".format(it) }
+            requireRefusal(crlResp.body.isNotEmpty() && fetchedSha == expectedCrlSha)
+            crlDer = crlResp.body
+        }
+        val imported = trustStore.importVerifiedRpRegistryProjectionChain(
+            chain = chain,
+            crlDer = crlDer,
+            expectedRunId = resolvedRunId,
+            expectedGenesisDigest = expectedGenesisDigest,
+            now = acceptedNow,
+        )
+        return imported.headJws
+    }
+
+    private fun resolveRpProjectionRunId(explicitRunId: String?, policy: ProximityReaderAccessPolicy): String? {
+        explicitRunId?.takeIf(String::isNotBlank)?.let { return it }
+        trustedTimeClient?.runId?.takeIf(String::isNotBlank)?.let { return it }
+        val parts = policy.rpRegistryProjectionJws.trim().split('.')
+        if (parts.size == 3) {
+            runCatching {
+                val obj = WalletWireJson.decodeResponseObject(Base64.getUrlDecoder().decode(parts[1]))
+                (obj["run_id"] as? String)?.takeIf(String::isNotBlank)
+            }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun fetchSignedChain(
+        origin: URI,
+        prefix: String,
+        targetRunId: String,
+        artifactId: String,
+        acceptedHead: Pair<Long, String>?,
+    ): List<String> {
+        val safeRunId = targetRunId.opaqueId()
+        val normalizedOrigin = origin.toASCIIString().trimEnd('/')
+        val currentResp = exchangeAt(
+            origin = URI("$normalizedOrigin/$prefix/$safeRunId/current.jws"),
+            method = "GET",
+            payload = null,
+            type = WalletTrustedTime.SIGNED_CHAIN_OBJECT_MEDIA_TYPE,
+            limit = 262_144,
+        )
+        val currentCompact = currentResp.body.toString(Charsets.US_ASCII).trim()
+        requireRefusal(currentCompact.isNotEmpty() && '\n' !in currentCompact && '\r' !in currentCompact)
+        val currentParts = currentCompact.split('.')
+        requireRefusal(currentParts.size == 3)
+        val currentPayload = parseResponseObject(Base64.getUrlDecoder().decode(currentParts[1]))
+        requireRefusal(
+            currentPayload["profile_id"] == WalletTrustedTime.PROFILE &&
+                currentPayload["run_id"] == targetRunId,
+        )
+        val targetSequence = (currentPayload["sequence"] as? Number)?.toLong()
+            ?.takeIf { it >= 0L } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val targetDigest = MessageDigest.getInstance("SHA-256")
+            .digest(currentCompact.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+
+        if (acceptedHead != null) {
+            val (acceptedSeq, acceptedDigest) = acceptedHead
+            requireRefusal(targetSequence >= acceptedSeq)
+            if (targetSequence == acceptedSeq) {
+                requireRefusal(targetDigest == acceptedDigest)
+                return listOf(currentCompact)
+            }
+        }
+
+        val expectedPageFields = setOf(
+            "schema_version", "artifact_id", "profile_id", "run_id",
+            "first_sequence", "last_sequence", "target_head_sequence",
+            "target_head_digest", "has_more", "objects",
+        )
+        var expectedFirst = acceptedHead?.let { it.first + 1L } ?: 0L
+        var firstPage = true
+        val assembled = ArrayList<String>()
+        for (pageIndex in 0 until 32) {
+            val pagePath = if (firstPage && acceptedHead != null) {
+                "/$prefix/$safeRunId/successors-after/${acceptedHead.first}/through/$targetSequence.json"
+            } else {
+                "/$prefix/$safeRunId/chain-page/$expectedFirst/through/$targetSequence.json"
+            }
+            firstPage = false
+            val pageResp = exchangeAt(
+                origin = URI("$normalizedOrigin$pagePath"),
+                method = "GET",
+                payload = null,
+                type = WalletTrustedTime.SIGNED_CHAIN_MEDIA_TYPE,
+                limit = 33_554_432,
+            )
+            val page = parseResponseObject(pageResp.body)
+            val objects = (page["objects"] as? List<*>)?.map { item ->
+                (item as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 262_144 }
+                    ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val schemaVersion = (page["schema_version"] as? Number)?.toLong()
+            val firstSeq = (page["first_sequence"] as? Number)?.toLong()
+            val lastSeq = (page["last_sequence"] as? Number)?.toLong()
+                ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val pageTargetSeq = (page["target_head_sequence"] as? Number)?.toLong()
+            val hasMore = page["has_more"] as? Boolean ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            requireRefusal(
+                page.keys == expectedPageFields &&
+                    schemaVersion == 1L &&
+                    page["artifact_id"] == artifactId &&
+                    page["profile_id"] == WalletTrustedTime.PROFILE &&
+                    page["run_id"] == targetRunId &&
+                    firstSeq == expectedFirst &&
+                    pageTargetSeq == targetSequence &&
+                    page["target_head_digest"] == targetDigest &&
+                    objects.size in 1..120 &&
+                    lastSeq == expectedFirst + objects.size - 1L &&
+                    lastSeq <= targetSequence &&
+                    hasMore == (lastSeq < targetSequence) &&
+                    assembled.size + objects.size <= 3_000,
+            )
+            assembled.addAll(objects)
+            if (!hasMore) {
+                val finalDigest = MessageDigest.getInstance("SHA-256")
+                    .digest(assembled.last().toByteArray(Charsets.US_ASCII))
+                    .joinToString("") { "%02x".format(it) }
+                requireRefusal(lastSeq == targetSequence && assembled.last() == currentCompact && finalDigest == targetDigest)
+                return assembled
+            }
+            expectedFirst = lastSeq + 1L
+        }
+        throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
     }
 
     /** Reconciles startup retirement-recovery block from any unresolved journaled retirement attempt. */
@@ -1520,8 +1704,8 @@ internal class LiveWalletHttpGateway(
             val job = scope.launch(Dispatchers.IO) {
                 reconcilePoaRetirementBlockOnStartup()
                 while (isActive) {
-                    val now = poaTrustedTime()
-                    val nextSlot = nextScheduledPoaEpochSecond()
+                    val now = poaTrustedTime() ?: runCatching { refreshTrustedTime() }.getOrNull() ?: poaTrustedTime()
+                    val nextSlot = if (now != null) nextScheduledPoaEpochSecond() else null
                     val sleepMs = when {
                         now != null && nextSlot != null && now.epochSecond >= nextSlot -> {
                             runScheduledPoaSlotIfDue()
@@ -1820,6 +2004,7 @@ internal class LiveWalletHttpGateway(
             statusOrigin = pidStatusOrigin,
             clock = clock,
             trust = trust,
+            plannedTeardown = settingsPlannedTeardown ?: trust.plannedTeardown,
             refreshCrl = { targetRun -> refreshPoaDocumentSignerCrl(trust, targetRun) },
             trustedTime = poaTrustedTime,
         )

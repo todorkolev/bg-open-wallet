@@ -47,8 +47,10 @@ Public ingress listeners enforce **TLS 1.3** restricted strictly to the two AES-
 nginx's default self-signed fallback certificate (`ssl-reject-handshake: "true"`). In production,
 `global.ingress.edgeTlsCustody: hsm-edge` enforces the non-exportable HSM-backed edge termination
 contract (`docs/architecture/implementation-technology-stack.md`) with explicit OpenSSL 3
-`pkcs11-provider` key URI binding (`global.ingress.hsmEdge`) and forbids plain exportable
-Kubernetes `tls.secretName` private keys on public listeners.
+`pkcs11-provider` key URI binding (`global.ingress.hsmEdge`, requiring NGINX `>= 1.29.0` such as
+`infra/key-management/Dockerfile.edge` — NOT stock `ingress-nginx` v1.15.1 / NGINX 1.27.1, which
+rejects `store:pkcs11:`) and forbids plain exportable Kubernetes `tls.secretName` private keys on
+public listeners.
 
 For every exposed HTTPS backend, provision the Secret shown in its
 `proxy-ssl-secret` annotation. Its `ca.crt` pins the backend issuing CA and its
@@ -82,7 +84,10 @@ and enables module-scoped cookie sticky session affinity (`affinity: cookie` on 
 pods in `bgow-iam` with `app.kubernetes.io/name: keycloak` and a listener on TCP 8443. Allow the
 portal as a caller in the Keycloak ingress policy before strict mode. Resolve the
 `OPERATOR_ISSUER` HTTPS authority to that service from the portal, with issuer identity and
-certificate validation intact.
+certificate validation intact. Each of the 5 module workloads also carries an explicit TCP `8444`
+egress rule (`modules.<module>.extraEgress`, matching `app.kubernetes.io/name: operator-backend`
+and `bgow.eudi.bg/operator-module: <module>` by default) for its configured
+`OPERATOR_BACKEND_ORIGIN` synthetic backend.
 
 ## Runtime environment contract
 
@@ -115,11 +120,13 @@ single CIDR. Catalogue, Status Service and RP Registry declare explicit exemptio
 Publication uses the socket peer when its optional refresh proxy IP is unset.
 The public trust archive starts with `BGOW_TRUST_READ_ONLY=true`. The chart mounts all 5 sealed
 archive files (`bootstrap.jws`, `bootstrap-signer.spki`, `projection-chain.json`,
-`time-chain.json`, and `time-chain.json.prepared-final`) from a read-only encrypted
-`ReadOnlyMany` PersistentVolumeClaim (`<fullname>-trust-publication-archive`) backed by the
-dedicated KMS-encrypted Amazon EFS CSI StorageClass `global.trustArchiveStorageClass`
-(`bgow-efs-encrypted`, `efs.csi.aws.com` with `mountOptions: [tls]` — never EBS `gp3` which
-supports `ReadWriteOnce` only, and never a Kubernetes Secret which hits the 1 MiB etcd ceiling),
+`time-chain.json`, and `time-chain.json.prepared-final`) from an encrypted `ReadWriteMany`
+PersistentVolumeClaim (`<fullname>-trust-publication-archive`) mounted strictly `readOnly: true`
+on every pod volume and container `volumeMount`, backed by the dedicated KMS-encrypted Amazon EFS
+CSI StorageClass `global.trustArchiveStorageClass` (`bgow-efs-encrypted`, `efs.csi.aws.com` with
+`mountOptions: [tls]` and `gidRangeEnd > gidRangeStart` (`10001`..`10100`) — AWS EFS CSI rejects
+`ReadOnlyMany` on dynamic access-point provisioning, AWS EBS `gp3` supports `ReadWriteOnce` only,
+and a Kubernetes Secret hits the 1 MiB etcd ceiling),
 and supplies the archive file paths in `env` alongside `BGOW_TRUST_RUN_ID` and
 `BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256` in the environment Secret. Only cluster DNS egress
 is allowed for this workload.
@@ -284,10 +291,12 @@ Migration path:
 
 1. Install a Gateway API implementation with **Gateway API `>= v1.2` experimental channel CRDs**
    (pinned in `global.ingress.gatewayApi.crdVersion: "v1.2.1"` and `channel: "experimental"`, or
-   **Gateway API `v1.4+`** where `HTTPRouteRule.sessionPersistence` and `BackendTLSPolicy` CRDs
-   are installed) and a `Gateway` with a TLS 1.3-only HTTPS listener: by default
-   `bgow-gateway/bgow-gateway`, section `https`. Standard-channel CRDs prior to `v1.4` reject
-   `HTTPRouteRule.sessionPersistence` and will fail admission on multi-replica sticky routes.
+   **Gateway API `v1.4+`** where `BackendTLSPolicy` graduated to `gateway.networking.k8s.io/v1` in
+   the standard channel while `HTTPRouteRule.sessionPersistence` remains in the **experimental**
+   channel) and a `Gateway` with a TLS 1.3-only HTTPS listener: by default
+   `bgow-gateway/bgow-gateway`, section `https`. Standard-channel CRDs (including `v1.4.0` standard)
+   do **not** install experimental `HTTPRouteRule.sessionPersistence` fields, so any route requiring
+   `sessionPersistence` fails closed unless `channel: "experimental"`.
 2. Point `global.networkPolicy.ingressControllerNamespace` and
    `global.networkPolicy.ingressControllerPodSelector` at the gateway's proxy pods.
    Give those pods egress to the workload namespace on the TCP ports in
@@ -295,9 +304,10 @@ Migration path:
 3. Set `global.ingress.gatewayApi.enabled: true` (with `crdVersion`, `channel`,
    `sessionPersistenceSupported: true`, and `backendMtlsClientCertRef`). The chart then renders
    `gateway.networking.k8s.io/v1` `HTTPRoute` objects (with HSTS, security headers, and
-   `sessionPersistence` where required) and `gateway.networking.k8s.io/v1alpha3`
-   `BackendTLSPolicy` objects for every `backendProtocol: HTTPS` service instead of `Ingress`
-   objects.
+   `sessionPersistence` where required under `channel: experimental`) and `BackendTLSPolicy` objects
+   (`gateway.networking.k8s.io/v1` when `crdVersion >= v1.4.0`, or
+   `gateway.networking.k8s.io/v1alpha3` for `v1.2.x`/`v1.3.x` experimental) for every
+   `backendProtocol: HTTPS` service instead of `Ingress` objects.
 4. For mutual TLS to backends that enforce client authentication — specifically the 5 operator
    portal BFF modules (`OPERATOR_TLS_CLIENT_AUTH=require`) — configure the `Gateway` backend
    client identity via `Gateway.spec.backendTLS.clientCertificateRef` (Gateway API backend mTLS

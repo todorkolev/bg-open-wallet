@@ -408,6 +408,12 @@ spec:
           value: {{ $g.hsm.provider | quote }}
         - name: BGOW_HSM_CLUSTER
           value: {{ $cluster | quote }}
+        {{- if eq $cluster "witness" }}
+        # AWS CloudHSM Client SDK 5 signs Ed25519 via vendor mechanism CKM_CLOUDHSM_EDDSA;
+        # partitioned PKCS#11 v3.0 HSMs use standard CKM_EDDSA.
+        - name: BGOW_HSM_EDDSA_MECHANISM
+          value: {{ ternary "CKM_CLOUDHSM_EDDSA" "CKM_EDDSA" (eq $g.hsm.provider "cloudhsm") | quote }}
+        {{- end }}
         # Read by the OPS-KEYS broker (SoftHsmToken.ModuleSelection): "true" refuses an absent or
         # SoftHSM PKCS#11 library even outside production (defense in depth next to BGOW_ENVIRONMENT).
         - name: BGOW_HSM_FORBID_SOFTHSM

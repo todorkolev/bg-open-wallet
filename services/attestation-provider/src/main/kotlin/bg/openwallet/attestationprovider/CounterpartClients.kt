@@ -93,7 +93,7 @@ internal fun configuredStatusLifecycle(
     val bearerToken = environment["BGOW_ATTEST_STATUS_LIFECYCLE_BEARER_TOKEN"]?.takeIf(String::isNotBlank)
     if (rawUrl == null && bearerToken == null) return UnavailableStatusLifecycle
     val base = requireHttpsUri(rawUrl, "BGOW_ATTEST_STATUS_LIFECYCLE_URL")
-    return HttpStatusLifecycleCounterpart(base, bearerToken, counterpartClient(httpClient))
+    return HttpStatusLifecycleCounterpart(base, bearerToken, counterpartClient(environment, httpClient))
 }
 
 internal fun configuredEpochTerminalizer(
@@ -106,7 +106,7 @@ internal fun configuredEpochTerminalizer(
     if (rawPidUrl == null && rawWalletUrl == null && bearerToken == null) return UnavailableEpochTerminalizer
     val pidUri = requireHttpsUri(rawPidUrl, "BGOW_ATTEST_PID_TERMINALIZATION_URL")
     val walletUri = requireHttpsUri(rawWalletUrl, "BGOW_ATTEST_WALLET_TERMINALIZATION_URL")
-    return HttpEpochTerminalizer(pidUri, walletUri, bearerToken, counterpartClient(httpClient))
+    return HttpEpochTerminalizer(pidUri, walletUri, bearerToken, counterpartClient(environment, httpClient))
 }
 
 private fun requireHttpsUri(raw: String?, envName: String): URI {
@@ -124,12 +124,8 @@ private fun requireHttpsUri(raw: String?, envName: String): URI {
     return uri
 }
 
-private fun counterpartClient(override: HttpClient?): HttpClient {
-    val client = override ?: HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(3))
-        .version(HttpClient.Version.HTTP_1_1)
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .build()
+private fun counterpartClient(environment: Map<String, String>, override: HttpClient?): HttpClient {
+    val client = override ?: internalTlsHttpClientFromEnvironment(environment, connectTimeout = Duration.ofSeconds(3))
     require(client.followRedirects() == HttpClient.Redirect.NEVER) {
         "counterpart HTTP client must not follow redirects"
     }

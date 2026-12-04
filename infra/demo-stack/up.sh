@@ -163,7 +163,7 @@ export BGOW_DEMO_KEYCLOAK_LIBS=$build/keycloak-libs
 (cd "$build" && ./gradlew --no-daemon -I "$stack/build.init.gradle" stageDemoStack stageDemoKeycloak)
 cp entrypoint-jvm.sh pid-entrypoint.sh .runtime/jvm/
 local_cp=$(sed "s|/demo/|$stack/.runtime/jvm/|g" .runtime/jvm/classpath.txt)
-mkdir -p .runtime/{wallet-status,pid-status,rp-projection} .runtime/operator-state/{rp-registrar,provider-registrar,incident,approval}
+mkdir -p .runtime/{wallet-status,pid-status,rp-projection,final-status} .runtime/operator-state/{rp-registrar,provider-registrar,incident,approval}
 mkdir -p .runtime/operator-state/incident/{containment,notifications}
 if [[ ! -s .runtime/material/rp-access.p12 ]]; then
   "${JAVA_HOME:-/usr}/bin/java" -cp "$local_cp" bg.openwallet.demostack.MainKt rp-material .runtime/material
@@ -175,8 +175,11 @@ if [[ ! -d .runtime/wallet-material ]]; then
 fi
 if [[ ! -s .runtime/pid.env ]]; then
   BGOW_PID_DATABASE_PASSWORD=$(sed -n 's/^BGOW_PID_DATABASE_PASSWORD=//p' .runtime/compose.env)
-  BGOW_PID_DATABASE_PASSWORD=$BGOW_PID_DATABASE_PASSWORD "${JAVA_HOME:-/usr}/bin/java" \
-    -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material .runtime/wallet-material > .runtime/pid.env.new
+  BGOW_DEMO_ISSUER_CALLBACK_SECRET=$(sed -n 's/^BGOW_DEMO_ISSUER_CALLBACK_SECRET=//p' .runtime/compose.env)
+  BGOW_PID_DATABASE_PASSWORD=$BGOW_PID_DATABASE_PASSWORD \
+    BGOW_DEMO_ISSUER_CALLBACK_SECRET=$BGOW_DEMO_ISSUER_CALLBACK_SECRET \
+    "${JAVA_HOME:-/usr}/bin/java" \
+    -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material .runtime/wallet-material .runtime/material > .runtime/pid.env.new
   mv -- .runtime/pid.env.new .runtime/pid.env
 fi
 sed -n '/^BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64=/p' .runtime/pid.env > .runtime/pid-migrate.env.new
@@ -184,14 +187,21 @@ test -s .runtime/pid-migrate.env.new
 chmod 0600 .runtime/pid-migrate.env.new
 mv -- .runtime/pid-migrate.env.new .runtime/pid-migrate.env
 sed -n 's/^BGOW_PID_IACA_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-iaca.der
+sed -n 's/^BGOW_PID_DOCUMENT_SIGNER_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-document-signer.der
+sed -n 's/^BGOW_PID_SD_JWT_CA_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt-ca.der
+sed -n 's/^BGOW_PID_SD_JWT_CERTIFICATE_CHAIN_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt.der
 sed -n 's/^BGOW_PID_SD_JWT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt.pub
 sed -n 's/^BGOW_PID_RECEIPT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-receipt.pub
-sed -n '/^BGOW_PLANNED_TEARDOWN=/p' .runtime/pid.env > .runtime/wallet.env
+sed -n '/^BGOW_RUN_START=/p; /^BGOW_PLANNED_TEARDOWN=/p' .runtime/pid.env > .runtime/wallet.env
 test -s .runtime/wallet.env
+test -s .runtime/material/run-horizon.json
 test -s .runtime/material/pid-iaca.der
+test -s .runtime/material/pid-document-signer.der
+test -s .runtime/material/pid-sd-jwt-ca.der
+test -s .runtime/material/pid-sd-jwt.der
 test -s .runtime/material/pid-sd-jwt.pub
 test -s .runtime/material/pid-receipt.pub
-chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub .runtime/material/pid-receipt.pub
+chmod 0644 .runtime/material/run-horizon.json .runtime/material/pid-iaca.der .runtime/material/pid-document-signer.der .runtime/material/pid-sd-jwt-ca.der .runtime/material/pid-sd-jwt.der .runtime/material/pid-sd-jwt.pub .runtime/material/pid-receipt.pub
 
 mkdir -p .runtime/web/packages/testkit
 cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/
@@ -203,11 +213,11 @@ done
 
 # JVM services match the bind mount owner. Nginx receives only supplementary
 # access to its own TLS key, which remains inaccessible to other host users.
-chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12
+chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12 .runtime/tls/wp-internal.key .runtime/tls/pid-internal-client.key .runtime/tls/attest-internal-client.key
 chmod 0640 .runtime/tls/edge.key
 if [[ $(id -u) == 0 ]]; then
-  chown -R "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/{material,wallet-material,wallet-status,pid-status,rp-projection,operator-state}
-  chown "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12
+  chown -R "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/{material,wallet-material,wallet-status,pid-status,rp-projection,final-status,operator-state}
+  chown "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12 .runtime/tls/wp-internal.key .runtime/tls/pid-internal-client.key .runtime/tls/attest-internal-client.key
 fi
 # Setgid checkouts can give the key a different group from the JVM mounts.
 BGOW_EDGE_KEY_GID=$(stat -c '%g' .runtime/tls/edge.key)

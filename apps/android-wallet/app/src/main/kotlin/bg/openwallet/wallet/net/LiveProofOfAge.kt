@@ -311,6 +311,9 @@ internal suspend fun issueLiveProofOfAge(
                 ?: lane.prepareAttestBody(run, nonce, processId, holders)?.let { raw ->
                     padded(raw, 65_536).also { flow.putPayload(PoaLeg.ATTESTATION.requestKey, it) }
                 }
+            // Re-check full WIA/KA leg deadline budget against accepted trusted time and all
+            // expiring dependencies IMMEDIATELY before transmitting after 30-key generation.
+            requireLegBudget(PoaLeg.ATTESTATION)
             flow.attempt(PoaLeg.ATTESTATION)
             val (wia, ka) = try {
                 if (preparedBody != null) {
@@ -360,6 +363,7 @@ internal suspend fun issueLiveProofOfAge(
                 ).toByteArray(Charsets.US_ASCII)
             }
             val headers = authorization.poaRefreshHeaders(currentGrant, wia, pidIssuer, endpoint)
+            requireLegBudget(PoaLeg.REFRESH)
             flow.attempt(PoaLeg.REFRESH)
             val token = try {
                 lane.send(
@@ -412,6 +416,7 @@ internal suspend fun issueLiveProofOfAge(
                     ),
                 )
             }
+            requireLegBudget(PoaLeg.DERIVATION_GRANT)
             flow.attempt(PoaLeg.DERIVATION_GRANT)
             val grant = try {
                 lane.send(
@@ -471,6 +476,7 @@ internal suspend fun issueLiveProofOfAge(
             )
         }
         requireNotExpired(flow.requireInstant(PoaField.PROOF_EXP), cleanupOnFailure = true)
+        requireLegBudget(PoaLeg.BATCH)
         flow.attempt(PoaLeg.BATCH)
         val result = try {
             lane.send(

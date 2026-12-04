@@ -4749,7 +4749,7 @@ private fun r24DerOctetString(bytes: ByteArray): ByteArray = r24DerTag(0x04, byt
 private fun r24DerOid(vararg bytes: Int): ByteArray = r24DerTag(0x06, bytes.map(Int::toByte).toByteArray())
 private fun r24DerCn(cn: String): ByteArray = r24DerSeq(r24DerSet(r24DerSeq(r24DerOid(0x55, 0x04, 0x03), r24DerTag(0x0C, cn.toByteArray(StandardCharsets.UTF_8)))))
 
-private fun r24IssueCertDer(
+internal fun r24IssueCertDer(
     subjectCn: String,
     subjectPublicKey: PublicKey,
     issuerCn: String,
@@ -4758,6 +4758,7 @@ private fun r24IssueCertDer(
     isCa: Boolean,
     dnsSan: String? = null,
     ipSan: ByteArray? = null,
+    uriSan: String? = null,
 ): ByteArray {
     val algId = r24DerSeq(r24DerOid(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02)) // ecdsa-with-SHA256
     val validity = r24DerSeq(
@@ -4772,9 +4773,10 @@ private fun r24IssueCertDer(
             r24DerOctetString(r24DerSeq(r24DerTag(0x01, byteArrayOf(0xFF.toByte())))),
         )
     }
-    if (dnsSan != null || ipSan != null) {
+    if (dnsSan != null || ipSan != null || uriSan != null) {
         val names = mutableListOf<ByteArray>()
         if (dnsSan != null) names += r24DerTag(0x82, dnsSan.toByteArray(StandardCharsets.US_ASCII))
+        if (uriSan != null) names += r24DerTag(0x86, uriSan.toByteArray(StandardCharsets.US_ASCII))
         if (ipSan != null) names += r24DerTag(0x87, ipSan)
         exts += r24DerSeq(r24DerOid(0x55, 0x1D, 0x11), r24DerOctetString(r24DerSeq(*names.toTypedArray())))
     }
@@ -4796,11 +4798,11 @@ private fun r24IssueCertDer(
     return r24DerSeq(tbs, algId, r24DerBitString(sig))
 }
 
-private fun r24ToPem(type: String, der: ByteArray): String =
+internal fun r24ToPem(type: String, der: ByteArray): String =
     "-----BEGIN $type-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)}\n-----END $type-----\n"
 
 private fun testR24InternalMtlsNonceCallback() {
-    // 1. Fail closed when internal TLS is enabled without valid cert/key/CA files.
+    // 1. Fail closed when internal TLS or public H2 TLS is enabled without valid files.
     val missingErr = runCatching {
         internalTlsListenerConfigFromEnvironment(mapOf(ENV_WP_INTERNAL_TLS_ENABLED to "true"))
     }.exceptionOrNull()
@@ -4812,6 +4814,15 @@ private fun testR24InternalMtlsNonceCallback() {
         ))
     }.exceptionOrNull()
     check(conflictErr is IllegalArgumentException) { "Conflicting internal TLS flags must fail closed" }
+    check(runCatching {
+        publicH2ListenerConfigFromEnvironment(mapOf(ENV_WP_PUBLIC_H2_ENABLED to "true"))
+    }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching {
+        publicH2ListenerConfigFromEnvironment(mapOf(
+            ENV_WP_PUBLIC_H2_ENABLED to "false",
+            ENV_WP_PUBLIC_H2_TLS_CERT_FILE to "/tmp/cert.pem",
+        ))
+    }.exceptionOrNull() is IllegalArgumentException)
 
     val dir = Files.createTempDirectory("bgow-wp-r24-mtls-")
     try {
@@ -4822,11 +4833,24 @@ private fun testR24InternalMtlsNonceCallback() {
             "wallet-provider-internal", serverKey.public, "BGOW Internal Test CA", caKey.private, 2,
             isCa = false, dnsSan = "localhost", ipSan = byteArrayOf(127, 0, 0, 1),
         )
-        val clientKey = ecKeyPair()
-        val clientDer = r24IssueCertDer("pid-provider-client", clientKey.public, "BGOW Internal Test CA", caKey.private, 3, isCa = false)
+        val pidClientKey = ecKeyPair()
+        val pidClientDer = r24IssueCertDer(
+            "pid-provider-client", pidClientKey.public, "BGOW Internal Test CA", caKey.private, 3,
+            isCa = false, uriSan = DEFAULT_PID_ISSUER_SVID,
+        )
+        val poaClientKey = ecKeyPair()
+        val poaClientDer = r24IssueCertDer(
+            "attestation-provider-client", poaClientKey.public, "BGOW Internal Test CA", caKey.private, 4,
+            isCa = false, uriSan = DEFAULT_POA_ISSUER_SVID,
+        )
+        val otherClientKey = ecKeyPair()
+        val otherClientDer = r24IssueCertDer(
+            "other-service-client", otherClientKey.public, "BGOW Internal Test CA", caKey.private, 5,
+            isCa = false, uriSan = "spiffe://bg-open-wallet.test/other-service",
+        )
         val rogueCaKey = ecKeyPair()
         val rogueClientKey = ecKeyPair()
-        val rogueClientDer = r24IssueCertDer("rogue-client", rogueClientKey.public, "Rogue CA", rogueCaKey.private, 4, isCa = false)
+        val rogueClientDer = r24IssueCertDer("rogue-client", rogueClientKey.public, "Rogue CA", rogueCaKey.private, 6, isCa = false)
 
         val caFile = dir.resolve("ca.pem").also { Files.writeString(it, r24ToPem("CERTIFICATE", caDer)) }
         val serverCertFile = dir.resolve("server.crt").also { Files.writeString(it, r24ToPem("CERTIFICATE", serverDer)) }
@@ -4879,40 +4903,98 @@ private fun testR24InternalMtlsNonceCallback() {
             }
 
             val now = context.clock.instant()
-            val body = Json.objectOf(
-                "pid_nonce" to Json.quote(SecureValues().challenge256()),
-                "run_id" to Json.quote(context.config.runId),
-                "issued_at" to Json.quote(now.toString()),
-                "expires_at" to Json.quote(now.plusSeconds(300).toString()),
-            ).toByteArray(StandardCharsets.UTF_8)
-            val ts = now.epochSecond.toString()
-            val mac = javax.crypto.Mac.getInstance("HmacSHA256").run {
-                init(javax.crypto.spec.SecretKeySpec(context.config.issuerCallbackSecret, "HmacSHA256"))
-                Encoding.base64Url(doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body))
+            fun nonceRequest(fieldName: String): java.net.http.HttpRequest {
+                val body = Json.objectOf(
+                    fieldName to Json.quote(SecureValues().challenge256()),
+                    "run_id" to Json.quote(context.config.runId),
+                    "issued_at" to Json.quote(now.toString()),
+                    "expires_at" to Json.quote(now.plusSeconds(300).toString()),
+                ).toByteArray(StandardCharsets.UTF_8)
+                val ts = now.epochSecond.toString()
+                val mac = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                    init(javax.crypto.spec.SecretKeySpec(context.config.issuerCallbackSecret, "HmacSHA256"))
+                    Encoding.base64Url(doFinal("$ts.".toByteArray(Charsets.US_ASCII) + body))
+                }
+                return java.net.http.HttpRequest.newBuilder(URI("https://127.0.0.1:${server.port}/internal/v1/issuer-nonces"))
+                    .header("Content-Type", "application/json")
+                    .header("X-BGOW-Issuer-Timestamp", ts)
+                    .header("X-BGOW-Issuer-Signature", mac)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build()
             }
-            val req = java.net.http.HttpRequest.newBuilder(URI("https://127.0.0.1:${server.port}/internal/v1/issuer-nonces"))
-                .header("Content-Type", "application/json")
-                .header("X-BGOW-Issuer-Timestamp", ts)
-                .header("X-BGOW-Issuer-Signature", mac)
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body))
-                .build()
+
+            val pidReq = nonceRequest("pid_nonce")
+            val poaReq = nonceRequest("poa_nonce")
 
             // A. Client WITHOUT client cert is rejected at TLS 1.3 handshake!
             val noCertErr = runCatching {
-                buildClient(null, null).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+                buildClient(null, null).send(pidReq, java.net.http.HttpResponse.BodyHandlers.ofString())
             }.exceptionOrNull()
             check(noCertErr != null) { "Missing client certificate must be rejected by mTLS listener" }
 
             // B. Client with UNTRUSTED client cert is rejected at TLS 1.3 handshake!
             val rogueErr = runCatching {
-                buildClient(rogueClientDer, rogueClientKey.private).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+                buildClient(rogueClientDer, rogueClientKey.private).send(pidReq, java.net.http.HttpResponse.BodyHandlers.ofString())
             }.exceptionOrNull()
             check(rogueErr != null) { "Untrusted client certificate must be rejected by mTLS listener" }
 
-            // C. Client with TRUSTED client cert succeeds over TLS 1.3 mTLS!
-            val okResp = buildClient(clientDer, clientKey.private).send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
-            check(okResp.statusCode() == 200) { "Trusted mTLS client must succeed, got ${okResp.statusCode()} ${okResp.body()}" }
-            println("PROOF R24-CZ#2 wp_internal_tls13_mtls_listener=verified no_cert=rejected rogue_cert=rejected trusted_client=200")
+            // C. Matching mTLS peer SVIDs succeed over TLS 1.3 mTLS!
+            val pidClient = buildClient(pidClientDer, pidClientKey.private)
+            val poaClient = buildClient(poaClientDer, poaClientKey.private)
+            val otherClient = buildClient(otherClientDer, otherClientKey.private)
+
+            val pidOk = pidClient.send(pidReq, java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(pidOk.statusCode() == 200) { "PID mTLS peer registering pid_nonce must succeed, got ${pidOk.statusCode()} ${pidOk.body()}" }
+            val poaOk = poaClient.send(poaReq, java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(poaOk.statusCode() == 200) { "PoA mTLS peer registering poa_nonce must succeed, got ${poaOk.statusCode()} ${poaOk.body()}" }
+
+            // D. Zone 2 #8: Cross-issuer and unauthorized peer attempts MUST fail closed with 403!
+            val pidCross = pidClient.send(nonceRequest("poa_nonce"), java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(pidCross.statusCode() == 403 && "WUA_ISSUER_PEER_FORBIDDEN" in pidCross.body()) {
+                "PID peer registering poa_nonce must fail closed with 403, got ${pidCross.statusCode()} ${pidCross.body()}"
+            }
+            val poaCross = poaClient.send(nonceRequest("pid_nonce"), java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(poaCross.statusCode() == 403 && "WUA_ISSUER_PEER_FORBIDDEN" in poaCross.body()) {
+                "PoA peer registering pid_nonce must fail closed with 403, got ${poaCross.statusCode()} ${poaCross.body()}"
+            }
+            val otherRejected = otherClient.send(nonceRequest("pid_nonce"), java.net.http.HttpResponse.BodyHandlers.ofString())
+            check(otherRejected.statusCode() == 403 && "WUA_ISSUER_PEER_FORBIDDEN" in otherRejected.body()) {
+                "Unknown mTLS peer SVID must fail closed with 403, got ${otherRejected.statusCode()} ${otherRejected.body()}"
+            }
+
+            // E. Zone 2 #7: When internalMtlsEnabled = true & publicAttestationH2Enabled = true,
+            //    the cleartext CIO listener MUST NOT expose internal routes or HTTP/1.1 cover route!
+            val gatedServer = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
+                walletProviderApi(
+                    context.service,
+                    internalMtlsEnabled = true,
+                    publicAttestationH2Enabled = true,
+                )
+            }
+            gatedServer.start(wait = false)
+            try {
+                val gatedPort = runBlocking { gatedServer.engine.resolvedConnectors().single().port }
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { cleartext ->
+                    for (path in listOf(
+                        "/internal/v1/issuer-nonces",
+                        "/internal/v1/wia-ka-cleanups",
+                        "/internal/v1/poa/epoch-terminalization",
+                        "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
+                    )) {
+                        val resp = cleartext.send(
+                            HttpRequest.newBuilder(URI("http://127.0.0.1:$gatedPort$path"))
+                                .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                            HttpResponse.BodyHandlers.ofString(),
+                        )
+                        check(resp.statusCode() == 404) {
+                            "cleartext listener must reject $path when TLS listeners are enabled, got ${resp.statusCode()}"
+                        }
+                    }
+                }
+            } finally {
+                gatedServer.stop(50, 200)
+            }
+            println("PROOF R24-CZ#2+ZONE2-#7/#8 wp_mtls_peer_binding=verified cross_issuer=403 cleartext_internal_disabled=404")
         }
     } finally {
         dir.toFile().deleteRecursively()

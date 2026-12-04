@@ -80,7 +80,32 @@ internal fun testProductionCompositionStartup() {
     )
     val callbackSecret = ByteArray(32) { (it + 7).toByte() }
     val recordedNonces = java.util.concurrent.CopyOnWriteArrayList<String>()
-    val wpCallbackServer = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+    val tlsDir = scratch.resolve("internal-tls").also(Files::createDirectories)
+    val certNow = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val caKey = ecKey()
+    val caCert = issueInternalTestCert(certNow, "CN=BGOW Prod Comp CA", caKey.public, "CN=BGOW Prod Comp CA", caKey.private, java.math.BigInteger.ONE, isCa = true)
+    val serverKey = ecKey()
+    val serverCert = issueInternalTestCert(certNow, "CN=wallet-provider-internal", serverKey.public, "CN=BGOW Prod Comp CA", caKey.private, java.math.BigInteger.TWO, isCa = false, loopbackSan = true)
+    val clientKey = ecKey()
+    val clientCert = issueInternalTestCert(
+        certNow, "CN=svc-pid-client", clientKey.public, "CN=BGOW Prod Comp CA", caKey.private, java.math.BigInteger.valueOf(3),
+        isCa = false, spiffeUri = "spiffe://bg-open-wallet.test/pid-provider",
+    )
+    val caFile = tlsDir.resolve("ca.pem").also { Files.writeString(it, pemEncode("CERTIFICATE", caCert.encoded)) }
+    val serverCertFile = tlsDir.resolve("server.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", serverCert.encoded)) }
+    val serverKeyFile = tlsDir.resolve("server.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", serverKey.private.encoded)) }
+    val clientCertFile = tlsDir.resolve("client.crt").also { Files.writeString(it, pemEncode("CERTIFICATE", clientCert.encoded)) }
+    val clientKeyFile = tlsDir.resolve("client.key").also { Files.writeString(it, pemEncode("PRIVATE KEY", clientKey.private.encoded)) }
+    val serverSsl = bg.openwallet.walletprovider.loadServerMtlsSslContext(serverCertFile, serverKeyFile, caFile)
+    val wpCallbackServer = com.sun.net.httpserver.HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        httpsConfigurator = object : com.sun.net.httpserver.HttpsConfigurator(serverSsl) {
+            override fun configure(params: com.sun.net.httpserver.HttpsParameters) {
+                params.setSSLParameters(serverSsl.defaultSSLParameters.apply {
+                    protocols = arrayOf("TLSv1.3")
+                    needClientAuth = true
+                })
+            }
+        }
         createContext("/internal/v1/issuer-nonces") { exchange ->
             exchange.use {
                 val body = exchange.requestBody.readAllBytes()
@@ -107,8 +132,12 @@ internal fun testProductionCompositionStartup() {
     }
     val environment = productionEnvironment(
         database, scratch,
-        wpInternalBaseUrl = "http://127.0.0.1:${wpCallbackServer.address.port}",
+        wpInternalBaseUrl = "https://127.0.0.1:${wpCallbackServer.address.port}",
         wpCallbackSecret = callbackSecret,
+    ) + mapOf(
+        ENV_INTERNAL_TLS_CA_FILE to caFile.toString(),
+        ENV_INTERNAL_TLS_CERT_FILE to clientCertFile.toString(),
+        ENV_INTERNAL_TLS_KEY_FILE to clientKeyFile.toString(),
     )
     fun start(log: Path, env: Map<String, String>) = ProcessBuilder(command).redirectErrorStream(true)
         .redirectOutput(log.toFile()).also { builder -> builder.environment().apply { clear(); putAll(env) } }.start()
@@ -121,6 +150,19 @@ internal fun testProductionCompositionStartup() {
         }
     } finally {
         if (missingCallback.isAlive) missingCallback.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
+    }
+    val cleartextCallbackLog = scratch.resolve("cleartext-wp-callback.log")
+    val cleartextCallback = start(
+        cleartextCallbackLog,
+        environment + ("BGOW_WP_INTERNAL_BASE_URL" to "http://127.0.0.1:${wpCallbackServer.address.port}"),
+    )
+    try {
+        check(cleartextCallback.waitFor(30, TimeUnit.SECONDS) && cleartextCallback.exitValue() != 0 && !portAccepts(servicePort))
+        check("HTTPS" in Files.readString(cleartextCallbackLog)) {
+            "production entrypoint must reject cleartext http:// BGOW_WP_INTERNAL_BASE_URL: ${Files.readString(cleartextCallbackLog)}"
+        }
+    } finally {
+        if (cleartextCallback.isAlive) cleartextCallback.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
     }
     val invalidLog = scratch.resolve("invalid-teardown.log")
     val invalid = start(invalidLog, environment + ("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT" to

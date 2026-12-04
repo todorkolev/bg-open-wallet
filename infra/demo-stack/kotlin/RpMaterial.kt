@@ -26,8 +26,9 @@ internal const val rpProjectionKey = "rp-projection-signer"
 internal val rpProfiles = AccessSelection.entries.map(AccessSelection::profileId)
 
 internal fun rpMaterial(out: Path) {
-    val runStart = now
-    val runEnd = runStart.plusSeconds(2 * 86_400L)
+    val horizon = ensureDemoRunHorizon(out, run)
+    val runStart = horizon.runStart
+    val runEnd = horizon.plannedTeardown
     var verifierStore: KeyStore? = null
     for (selection in AccessSelection.entries) {
         val profile = CanonicalRpProfile.load(selection.profileId)

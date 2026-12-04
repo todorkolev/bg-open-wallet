@@ -417,10 +417,16 @@ class StatusHttpHandler(
         return Mono.fromCallable {
             val now = clock.instant()
             if (isFinalTrustCommitted(now)) {
-                val tombstone = if (walletStatusLists != null) walletStatusLists.loadFinalTombstone(type, uri)
+                val expectedDigest = verifiedFinalStatusDigests?.singleOrNull { it.listUri == uri }?.compactJwtSha256
+                val tombstone = runCatching {
+                    if (walletStatusLists != null) walletStatusLists.loadFinalTombstone(type, uri)
                     else finalReader?.statusObject(uri)
-                if (tombstone == null) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+                }.getOrElse { throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE, it) }
+                    ?: throw StatusRefusal(if (expectedDigest != null) RefusalCode.SNAPSHOT_INCOMPLETE else RefusalCode.TEARDOWN_SEALED)
                 val bytes = tombstone.bytes()
+                if (expectedDigest != null && sha256Hex(bytes) != expectedDigest) {
+                    throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                }
                 val maxAge = remainingCacheSeconds(bytes, clock.instant(), isFinal = true)
                 return@fromCallable bytes to maxAge
             }

@@ -2,6 +2,7 @@ package bg.openwallet.walletprovider
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsExchange
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
 import java.net.InetSocketAddress
@@ -17,6 +18,7 @@ import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import java.util.concurrent.Executors
+import javax.naming.ldap.LdapName
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -116,6 +118,44 @@ internal fun parsePkcs8PemPrivateKey(pem: String): PrivateKey {
     throw IllegalArgumentException("$ENV_WP_INTERNAL_TLS_KEY_FILE does not hold a supported EC, RSA, or Ed25519 PKCS#8 private key")
 }
 
+internal fun extractVerifiedPeerIdentity(certificate: X509Certificate): String {
+    val sans = certificate.subjectAlternativeNames.orEmpty()
+    val spiffeUris = sans.mapNotNull { entry ->
+        if (entry.size >= 2 && entry[0] == 6) (entry[1] as? String)?.takeIf { it.startsWith("spiffe://") } else null
+    }
+    if (spiffeUris.size > 1) throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+    if (spiffeUris.size == 1) return spiffeUris.single()
+
+    val uriSans = sans.mapNotNull { entry ->
+        if (entry.size >= 2 && entry[0] == 6) (entry[1] as? String)?.takeIf(String::isNotBlank) else null
+    }
+    if (uriSans.size > 1) throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+    if (uriSans.size == 1) return uriSans.single()
+
+    val dnsSans = sans.mapNotNull { entry ->
+        if (entry.size >= 2 && entry[0] == 2) (entry[1] as? String)?.takeIf(String::isNotBlank) else null
+    }
+    if (dnsSans.size > 1) throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+    if (dnsSans.size == 1) return dnsSans.single()
+
+    val cns = runCatching { LdapName(certificate.subjectX500Principal.name).rdns }.getOrNull().orEmpty()
+        .flatMap { rdn ->
+            val values = rdn.toAttributes().get("CN")?.all ?: return@flatMap emptyList()
+            buildList { while (values.hasMore()) add(values.next()?.toString()?.trim()) }
+        }
+        .filterNotNull()
+        .filter(String::isNotEmpty)
+    if (cns.size == 1) return cns.single()
+    throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+}
+
+private fun verifiedPeerIdentity(exchange: HttpExchange): String {
+    val https = exchange as? HttpsExchange ?: throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+    val leaf = runCatching { https.sslSession.peerCertificates.firstOrNull() as? X509Certificate }.getOrNull()
+        ?: throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+    return extractVerifiedPeerIdentity(leaf)
+}
+
 /**
  * Dedicated internal TLS 1.3 + mutual-TLS listener serving issuer-nonce handoff, WIA/KA cleanup,
  * and PoA epoch terminalization callbacks for `SVC-PID` and `SVC-ATTEST`.
@@ -196,13 +236,16 @@ class WalletProviderInternalTlsServer private constructor(
                     return
                 }
                 try {
+                    val peerIdentity = verifiedPeerIdentity(exchange)
                     val timestamp = exchange.requestHeaders["X-BGOW-Issuer-Timestamp"]?.singleOrNull()
                         ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
                     val signature = exchange.requestHeaders["X-BGOW-Issuer-Signature"]?.singleOrNull()?.let(Encoding::decodeBase64Url)
                         ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
                     val body = readBounded(exchange, MAX_INTERNAL_BODY_BYTES)
                         ?: throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
-                    val (receiptId, expiresAt) = service.handleIssuerNonceCallback(body, timestamp, signature)
+                    val (receiptId, expiresAt) = service.handleIssuerNonceCallback(
+                        body, timestamp, signature, authenticatedPeerIdentity = peerIdentity,
+                    )
                     val payload = Json.objectOf(
                         "expires_at" to Json.quote(expiresAt.toString()),
                         "receipt_id" to Json.quote(receiptId),
@@ -239,6 +282,7 @@ class WalletProviderInternalTlsServer private constructor(
                     return
                 }
                 try {
+                    service.requirePidIssuerPeer(verifiedPeerIdentity(exchange))
                     fun header(name: String): String =
                         exchange.requestHeaders[name]?.singleOrNull()
                             ?: throw WalletProviderException("WUA_BINDING_FAILED")
@@ -282,6 +326,7 @@ class WalletProviderInternalTlsServer private constructor(
                     return
                 }
                 try {
+                    service.requirePoaIssuerPeer(verifiedPeerIdentity(exchange))
                     val auth = exchange.requestHeaders["Authorization"]?.singleOrNull()
                         ?: throw WalletProviderException("WUA_BINDING_FAILED")
                     service.requireTerminalizationBearer(auth)
@@ -326,12 +371,13 @@ class WalletProviderInternalTlsServer private constructor(
                 "WUA_ATTESTATION_EXPIRED"
             "WUA_ATTESTATION_REPLAY", "WUA_NONCE_REPLAY", "WUA_ISSUER_NONCE_REPLAY" ->
                 "WUA_ATTESTATION_REPLAY"
-            "WUA_REQUEST_INVALID", "WUA_ISSUER_NONCE_INVALID" -> error.code
+            "WUA_REQUEST_INVALID", "WUA_ISSUER_NONCE_INVALID", "WUA_ISSUER_PEER_FORBIDDEN" -> error.code
             else -> "WUA_BINDING_FAILED"
         }
 
         private fun errorStatus(error: WalletProviderException): Int = when (errorCode(error)) {
             "WUA_BINDING_FAILED" -> 401
+            "WUA_ISSUER_PEER_FORBIDDEN" -> 403
             "WUA_ATTESTATION_REPLAY" -> 409
             else -> 400
         }

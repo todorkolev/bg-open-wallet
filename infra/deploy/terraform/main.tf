@@ -39,6 +39,7 @@ module "kubernetes" {
   vpc_cni_addon_version    = var.vpc_cni_addon_version
 
   ebs_csi_addon_version            = var.ebs_csi_addon_version
+  efs_csi_addon_version            = var.efs_csi_addon_version
   pod_identity_agent_addon_version = var.pod_identity_agent_addon_version
 
   platform_network_policies_installed = var.platform_network_policies_installed

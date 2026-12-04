@@ -26,28 +26,11 @@ internal fun operatorReads() {
         }
     }
     if (module == OperatorModule.RP) {
-        val rpCurrentRoute = "/rp-registry/$run/current.jws"
-        val rpGenesisRoute = "/rp-registry/$run/genesis.jws"
+        val rpPrefix = "/rp-registry/$run"
+        val rpProfileId = rpProfiles.first()
         workload.createContext("/rp-registry/") { exchange ->
-            val reqPath = exchange.requestURI.rawPath
-            if ((exchange.requestMethod != "GET" && exchange.requestMethod != "HEAD") ||
-                exchange.requestURI.rawQuery != null
-            ) {
-                exchange.respond(mapOf("reason" to "ROUTE_REFUSED"), 405)
-                return@createContext
-            }
-            val body = when (reqPath) {
-                rpGenesisRoute -> if (Files.isRegularFile(rpProjectionGenesisPath)) Files.readString(rpProjectionGenesisPath) else null
-                rpCurrentRoute -> if (Files.isRegularFile(rpProjectionPath)) {
-                    json.readTree(Files.readAllBytes(rpProjectionPath)).lastOrNull()?.asString()
-                } else null
-                else -> null
-            }
-            if (body == null) {
-                exchange.respond(mapOf("reason" to "ROUTE_REFUSED"), 404)
-            } else {
-                exchange.send(body, 200, "application/vnd.bg-open-wallet.signed-chain-object.v1+jws")
-            }
+            val chain = readPersistedRpChain()
+            exchange.serveSignedChain("PROJECTION_RP_REGISTRY", rpProfileId, run, rpPrefix, chain)
         }
     }
     workload.createContext("/") { exchange ->
@@ -83,6 +66,15 @@ internal fun operatorReads() {
         }, 1, 1, TimeUnit.MINUTES)
     } else null
     awaitShutdown { workload.stop(0); refresh?.shutdownNow(); authority.close() }
+}
+
+private fun readPersistedRpChain(
+    chainPath: Path = rpProjectionPath,
+    genesisPath: Path = rpProjectionGenesisPath,
+): List<String> = when {
+    Files.isRegularFile(chainPath) -> json.readTree(Files.readAllBytes(chainPath)).toList().map { it.asString().trim() }
+    Files.isRegularFile(genesisPath) -> listOf(Files.readString(genesisPath).trim())
+    else -> emptyList()
 }
 
 private fun HttpExchange.respond(body: Any, status: Int = 200) = send(json.writeValueAsString(body), status)

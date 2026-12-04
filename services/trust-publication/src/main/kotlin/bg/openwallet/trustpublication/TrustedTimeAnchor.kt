@@ -17,6 +17,8 @@ class TrustedTimeAnchorService(
 ) {
     private val engine = ChainEngine(profile, profile.trustedTime, context, listOf(signer), persistence, clock)
     private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock, engine)
+    private val consumerBrokers = LinkedHashMap<Any, ProjectionSigner>()
+    private val consumerAcknowledged = LinkedHashMap<Any, String>()
     @Volatile private var finalProjection: TrustProjectionService? = null
     @Volatile private var acknowledgedDigest: String? = null
 
@@ -37,6 +39,13 @@ class TrustedTimeAnchorService(
     internal fun bindFinalProjection(projections: TrustProjectionService) {
         check(finalProjection?.let { it === projections } != false)
         finalProjection = projections
+    }
+
+    /** Registers a sibling broker signer (such as the trust projection broker) to receive committed time anchors. */
+    @Synchronized internal fun registerTimeConsumer(consumer: ProjectionSigner) {
+        val id = consumer.brokerIdentity
+        if (id == signer.brokerIdentity) return
+        consumerBrokers.putIfAbsent(id, consumer)
     }
 
     /** Allows the final-set publisher to read back exact prepared bytes by content digest. */
@@ -76,15 +85,11 @@ class TrustedTimeAnchorService(
             if (!due) throw failure
             false
         }
-        if (!due) return reconciled
-        val committed = try {
-            engine.append(now, null, signer)
-        } catch (failure: Exception) {
-            if (!isBrokerTimeSeedMissing(failure)) throw failure
-            resubmitCurrentHeadToBroker()
-            engine.append(now, null, signer)
+        if (!due) {
+            reconcileConsumersBestEffort()
+            return reconciled
         }
-        deliverToBroker(committed)
+        appendAndDeliver(now)
         return true
     }
 
@@ -108,10 +113,125 @@ class TrustedTimeAnchorService(
         markAcknowledged(sha256Hex(compact))
     }
 
+    /**
+     * Re-seeds a consumer broker (such as the trust projection broker after a restart) with the
+     * current durable time anchor chain, minting a strictly newer anchor if the broker already
+     * persisted the current head and requires a strictly newer sequence.
+     */
+    @Synchronized internal fun reseedConsumerBroker(consumer: ProjectionSigner) {
+        registerTimeConsumer(consumer)
+        if (consumer.brokerIdentity == signer.brokerIdentity) {
+            resubmitCurrentHeadToBroker()
+            return
+        }
+        val heads = engine.all()
+        if (heads.isEmpty()) return
+        val id = consumer.brokerIdentity
+        val lastDigest = sha256Hex(heads.last().compact.bytes())
+        val lastAck = consumerAcknowledged[id]
+        val startIdx = if (lastAck != null) {
+            val idx = heads.indexOfFirst { sha256Hex(it.compact.bytes()) == lastAck }
+            if (idx in 0 until heads.lastIndex) idx + 1 else heads.lastIndex
+        } else {
+            heads.lastIndex
+        }
+        val primaryAttempt = runCatching {
+            sendChainSlice(consumer, heads, startIdx)
+            consumerAcknowledged[id] = lastDigest
+        }
+        if (primaryAttempt.isSuccess) return
+        val primaryFailure = primaryAttempt.exceptionOrNull()!!
+        for (candidateStart in listOf(1, 0).filter { it < startIdx }) {
+            if (runCatching {
+                    sendChainSlice(consumer, heads, candidateStart)
+                    consumerAcknowledged[id] = lastDigest
+                }.isSuccess) {
+                return
+            }
+        }
+        val now = operationSeal.ordinarySigningSecond() ?: throw primaryFailure
+        val fresh = appendAndDeliver(now)
+        val freshDigest = sha256Hex(fresh.compact.bytes())
+        if (consumerAcknowledged[id] != freshDigest) {
+            consumer.onCommittedTimeAnchor(fresh.compact.bytes().toString(Charsets.US_ASCII))
+            consumerAcknowledged[id] = freshDigest
+        }
+    }
+
+    @Synchronized internal fun deliverPreparedFinalTo(consumer: ProjectionSigner, preparedFinal: ProjectionHead) {
+        registerTimeConsumer(consumer)
+        val finalCompact = preparedFinal.compact.bytes().toString(Charsets.US_ASCII)
+        if (runCatching { consumer.onCommittedTimeAnchor(finalCompact) }.isSuccess) return
+        val heads = engine.all()
+        val id = consumer.brokerIdentity
+        val startIdx = consumerAcknowledged[id]?.let { ack ->
+            val idx = heads.indexOfFirst { sha256Hex(it.compact.bytes()) == ack }
+            if (idx in 0 until heads.size) idx + 1 else 1
+        } ?: 1
+        for (candidateStart in listOf(startIdx, 1, 0).distinct().filter { it in 0..heads.size }) {
+            val links = heads.subList(candidateStart, heads.size).map { it.compact.bytes().toString(Charsets.US_ASCII) } + finalCompact
+            if (runCatching {
+                    if (links.size == 1) consumer.onCommittedTimeAnchor(links.single())
+                    else consumer.onCommittedTimeChain(links)
+                }.isSuccess) {
+                return
+            }
+        }
+    }
+
+    private fun appendAndDeliver(now: Instant): ProjectionHead {
+        val committed = try {
+            engine.append(now, null, signer)
+        } catch (failure: Exception) {
+            if (!isBrokerTimeSeedMissing(failure)) throw failure
+            resubmitCurrentHeadToBroker()
+            engine.append(now, null, signer)
+        }
+        deliverToBroker(committed)
+        return committed
+    }
+
     private fun deliverToBroker(committed: ProjectionHead) {
         val compact = committed.compact.bytes()
         signer.onCommittedTimeAnchor(compact.toString(Charsets.US_ASCII))
         markAcknowledged(sha256Hex(compact))
+        reconcileConsumersBestEffort()
+    }
+
+    private fun reconcileConsumersBestEffort() {
+        if (consumerBrokers.isEmpty()) return
+        val heads = engine.all()
+        if (heads.isEmpty()) return
+        val lastDigest = sha256Hex(heads.last().compact.bytes())
+        for ((id, consumer) in consumerBrokers) {
+            if (consumerAcknowledged[id] == lastDigest) continue
+            val lastAck = consumerAcknowledged[id]
+            val startIdx = if (lastAck != null) {
+                val idx = heads.indexOfFirst { sha256Hex(it.compact.bytes()) == lastAck }
+                if (idx in 0 until heads.lastIndex) idx + 1 else heads.lastIndex
+            } else {
+                heads.lastIndex
+            }
+            if (runCatching {
+                    sendChainSlice(consumer, heads, startIdx)
+                    consumerAcknowledged[id] = lastDigest
+                }.isSuccess) {
+                continue
+            }
+            for (candidateStart in listOf(1, 0).filter { it < startIdx }) {
+                if (runCatching {
+                        sendChainSlice(consumer, heads, candidateStart)
+                        consumerAcknowledged[id] = lastDigest
+                    }.isSuccess) {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun sendChainSlice(consumer: ProjectionSigner, heads: List<ProjectionHead>, startIndex: Int) {
+        val links = heads.subList(startIndex, heads.size).map { it.compact.bytes().toString(Charsets.US_ASCII) }
+        if (links.size == 1) consumer.onCommittedTimeAnchor(links.single()) else consumer.onCommittedTimeChain(links)
     }
 
     private fun reconcileBrokerHead(): Boolean {

@@ -6,6 +6,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.net.Socket
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.nio.channels.FileChannel
@@ -14,7 +15,11 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.KeyStore
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
@@ -23,7 +28,9 @@ import java.util.concurrent.locks.ReentrantLock
 import java.time.Clock
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509ExtendedKeyManager
 import kotlin.concurrent.withLock
 
 enum class TrustRuntimeMode { ACTIVE, ARCHIVE }
@@ -175,7 +182,7 @@ object ProductionTrustRuntime {
         } ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         val nextPublic = verifiedSignerPublic(profile.projection.logicalKeyId, nextRow.text("key_version_id"), decisionHistory, verifier)
 
-        val (brokerTls, svid) = loadWorkloadMtls(
+        val workloadMtls = ReloadingWorkloadMtls(
             keystorePath = Path.of(configured("WORKLOAD_TLS_KEYSTORE")),
             passwordPath = environment["BGOW_TRUST_WORKLOAD_TLS_PASSWORD_FILE"]?.takeIf(String::isNotBlank)?.let(Path::of),
             trustRootDerPath = Path.of(configured("WORKLOAD_TRUST_ROOT_DER")),
@@ -185,19 +192,19 @@ object ProductionTrustRuntime {
         val brokerServerSpiffeId = environment["BGOW_TRUST_BROKER_SERVER_SPIFFE_ID"]?.takeIf(String::isNotBlank)
             ?: "spiffe://$spiffeTrustDomain/ops-keys"
         val trustBroker = RemoteKeyBrokerClient(
-            brokerTls,
+            workloadMtls.sslContext,
             parseHostPort(configured("BROKER_TRUST_ADDRESS"), "BGOW_TRUST_BROKER_TRUST_ADDRESS"),
             brokerServerSpiffeId,
         )
         val timeBroker = RemoteKeyBrokerClient(
-            brokerTls,
+            workloadMtls.sslContext,
             parseHostPort(configured("BROKER_TIME_ADDRESS"), "BGOW_TRUST_BROKER_TIME_ADDRESS"),
             brokerServerSpiffeId,
         )
 
         val currentSigner = OpsKeysProjectionSigner(
             broker = trustBroker,
-            svid = svid,
+            svidProvider = workloadMtls::currentSvid,
             logicalKeyId = profile.projection.logicalKeyId,
             purpose = profile.keyPurposes.getValue(profile.projection.logicalKeyId),
             domain = "trust",
@@ -206,7 +213,7 @@ object ProductionTrustRuntime {
         )
         val successorSigner = OpsKeysProjectionSigner(
             broker = trustBroker,
-            svid = svid,
+            svidProvider = workloadMtls::currentSvid,
             logicalKeyId = profile.projection.logicalKeyId,
             purpose = profile.keyPurposes.getValue(profile.projection.logicalKeyId),
             domain = "trust",
@@ -215,7 +222,7 @@ object ProductionTrustRuntime {
         )
         val timeSigner = OpsKeysProjectionSigner(
             broker = timeBroker,
-            svid = svid,
+            svidProvider = workloadMtls::currentSvid,
             logicalKeyId = profile.trustedTime.logicalKeyId,
             purpose = profile.keyPurposes.getValue(profile.trustedTime.logicalKeyId),
             domain = "trusted-time",
@@ -248,38 +255,6 @@ object ProductionTrustRuntime {
         val spki = verifier.verifyJwk(row["public_jwk"] as ObjectNode)
         require(sha256Hex(spki) == row.text("spki_sha256"))
         return versionId to spki
-    }
-
-    private fun loadWorkloadMtls(
-        keystorePath: Path,
-        passwordPath: Path?,
-        trustRootDerPath: Path,
-    ): Pair<SSLContext, WorkloadSvid> {
-        val password = passwordPath?.let { path ->
-            readExact(path, 1_024).toString(Charsets.UTF_8).trimEnd('\r', '\n').toCharArray()
-        } ?: charArrayOf()
-        val keystoreBytes = readExact(keystorePath, 65_536)
-        val keyStore = KeyStore.getInstance("PKCS12").apply {
-            keystoreBytes.inputStream().use { load(it, password) }
-        }
-        val alias = keyStore.aliases().asSequence().firstOrNull { keyStore.isKeyEntry(it) }
-            ?: throw IllegalArgumentException("workload TLS keystore has no key entry: $keystorePath")
-        val chain = keyStore.getCertificateChain(alias)
-            ?.map { (it as? X509Certificate)?.encoded ?: throw IllegalArgumentException("non-X509 workload certificate") }
-            ?.takeIf { it.isNotEmpty() }
-            ?: throw IllegalArgumentException("workload TLS keystore missing certificate chain: $keystorePath")
-        val trustRootBytes = readExact(trustRootDerPath, 65_536)
-        val trustRoot = trustRootBytes.inputStream().use {
-            CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
-        }
-        val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null, null)
-            setCertificateEntry("spiffe-root", trustRoot)
-        }
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
-        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustStore) }
-        val ssl = SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, tmf.trustManagers, null) }
-        return ssl to WorkloadSvid(chain)
     }
 
     private fun parseHostPort(raw: String, label: String): InetSocketAddress {
@@ -333,12 +308,161 @@ object ProductionTrustRuntime {
         return snapshot to state
     }
 
-    private fun readExact(path: Path, limit: Int): ByteArray {
-        val resolved = resolveContainedRegularFile(path, allowContainedSymlink = true)
-            ?: throw IllegalArgumentException("file absent: $path")
-        return Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
-            stream.readNBytes(limit + 1).also { require(it.size in 1..limit) }
+    private fun readExact(path: Path, limit: Int): ByteArray = readBoundedRegularFile(path, limit)
+}
+
+private fun readBoundedRegularFile(path: Path, limit: Int): ByteArray {
+    val resolved = resolveContainedRegularFile(path, allowContainedSymlink = true)
+        ?: throw IllegalArgumentException("file absent: $path")
+    return Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
+        stream.readNBytes(limit + 1).also { require(it.size in 1..limit) }
+    }
+}
+
+private data class FileStamp(
+    val resolvedPath: Path,
+    val fileKey: Any?,
+    val lastModifiedTime: FileTime,
+    val size: Long,
+) {
+    companion object {
+        fun inspect(path: Path): FileStamp {
+            val resolved = resolveContainedRegularFile(path, allowContainedSymlink = true)
+                ?: throw IllegalArgumentException("file absent: $path")
+            val attrs = Files.readAttributes(resolved, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            require(attrs.isRegularFile) { "not a regular file: $path" }
+            return FileStamp(resolved, attrs.fileKey(), attrs.lastModifiedTime(), attrs.size())
         }
+    }
+}
+
+private data class LoadedWorkloadCredential(
+    val keystoreStamp: FileStamp,
+    val passwordStamp: FileStamp?,
+    val keystoreSha256: String,
+    val keyManager: X509ExtendedKeyManager,
+    val svid: WorkloadSvid,
+)
+
+/**
+ * Reloading TLS 1.3 mTLS credential provider for broker access across multi-day runs.
+ * Watches the PKCS#12 workload SVID keystore (and optional password file) for on-disk rotation
+ * (including Kubernetes atomic symlink flips), transparently updating both the TLS client
+ * [X509ExtendedKeyManager] and [currentSvid] and invalidating cached TLS client sessions so
+ * subsequent broker handshakes immediately present the rotated SVID.
+ */
+internal class ReloadingWorkloadMtls(
+    private val keystorePath: Path,
+    private val passwordPath: Path?,
+    trustRootDerPath: Path,
+) {
+    private val lock = ReentrantLock()
+    @Volatile private var cached: LoadedWorkloadCredential = loadCredential(null)
+
+    private val keyManager = object : X509ExtendedKeyManager() {
+        override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
+            currentCredential().keyManager.getClientAliases(keyType, issuers)
+
+        override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? =
+            currentCredential().keyManager.chooseClientAlias(keyType, issuers, socket)
+
+        override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?): String? =
+            currentCredential().keyManager.chooseEngineClientAlias(keyType, issuers, engine)
+
+        override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
+            currentCredential().keyManager.getServerAliases(keyType, issuers)
+
+        override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
+            currentCredential().keyManager.chooseServerAlias(keyType, issuers, socket)
+
+        override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?): String? =
+            currentCredential().keyManager.chooseEngineServerAlias(keyType, issuers, engine)
+
+        override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
+            currentCredential().keyManager.getCertificateChain(alias)
+
+        override fun getPrivateKey(alias: String?): PrivateKey? =
+            currentCredential().keyManager.getPrivateKey(alias)
+    }
+
+    val sslContext: SSLContext = run {
+        val trustRootBytes = readBoundedRegularFile(trustRootDerPath, 65_536)
+        val trustRoot = trustRootBytes.inputStream().use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+        }
+        val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setCertificateEntry("spiffe-root", trustRoot)
+        }
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trustStore) }
+        SSLContext.getInstance("TLSv1.3").apply { init(arrayOf(keyManager), tmf.trustManagers, null) }
+    }
+
+    fun currentSvid(): WorkloadSvid = currentCredential().svid
+
+    private fun currentCredential(): LoadedWorkloadCredential {
+        val existing = cached
+        val currentKeystoreStamp = runCatching { FileStamp.inspect(keystorePath) }.getOrNull()
+        val currentPasswordStamp = passwordPath?.let { runCatching { FileStamp.inspect(it) }.getOrNull() }
+        if (currentKeystoreStamp != null &&
+            currentKeystoreStamp == existing.keystoreStamp &&
+            currentPasswordStamp == existing.passwordStamp
+        ) {
+            return existing
+        }
+        return lock.withLock {
+            val latest = cached
+            val ksStamp = FileStamp.inspect(keystorePath)
+            val pwStamp = passwordPath?.let(FileStamp::inspect)
+            if (ksStamp == latest.keystoreStamp && pwStamp == latest.passwordStamp) {
+                latest
+            } else {
+                val reloaded = loadCredential(latest)
+                cached = reloaded
+                if (reloaded.keystoreSha256 != latest.keystoreSha256) {
+                    invalidateClientSessions()
+                }
+                reloaded
+            }
+        }
+    }
+
+    private fun invalidateClientSessions() {
+        val sessions = sslContext.clientSessionContext ?: return
+        val ids = sessions.ids
+        while (ids.hasMoreElements()) {
+            sessions.getSession(ids.nextElement())?.invalidate()
+        }
+    }
+
+    private fun loadCredential(previous: LoadedWorkloadCredential?): LoadedWorkloadCredential {
+        val ksStamp = FileStamp.inspect(keystorePath)
+        val pwStamp = passwordPath?.let(FileStamp::inspect)
+        val keystoreBytes = Files.newInputStream(ksStamp.resolvedPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
+            stream.readNBytes(65_537).also { require(it.size in 1..65_536) }
+        }
+        val digest = sha256Hex(keystoreBytes)
+        if (previous != null && previous.keystoreSha256 == digest && pwStamp == previous.passwordStamp) {
+            return previous.copy(keystoreStamp = ksStamp)
+        }
+        val password = pwStamp?.let { stamp ->
+            Files.newInputStream(stamp.resolvedPath, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
+                stream.readNBytes(1_025).also { require(it.size in 1..1_024) }
+            }.toString(Charsets.UTF_8).trimEnd('\r', '\n').toCharArray()
+        } ?: charArrayOf()
+        val keyStore = KeyStore.getInstance("PKCS12").apply {
+            keystoreBytes.inputStream().use { load(it, password) }
+        }
+        val alias = keyStore.aliases().asSequence().firstOrNull { keyStore.isKeyEntry(it) }
+            ?: throw IllegalArgumentException("workload TLS keystore has no key entry: $keystorePath")
+        val chain = keyStore.getCertificateChain(alias)
+            ?.map { (it as? X509Certificate)?.encoded ?: throw IllegalArgumentException("non-X509 workload certificate") }
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("workload TLS keystore missing certificate chain: $keystorePath")
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, password) }
+        val x509Km = kmf.keyManagers.filterIsInstance<X509ExtendedKeyManager>().firstOrNull()
+            ?: throw IllegalStateException("KeyManagerFactory did not provide an X509ExtendedKeyManager")
+        return LoadedWorkloadCredential(ksStamp, pwStamp, digest, x509Km, WorkloadSvid(chain))
     }
 }
 

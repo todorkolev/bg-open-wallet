@@ -74,7 +74,7 @@ androidComponents {
             packagePath.set("bg/openwallet/verifier/proximity")
             fileNames.set(listOf(VERIFIER_OPERATOR_ANCHORS, "iaca-trust-list.base64", "verifier-iaca-trust-list.jws", VERIFIER_STATUS_BUNDLE,
                 "poa-verifier-trust.json", "poa-document-signer-crl.b64", "verifier-trusted-time.json",
-                "rp-access-crl.b64", "rp-registry-projection.jws", "rp-projection-signers.base64"))
+                "rp-access-crl.b64", "rp-registry-projection.jws", "rp-projection-signers.base64", "rp-projection-genesis.sha256"))
             outputDirectory.set(layout.buildDirectory.dir("generated/bgowTrust/${variant.name}"))
         }
         variant.sources.resources?.addGeneratedSourceDirectory(provision, ProvisionTrustAssets::outputDirectory)
@@ -266,6 +266,8 @@ abstract class ProvisionTrustAssets : DefaultTask() {
                     }
                     require(subjects.add(subject)) { "$name contains a duplicate snapshot URI" }
                 }
+            } else if (name.endsWith(".sha256")) {
+                require(Regex("^[0-9a-f]{64}$").matches(text.trim())) { "$name must be a 64-character lowercase hex SHA-256 digest" }
             } else if (name.endsWith(".jws")) {
                 require(compactJws.matches(text.trim())) { "$name is not a compact JWS" }
             }

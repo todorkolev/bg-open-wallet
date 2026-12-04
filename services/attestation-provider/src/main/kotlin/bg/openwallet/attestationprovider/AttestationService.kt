@@ -218,7 +218,7 @@ internal class AttestationService(
         if (existing != null) return recover(existing, requestDigest, dpopJkt, accessToken, now)
         store.expiredAllocationIntents(now, dpopJkt)
             .sortedBy { it.generationId ?: Long.MAX_VALUE }
-            .forEach { settleExpiredAllocationIntent(it) }
+            .forEach { settleExpiredAllocationIntent(it, now) }
         (store.expiredInFlight(now, dpopJkt) + store.unretiredTerminal(dpopJkt))
             .distinctBy(BatchRecord::generationId)
             .sortedBy(BatchRecord::generationId)
@@ -267,9 +267,26 @@ internal class AttestationService(
                 is BeginAllocationResult.Proceed -> checkNotNull(updated.intent.batchValidUntil)
             }
         }
-        val references = statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
+        val references = try {
+            statusLifecycle.allocate(runId, associationId, CanonicalAttestationProfile.batchSize, batchValidUntil)
+        } catch (failure: RuntimeException) {
+            val currentIntent = runCatching { store.allocationIntent(grant.jti) }.getOrNull()
+            if (currentIntent == null || currentIntent.expiredSweeping) {
+                reclaimOrphanedAllocation(intent, generationId, batchValidUntil, references = null)
+            }
+            throw failure
+        }
         validateReferences(references, batchValidUntil)
-        val (preparedIntent, priorRecord) = store.beginAssociationPrepare(grant.jti, requestDigest, dpopJkt, now)
+        val (preparedIntent, priorRecord) = try {
+            store.beginAssociationPrepare(grant.jti, requestDigest, dpopJkt, now)
+        } catch (failure: RuntimeException) {
+            val swept = (failure is ProtocolFailure && failure.reason in setOf(FailureReason.CONFLICT, FailureReason.EXPIRED)) ||
+                runCatching { store.allocationIntent(grant.jti) }.getOrNull().let { it == null || it.expiredSweeping }
+            if (swept) {
+                reclaimOrphanedAllocation(intent, generationId, batchValidUntil, references = references)
+            }
+            throw failure
+        }
         val associationCreatedAt = checkNotNull(preparedIntent.createdAt)
         val credentials = verified.keys.mapIndexed { ordinal, key -> mdocIssuer.issue(key, references[ordinal], now) }
         val association = StatusAssociation(CanonicalAttestationProfile.profileId, runId, associationId, wiaStatus,
@@ -360,7 +377,7 @@ internal class AttestationService(
             }
             store.expiredAllocationIntents(now).sortedBy { it.generationId ?: Long.MAX_VALUE }.forEach { intent ->
                 try {
-                    if (settleExpiredAllocationIntent(intent)) count++
+                    if (settleExpiredAllocationIntent(intent, now)) count++
                 } catch (failure: Exception) {
                     if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
                     System.getLogger(AttestationService::class.java.name).log(
@@ -388,17 +405,49 @@ internal class AttestationService(
         }
     }
 
-    private fun settleExpiredAllocationIntent(intent: AllocationIntent): Boolean {
-        val validUntil = statusLifecycle.findAllocationValidity(runId, intent.associationId)
+    private fun retireAllocatedReferences(generationId: Long, references: List<StatusReference>): RetirementEvidence {
+        val command = RetirementCommand(runId, generationId, references.toList())
+        val evidence = statusLifecycle.retire(command)
+        verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, retirementDigest(command), statusEvidenceKey)
+        return evidence
+    }
+
+    private fun settleExpiredAllocationIntent(intent: AllocationIntent, now: Instant): Boolean {
+        val sweeping = store.markAllocationIntentSweeping(intent.grantJti, now) ?: return false
+        val validUntil = statusLifecycle.findAllocationValidity(runId, sweeping.associationId)
         if (validUntil != null) {
-            val references = statusLifecycle.findAllocationReferences(runId, intent.associationId)
-                ?: statusLifecycle.allocate(runId, intent.associationId, CanonicalAttestationProfile.batchSize, validUntil)
-            val command = RetirementCommand(runId, intent.generationId ?: 1L, references.toList())
-            val evidence = statusLifecycle.retire(command)
-            verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, retirementDigest(command), statusEvidenceKey)
+            val references = statusLifecycle.findAllocationReferences(runId, sweeping.associationId)
+                ?: statusLifecycle.allocate(runId, sweeping.associationId, CanonicalAttestationProfile.batchSize, validUntil)
+            retireAllocatedReferences(sweeping.generationId ?: 1L, references)
         }
-        store.removeAllocationIntent(intent.grantJti)
+        store.removeAllocationIntent(sweeping.grantJti)
         return validUntil != null
+    }
+
+    private fun reclaimOrphanedAllocation(
+        intent: AllocationIntent,
+        generationId: Long,
+        batchValidUntil: Instant,
+        references: List<StatusReference>?,
+    ) {
+        val retired = runCatching {
+            val targetReferences = references ?: run {
+                val validUntil = statusLifecycle.findAllocationValidity(runId, intent.associationId) ?: return@runCatching true
+                statusLifecycle.findAllocationReferences(runId, intent.associationId)
+                    ?: statusLifecycle.allocate(runId, intent.associationId, CanonicalAttestationProfile.batchSize, validUntil)
+            }
+            retireAllocatedReferences(generationId, targetReferences)
+            true
+        }.getOrDefault(false)
+        if (retired) {
+            runCatching { store.removeAllocationIntent(intent.grantJti) }
+        } else {
+            runCatching {
+                store.recordOrphanedAllocationIntent(
+                    intent.copy(generationId = generationId, batchValidUntil = batchValidUntil, expiredSweeping = true),
+                )
+            }
+        }
     }
 
     private fun terminalizeUnclaimed(record: BatchRecord, rethrowOnFailure: Boolean = false) {

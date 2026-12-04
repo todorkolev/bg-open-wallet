@@ -60,6 +60,12 @@ variable "ebs_csi_addon_version" {
   default     = "v1.44.0-eksbuild.1"
 }
 
+variable "efs_csi_addon_version" {
+  description = "Pinned Amazon EFS CSI driver managed add-on version (encrypted multi-replica sealed trust archive)."
+  type        = string
+  default     = "v2.1.8-eksbuild.1"
+}
+
 variable "pod_identity_agent_addon_version" {
   description = "Pinned Amazon EKS Pod Identity Agent managed add-on version."
   type        = string

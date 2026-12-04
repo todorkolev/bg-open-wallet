@@ -611,20 +611,117 @@ class PoaVerifierTrust(
             return trust to finalTeardownAt
         }
 
+        data class PersistedProjectionCheckpoint(
+            val headJws: String,
+            val genesisDigest: String?,
+            val head: TrustProjectionHead,
+            val projectionSigners: List<TrustProjectionSigner>,
+        )
+
         data class DecodedAtomicEpochState(
             val projectionChain: List<String>,
+            val persistedHead: PersistedProjectionCheckpoint?,
             val documentSignerCrlDer: ByteArray?,
             val statusBundleText: String?,
         )
 
-        /** Encodes combined trust projection chain, CRL, and status bundle for single-file atomic persistence. */
+        /**
+         * Cryptographically re-verifies a single O(1) persisted `PROJECTION_TRUST` head JWS on
+         * startup against the pinned genesis digest and authorized trust-projection signers without
+         * retaining historical chain links on disk.
+         */
+        fun reloadPersistedTrustProjectionHead(
+            persisted: PersistedProjectionCheckpoint,
+            packagedSigners: List<TrustProjectionSigner>,
+            knownStatusRoots: List<X509Certificate>,
+            now: Instant,
+            expectedGenesisDigest: String? = null,
+            expectedRunId: String? = null,
+            expectedBootstrapDigest: String? = null,
+            plannedTeardown: Instant? = null,
+            documentSignerCrlDer: ByteArray? = null,
+            allowExpiredHead: Boolean = true,
+        ): SignedTrustProjection {
+            val compact = persisted.headJws.trim()
+            val compactDigest = digest(compact.toByteArray(Charsets.US_ASCII)).hex()
+            require(compactDigest == persisted.head.digest) {
+                "Persisted trust projection head digest mismatch"
+            }
+            if (expectedGenesisDigest != null) {
+                require(HEX_64.matches(expectedGenesisDigest)) { "Invalid expected genesis digest" }
+                require(persisted.genesisDigest == expectedGenesisDigest) {
+                    "Persisted trust projection genesis digest mismatch"
+                }
+            }
+            if (persisted.head.sequence == 0L) {
+                return importTrustProjectionChain(
+                    chain = listOf(compact),
+                    trustedSigners = packagedSigners,
+                    knownStatusRoots = knownStatusRoots,
+                    now = now,
+                    expectedGenesisDigest = expectedGenesisDigest ?: persisted.genesisDigest,
+                    priorHead = null,
+                    expectedRunId = expectedRunId,
+                    expectedBootstrapDigest = expectedBootstrapDigest,
+                    plannedTeardown = plannedTeardown,
+                    documentSignerCrlDer = documentSignerCrlDer,
+                    allowExpiredHead = allowExpiredHead,
+                )
+            }
+            val mergedSigners = linkedMapOf<String, TrustProjectionSigner>()
+            for (s in packagedSigners) mergedSigners[s.kid] = s
+            for (s in persisted.projectionSigners) mergedSigners[s.kid] = s
+            return importTrustProjectionChain(
+                chain = listOf(compact),
+                trustedSigners = mergedSigners.values.toList(),
+                knownStatusRoots = knownStatusRoots,
+                now = now,
+                expectedGenesisDigest = expectedGenesisDigest ?: persisted.genesisDigest,
+                priorHead = persisted.head,
+                expectedRunId = expectedRunId,
+                expectedBootstrapDigest = expectedBootstrapDigest ?: persisted.head.bootstrapDigest,
+                plannedTeardown = plannedTeardown,
+                documentSignerCrlDer = documentSignerCrlDer,
+                allowExpiredHead = allowExpiredHead,
+            )
+        }
+
+        /** Encodes O(1) verified trust projection head checkpoint, CRL, and status bundle for single-file atomic persistence. */
         fun encodeAtomicEpochState(
-            projectionChain: List<String>,
-            documentSignerCrlDer: ByteArray?,
-            statusBundleText: String?,
+            persistedHead: PersistedProjectionCheckpoint? = null,
+            projectionChain: List<String> = emptyList(),
+            documentSignerCrlDer: ByteArray? = null,
+            statusBundleText: String? = null,
         ): String {
             val fields = linkedMapOf<String, JsonValue>()
-            if (projectionChain.isNotEmpty()) {
+            if (persistedHead != null) {
+                val checkpoint = linkedMapOf<String, JsonValue>(
+                    "digest" to JsonString(persistedHead.head.digest),
+                    "expires_at" to JsonString(persistedHead.head.expiresAt.toString()),
+                    "issued_at" to JsonString(persistedHead.head.issuedAt.toString()),
+                    "sequence" to JsonNumber(persistedHead.head.sequence),
+                )
+                persistedHead.genesisDigest?.let { checkpoint["genesis_digest"] = JsonString(it) }
+                persistedHead.head.bootstrapDigest?.let { checkpoint["bootstrap_digest"] = JsonString(it) }
+                if (persistedHead.projectionSigners.isNotEmpty()) {
+                    val b64 = Base64.getEncoder()
+                    checkpoint["projection_signers"] = JsonArray(
+                        persistedHead.projectionSigners.map { signer ->
+                            JsonObject(
+                                linkedMapOf(
+                                    "kid" to JsonString(signer.kid),
+                                    "signing_not_after" to JsonString(signer.signingNotAfter.toString()),
+                                    "signing_not_before" to JsonString(signer.signingNotBefore.toString()),
+                                    "spki_b64" to JsonString(b64.encodeToString(signer.publicKey.encoded)),
+                                    "state" to JsonString(signer.state),
+                                ),
+                            )
+                        },
+                    )
+                }
+                fields["head_jws"] = JsonString(persistedHead.headJws.trim())
+                fields["projection_checkpoint"] = JsonObject(checkpoint)
+            } else if (projectionChain.isNotEmpty()) {
                 fields["projection_chain"] = JsonArray(projectionChain.map(::JsonString))
             }
             if (documentSignerCrlDer != null && documentSignerCrlDer.isNotEmpty()) {
@@ -644,11 +741,43 @@ class PoaVerifierTrust(
             val chain = (obj.values["projection_chain"] as? JsonArray)?.values
                 ?.mapNotNull { (it as? JsonString)?.value?.trim()?.takeIf(String::isNotEmpty) }
                 .orEmpty()
+            val headJws = (obj.values["head_jws"] as? JsonString)?.value?.trim()?.takeIf(String::isNotEmpty)
+            val checkpointObj = obj.values["projection_checkpoint"] as? JsonObject
+            val persistedHead = if (headJws != null && checkpointObj != null) {
+                runCatching {
+                    val seq = (checkpointObj.values["sequence"] as JsonNumber).value
+                    val digest = (checkpointObj.values["digest"] as JsonString).value
+                    val issuedAt = Instant.parse((checkpointObj.values["issued_at"] as JsonString).value)
+                    val expiresAt = Instant.parse((checkpointObj.values["expires_at"] as JsonString).value)
+                    val genesisDigest = (checkpointObj.values["genesis_digest"] as? JsonString)?.value
+                    val bootstrapDigest = (checkpointObj.values["bootstrap_digest"] as? JsonString)?.value
+                    val signers = (checkpointObj.values["projection_signers"] as? JsonArray)?.values.orEmpty().map { entry ->
+                        val row = entry as JsonObject
+                        val spki = Base64.getDecoder().decode((row.values["spki_b64"] as JsonString).value)
+                        val pubKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki))
+                        TrustProjectionSigner(
+                            kid = (row.values["kid"] as JsonString).value,
+                            publicKey = pubKey,
+                            state = (row.values["state"] as JsonString).value,
+                            signingNotBefore = Instant.parse((row.values["signing_not_before"] as JsonString).value),
+                            signingNotAfter = Instant.parse((row.values["signing_not_after"] as JsonString).value),
+                        )
+                    }
+                    PersistedProjectionCheckpoint(
+                        headJws = headJws,
+                        genesisDigest = genesisDigest,
+                        head = TrustProjectionHead(seq, digest, issuedAt, expiresAt, bootstrapDigest),
+                        projectionSigners = signers,
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
             val crlBytes = (obj.values["document_signer_crl_b64"] as? JsonString)?.value?.let {
                 runCatching { Base64.getDecoder().decode(it) }.getOrNull()
             }
             val statusBundle = (obj.values["status_bundle"] as? JsonString)?.value?.takeIf(String::isNotBlank)
-            return DecodedAtomicEpochState(chain, crlBytes, statusBundle)
+            return DecodedAtomicEpochState(chain, persistedHead, crlBytes, statusBundle)
         }
 
         private fun parseAuthenticatedP256PublicJwk(

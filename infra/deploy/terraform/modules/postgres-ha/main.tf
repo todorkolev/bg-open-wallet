@@ -81,9 +81,16 @@ resource "aws_db_parameter_group" "postgres18_tls13" {
     apply_method = "pending-reboot"
   }
 
-  # Disable raw connection/disconnection logging and suppress failing SQL statement logging so
-  # uncoarsened client IP/port/session metadata and inline SQL literals are never emitted
+  # Disable raw connection/disconnection logging, strip connection-identifying log_line_prefix
+  # escapes (%r, %h, %u, %d) so even failed authentication attempts never record client IP/port,
+  # database user, or database name in local RDS logs, and suppress failing SQL statement logging
   # (docs/components/ops-obs.md).
+  parameter {
+    name         = "log_line_prefix"
+    value        = "%m [%p] "
+    apply_method = "immediate"
+  }
+
   parameter {
     name         = "log_connections"
     value        = "0"

@@ -88,6 +88,17 @@ variable "ebs_csi_addon_version" {
   }
 }
 
+variable "efs_csi_addon_version" {
+  description = "Pinned Amazon EFS CSI driver managed add-on version (encrypted multi-replica sealed trust archive). Confirm with `aws eks describe-addon-versions --addon-name aws-efs-csi-driver --kubernetes-version <version>` before upgrading."
+  type        = string
+  default     = "v2.1.8-eksbuild.1"
+
+  validation {
+    condition     = can(regex("^v[0-9]+\\.[0-9]+\\.[0-9]+-eksbuild\\.[0-9]+$", var.efs_csi_addon_version))
+    error_message = "efs_csi_addon_version must be an exact pinned vX.Y.Z-eksbuild.N version."
+  }
+}
+
 variable "pod_identity_agent_addon_version" {
   description = "Pinned Amazon EKS Pod Identity Agent managed add-on version (credentials for the EBS CSI controller). Confirm with `aws eks describe-addon-versions --addon-name eks-pod-identity-agent --kubernetes-version <version>`."
   type        = string
@@ -548,9 +559,10 @@ resource "aws_eks_addon" "ebs_csi" {
   ]
 }
 
-# Customer-managed KMS-encrypted Amazon EFS filesystem backing the ReadOnlyMany sealed trust
-# archive (trust-publication, 5-file run archive mounted across multiple replicas via EFS CSI
-# with TLS in transit; EBS gp3 supports ReadWriteOnce only).
+# Customer-managed KMS-encrypted Amazon EFS filesystem backing the sealed trust archive
+# (trust-publication, 5-file run archive provisioned via EFS CSI dynamic access points as
+# ReadWriteMany and mounted strictly readOnly: true across replicas with TLS in transit;
+# AWS EBS gp3 supports ReadWriteOnce only).
 resource "aws_efs_file_system" "trust_archive" {
   encrypted  = true
   kms_key_id = aws_kms_key.pv_ebs.arn
@@ -565,6 +577,115 @@ resource "aws_efs_mount_target" "trust_archive" {
   file_system_id  = aws_efs_file_system.trust_archive.id
   subnet_id       = var.service_subnet_ids[count.index]
   security_groups = [var.cluster_security_grp]
+}
+
+resource "aws_iam_role" "efs_csi" {
+  name = "${var.name_prefix}-k8s-efs-csi-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "pods.eks.amazonaws.com" }
+        Action    = ["sts:AssumeRole", "sts:TagSession"]
+        # Bound to THIS cluster: a Pod Identity association in any other EKS cluster of the
+        # same account cannot assume the EFS CSI role.
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+          ArnEquals = {
+            "aws:SourceArn" = aws_eks_cluster.this.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
+# Least-privilege EFS CSI policy scoped strictly to this cluster's trust-archive EFS filesystem
+# and cluster-tagged EFS access points (never wildcard elasticfilesystem:* or broad managed policies).
+resource "aws_iam_role_policy" "efs_csi" {
+  name = "${var.name_prefix}-k8s-efs-csi-trust-archive"
+  role = aws_iam_role.efs_csi.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "DescribeAvailabilityZones"
+        Effect   = "Allow"
+        Action   = ["ec2:DescribeAvailabilityZones"]
+        Resource = "*"
+      },
+      {
+        Sid    = "DescribeTrustArchiveEfs"
+        Effect = "Allow"
+        Action = [
+          "elasticfilesystem:DescribeAccessPoints",
+          "elasticfilesystem:DescribeFileSystems",
+          "elasticfilesystem:DescribeMountTargets",
+        ]
+        Resource = [
+          aws_efs_file_system.trust_archive.arn,
+          "arn:aws:elasticfilesystem:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:access-point/*",
+        ]
+      },
+      {
+        Sid    = "CreateAndTagTrustArchiveAccessPoints"
+        Effect = "Allow"
+        Action = [
+          "elasticfilesystem:CreateAccessPoint",
+          "elasticfilesystem:TagResource",
+        ]
+        Resource = [
+          aws_efs_file_system.trust_archive.arn,
+          "arn:aws:elasticfilesystem:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:access-point/*",
+        ]
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/efs.csi.aws.com/cluster" = "true"
+          }
+        }
+      },
+      {
+        Sid      = "DeleteClusterManagedAccessPoints"
+        Effect   = "Allow"
+        Action   = ["elasticfilesystem:DeleteAccessPoint"]
+        Resource = "arn:aws:elasticfilesystem:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:access-point/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/efs.csi.aws.com/cluster" = "true"
+          }
+        }
+      },
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "efs_csi" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "kube-system"
+  service_account = "efs-csi-controller-sa"
+  role_arn        = aws_iam_role.efs_csi.arn
+}
+
+# Created after the worker nodes, Pod Identity agent, role association, and least-privilege
+# EFS CSI policy exist so the EFS CSI controller starts with credentials and reaches ACTIVE.
+resource "aws_eks_addon" "efs_csi" {
+  cluster_name                = aws_eks_cluster.this.name
+  addon_name                  = "aws-efs-csi-driver"
+  addon_version               = var.efs_csi_addon_version
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [
+    aws_eks_node_group.core,
+    aws_eks_addon.pod_identity_agent,
+    aws_eks_pod_identity_association.efs_csi,
+    aws_iam_role_policy.efs_csi,
+  ]
 }
 
 output "service_ipv4_cidr" {
@@ -607,7 +728,11 @@ output "ebs_csi_addon_version" {
   value = aws_eks_addon.ebs_csi.addon_version
 }
 
+output "efs_csi_addon_version" {
+  value = aws_eks_addon.efs_csi.addon_version
+}
+
 output "trust_archive_efs_id" {
-  description = "KMS-encrypted Amazon EFS filesystem ID for the ReadOnlyMany sealed trust archive StorageClass (Helm global.trustArchiveStorage.fileSystemId)."
+  description = "KMS-encrypted Amazon EFS filesystem ID for the sealed trust archive StorageClass (Helm global.trustArchiveStorage.fileSystemId, ReadWriteMany PVC mounted readOnly: true)."
   value       = aws_efs_file_system.trust_archive.id
 }

@@ -41,6 +41,8 @@ public struct WalletTrustedTimeSigner: Sendable {
 /// or after signer revocation. Never falls back to adjustable device wall-clock time.
 public final class WalletTrustedTime: @unchecked Sendable {
     public static let profileID = "onboarding-synthetic-v1"
+    public static let signedChainObjectMediaType = "application/vnd.bg-open-wallet.signed-chain-object.v1+jws"
+    public static let signedChainMediaType = "application/vnd.bg-open-wallet.signed-chain.v1+jcs"
     public static let refreshRequestMediaType = "application/vnd.bg-open-wallet.trusted-time-refresh-request.v1+jcs"
     public static let refreshProofMediaType = "application/vnd.bg-open-wallet.trusted-time-refresh-proof.v1+jws"
     public static let ordinaryLifetimeSeconds: Int64 = 86_400
@@ -216,6 +218,12 @@ public final class WalletTrustedTime: @unchecked Sendable {
         }
     }
 
+    public var acceptedHead: (sequence: Int64, digest: String)? {
+        lock.withLock {
+            binding.map { ($0.head.sequence, $0.head.digest) }
+        }
+    }
+
     public func captureChain(_ anchorChain: [String]) throws {
         try lock.withLock {
             guard (1...3_000).contains(anchorChain.count) else { throw LiveWalletError.trustRequired }
@@ -241,6 +249,8 @@ public final class WalletTrustedTime: @unchecked Sendable {
                     guard head.sequence == previous.sequence + 1 && prevDigest == previous.digest else {
                         throw LiveWalletError.trustRequired
                     }
+                } else if let cached, head == cached {
+                    sawCurrent = true
                 } else if head.sequence == 0 {
                     guard head.digest == genesisDigest && prevDigest == zeroDigest else {
                         throw LiveWalletError.trustRequired

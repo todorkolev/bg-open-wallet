@@ -1053,6 +1053,54 @@ public final class PartitionedRPProjectionCheckpointStore: RPProjectionCheckpoin
     }
 }
 
+/// Durable persisted state for refreshed RP registry projection and access-certificate CRL.
+public struct PersistedRPRegistryState: Codable, Equatable, Sendable {
+    public let rpRegistryProjectionJWS: String
+    public let accessCertificateCRLDER: Data
+    public let signersSPKIDER: [Data]
+
+    public init(rpRegistryProjectionJWS: String, accessCertificateCRLDER: Data, signersSPKIDER: [Data]) {
+        self.rpRegistryProjectionJWS = rpRegistryProjectionJWS
+        self.accessCertificateCRLDER = accessCertificateCRLDER
+        self.signersSPKIDER = signersSPKIDER
+    }
+}
+
+public final class PartitionedRPRegistryStateStore: @unchecked Sendable {
+    private let storage: any DemoWalletStorage
+    private let lock = NSLock()
+
+    public init(storage: any DemoWalletStorage) {
+        self.storage = storage
+    }
+
+    public func load() throws -> PersistedRPRegistryState? {
+        try lock.withLock {
+            guard let data = try storage.load(.rpRegistryState) else { return nil }
+            do { return try JSONDecoder().decode(PersistedRPRegistryState.self, from: data) }
+            catch { throw DemoWalletStorageError.corruptPartition }
+        }
+    }
+
+    public func save(_ state: PersistedRPRegistryState) throws {
+        try lock.withLock {
+            let encoded = try JSONEncoder().encode(state)
+            try storage.save(encoded, partition: .rpRegistryState)
+        }
+    }
+}
+
+/// Result of verifying a contiguous canonical `PROJECTION_RP_REGISTRY` chain prior to activation.
+public struct VerifiedRPProjectionChainHead: Equatable, Sendable {
+    public let runID: String
+    public let headJWS: String
+    public let checkpoint: RPProjectionCheckpoint
+    public let issuedAt: Date
+    public let expiresAt: Date
+    public let expectedCRLSHA256: String?
+    public let crlDistributionPoint: String?
+}
+
 /// Pre-disclosure proximity ReaderAuth CRL and canonical RP registry projection policy.
 public struct ProximityReaderAccessPolicy: Sendable {
     public static let projectionMediaType = "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"
@@ -1590,6 +1638,116 @@ public enum MdocDeviceRequestVerifier {
         "policy_version",
         "allowed_attributes_sha256",
     ]
+
+    public static func verifyRPProjectionChain(
+        _ chain: [String],
+        policy: ProximityReaderAccessPolicy,
+        now: Date,
+        commitCheckpoint: Bool = true
+    ) throws -> VerifiedRPProjectionChainHead {
+        guard !policy.trustedProjectionSigners.isEmpty, (1...1_024).contains(chain.count) else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection chain or trusted signers invalid")
+        }
+        let links = try chain.map { try verifyProjectionLink($0, policy: policy) }
+        guard let first = links.first, let head = links.last else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection chain empty")
+        }
+        let runID = first.runID
+        for index in 1..<links.count {
+            let prev = links[index - 1]
+            let curr = links[index]
+            guard curr.runID == runID,
+                  curr.sequence == prev.sequence + 1,
+                  curr.previousDigest == prev.envelopeSHA256,
+                  curr.issuedAt >= prev.issuedAt else {
+                throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection chain break or non-contiguous sequence")
+            }
+        }
+        let zeroDigest = String(repeating: "0", count: 64)
+        let prior = try policy.projectionCheckpointStore.load(runID: runID)
+        let checkpoint = RPProjectionCheckpoint(runID: runID, sequence: head.sequence, envelopeSHA256: head.envelopeSHA256)
+        let shouldSave: Bool
+        if let prior {
+            if links.count == 1 && head.envelopeSHA256 == prior.envelopeSHA256 {
+                guard head.sequence == prior.sequence else {
+                    throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection replay sequence mismatch")
+                }
+                shouldSave = false
+            } else if first.sequence == 0 {
+                if let expectedGenesis = policy.expectedGenesisDigest {
+                    guard fullyMatches(expectedGenesis, "[0-9a-f]{64}"), first.envelopeSHA256 == expectedGenesis else {
+                        throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection genesis digest mismatch")
+                    }
+                }
+                guard let anchor = links.first(where: { $0.sequence == prior.sequence }),
+                      anchor.envelopeSHA256 == prior.envelopeSHA256,
+                      head.sequence >= prior.sequence else {
+                    throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection chain does not pass through checkpoint")
+                }
+                shouldSave = head.sequence > prior.sequence
+            } else {
+                guard first.sequence == prior.sequence + 1,
+                      first.previousDigest == prior.envelopeSHA256 else {
+                    throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection rollback, gap, or fork rejected")
+                }
+                shouldSave = true
+            }
+        } else {
+            guard first.sequence == 0, first.previousDigest == zeroDigest else {
+                throw MdocRequestRefused(.readerAuthInvalid, "First accepted RP registry projection must start at sequence 0 genesis")
+            }
+            guard let expectedGenesis = policy.expectedGenesisDigest,
+                  fullyMatches(expectedGenesis, "[0-9a-f]{64}"),
+                  first.envelopeSHA256 == expectedGenesis else {
+                throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection sequence-0 genesis digest does not match bootstrap pin")
+            }
+            shouldSave = true
+        }
+        guard head.issuedAt <= now.addingTimeInterval(300), now < head.expiresAt else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection inactive or stale")
+        }
+        let payloadObject = head.payloadObject
+        guard Set(payloadObject.keys) == canonicalProjectionPayloadKeys,
+              let registryProfile = payloadObject["registry_profile"] as? String,
+              !registryProfile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let regCert = payloadObject["registration_certificate"] as? String,
+              regCert == "DISABLED",
+              let altProfile = payloadObject["alternative_access_profile"] as? String,
+              !altProfile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let altResult = payloadObject["alternative_access_result"] as? String,
+              !altResult.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let records = payloadObject["records"] as? [[String: Any]],
+              !records.isEmpty else {
+            throw MdocRequestRefused(.readerAuthInvalid, "RP registry projection payload schema invalid")
+        }
+        let expectedDP = ProximityReaderAccessPolicy.expectedCRLDistributionPoint(runID: runID)
+        var crlSHA256: String?
+        var crlDP: String?
+        for record in records {
+            if let certRef = record["access_certificate_reference"] as? [String: Any],
+               let dp = certRef["crl_distribution_point"] as? String, dp == expectedDP,
+               let sha = certRef["crl_sha256"] as? String, fullyMatches(sha, "[0-9a-f]{64}") {
+                if let existing = crlSHA256, existing != sha {
+                    crlSHA256 = nil
+                    break
+                }
+                crlSHA256 = sha
+                crlDP = dp
+            }
+        }
+        if commitCheckpoint && shouldSave {
+            try policy.projectionCheckpointStore.save(checkpoint)
+        }
+        return VerifiedRPProjectionChainHead(
+            runID: runID,
+            headJWS: chain.last!.trimmingCharacters(in: .whitespacesAndNewlines),
+            checkpoint: checkpoint,
+            issuedAt: head.issuedAt,
+            expiresAt: head.expiresAt,
+            expectedCRLSHA256: crlSHA256,
+            crlDistributionPoint: crlDP
+        )
+    }
 
     private static func verifyProjectionLink(
         _ rawCompact: String,

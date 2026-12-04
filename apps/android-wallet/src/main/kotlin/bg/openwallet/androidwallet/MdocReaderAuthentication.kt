@@ -66,6 +66,18 @@ class InMemoryRpProjectionCheckpointStore : RpProjectionCheckpointStore {
     }
 }
 
+/** Verified head of a contiguous `PROJECTION_RP_REGISTRY` chain prior to activation. */
+data class VerifiedRpProjectionChainHead(
+    val profileId: String,
+    val runId: String,
+    val headJws: String,
+    val checkpoint: RpProjectionCheckpoint,
+    val issuedAt: Instant,
+    val expiresAt: Instant,
+    val expectedCrlSha256: String?,
+    val crlDistributionPoint: String?,
+)
+
 /** Pre-disclosure proximity ReaderAuth CRL and canonical signed RP registry projection policy. */
 data class ProximityReaderAccessPolicy(
     val accessCertificateCrlDer: ByteArray,
@@ -492,6 +504,112 @@ object MdocDeviceRequestVerifier {
         val compactDigest: String,
         val payloadObj: JsonObject,
     )
+
+    /**
+     * Verifies a contiguous canonical `PROJECTION_RP_REGISTRY` compact JWS chain against
+     * [policy]'s trusted signers, genesis pin, and persisted rollback checkpoint, ensuring the
+     * head is unexpired at [now]. Optionally commits the new checkpoint when [commitCheckpoint] is true.
+     */
+    fun verifyRpProjectionChain(
+        chain: List<String>,
+        policy: ProximityReaderAccessPolicy,
+        now: Instant,
+        commitCheckpoint: Boolean = true,
+    ): VerifiedRpProjectionChainHead {
+        require(policy.trustedProjectionSigners.isNotEmpty()) { "No trusted RP registration projection signer configured" }
+        require(chain.size in 1..1_024) { "RP registry projection chain length out of bounds" }
+        val links = chain.map { verifyProjectionLink(it, policy) }
+        val profileId = links.first().profileId
+        val runId = links.first().runId
+        for (i in 1 until links.size) {
+            val prev = links[i - 1]
+            val curr = links[i]
+            require(
+                curr.profileId == profileId &&
+                    curr.runId == runId &&
+                    curr.sequence == prev.sequence + 1 &&
+                    curr.previousDigest == prev.compactDigest &&
+                    !curr.issuedAt.isBefore(prev.issuedAt),
+            ) { "RP registry projection chain break or non-contiguous sequence" }
+        }
+        val prior = policy.projectionCheckpointStore?.load(profileId, runId)
+        val first = links.first()
+        val head = links.last()
+        val zeroDigest = "0".repeat(64)
+        val shouldSave: Boolean
+        if (prior == null) {
+            require(first.sequence == 0L && first.previousDigest == zeroDigest) {
+                "First accepted RP registry projection must start at sequence 0 genesis"
+            }
+            val expectedGenesis = policy.expectedGenesisDigest
+            require(expectedGenesis != null && HEX_64.matches(expectedGenesis) && first.compactDigest == expectedGenesis) {
+                "RP registry projection sequence-0 genesis digest does not match bootstrap pin"
+            }
+            shouldSave = true
+        } else if (links.size == 1 && head.compactDigest == prior.compactDigest) {
+            require(head.sequence == prior.sequence && head.issuedAt == prior.issuedAt) {
+                "Idempotent RP registry projection head metadata mismatch"
+            }
+            shouldSave = false
+        } else if (first.sequence == 0L) {
+            val expectedGenesis = policy.expectedGenesisDigest
+            if (expectedGenesis != null) {
+                require(HEX_64.matches(expectedGenesis) && first.compactDigest == expectedGenesis) {
+                    "RP registry projection sequence-0 genesis digest does not match bootstrap pin"
+                }
+            }
+            val anchor = links.firstOrNull { it.sequence == prior.sequence }
+            require(anchor != null && anchor.compactDigest == prior.compactDigest && head.sequence >= prior.sequence) {
+                "RP registry projection full chain does not pass through accepted checkpoint"
+            }
+            shouldSave = head.sequence > prior.sequence
+        } else {
+            require(
+                first.sequence == prior.sequence + 1 &&
+                    first.previousDigest == prior.compactDigest &&
+                    !first.issuedAt.isBefore(prior.issuedAt),
+            ) { "RP registry projection chain rollback, gap, or fork" }
+            shouldSave = true
+        }
+        require(!head.issuedAt.isAfter(now.plusSeconds(300))) { "RP registry projection issued in the future" }
+        require(now.isBefore(head.expiresAt)) { "RP registry projection is stale" }
+
+        val records = (head.payloadObj.values["records"] as? JsonArray)?.values?.map {
+            it as? JsonObject ?: throw IllegalArgumentException("RP registry record must be an object")
+        } ?: throw IllegalArgumentException("RP registry projection missing records")
+        require(records.isNotEmpty()) { "RP registry projection contains no records" }
+
+        val expectedDp = ProximityReaderAccessPolicy.expectedCrlDistributionPoint(runId)
+        var crlSha256: String? = null
+        var crlDp: String? = null
+        for (row in records) {
+            val access = row.values["access_certificate_reference"] as? JsonObject ?: continue
+            val dp = (access.values["crl_distribution_point"] as? JsonString)?.value ?: continue
+            val sha = (access.values["crl_sha256"] as? JsonString)?.value ?: continue
+            if (dp == expectedDp && HEX_64.matches(sha)) {
+                if (crlSha256 != null && crlSha256 != sha) {
+                    crlSha256 = null
+                    break
+                }
+                crlSha256 = sha
+                crlDp = dp
+            }
+        }
+        val checkpoint = RpProjectionCheckpoint(profileId, runId, head.sequence, head.compactDigest, head.issuedAt)
+        if (commitCheckpoint && shouldSave) {
+            policy.projectionCheckpointStore?.save(checkpoint)
+        }
+        return VerifiedRpProjectionChainHead(
+            profileId = profileId,
+            runId = runId,
+            headJws = chain.last().trim(),
+            checkpoint = checkpoint,
+            issuedAt = head.issuedAt,
+            expiresAt = head.expiresAt,
+            expectedCrlSha256 = crlSha256,
+            crlDistributionPoint = crlDp,
+        )
+    }
 
     private fun verifyProjectionLink(
         rawCompact: String,

@@ -283,10 +283,12 @@ class R2dbcFinalPublicationReader(
         .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }
         .one().block()
 
-    fun pidSnapshot(): ExactBytes = database.sql(
+    fun pidSnapshotOrNull(): ExactBytes? = database.sql(
         """SELECT exact_compact_jws FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run""",
     ).bind("profile", profileId).bind("run", runId)
         .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }.one().block()
+
+    fun pidSnapshot(): ExactBytes = pidSnapshotOrNull()
         ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
 
     data class PreparedFinalListRow(

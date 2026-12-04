@@ -3,8 +3,9 @@
    EBS CSI driver managed add-on provisioned by Terraform). Production requires the customer-managed
    KMS key (terraform output kubernetes_pv_kms_key_arn); staging falls back to the account EBS key.
 2. Dedicated KMS-encrypted Amazon EFS CSI StorageClass (efs.csi.aws.com, TLS in transit) for the
-   multi-reader ReadOnlyMany 5-file sealed trust archive (trust-publication). AWS EBS gp3 supports
-   ReadWriteOnce only and cannot bind ReadOnlyMany archives across multiple replicas.
+   multi-replica sealed 5-file trust archive (trust-publication, ReadWriteMany PVC mounted strictly
+   readOnly: true across replicas). AWS EBS gp3 supports ReadWriteOnce only, and AWS EFS CSI
+   dynamic access-point provisioning requires gidRangeEnd > gidRangeStart.
 */ -}}
 {{- $p := .Values.global.persistence | default dict }}
 {{- $sc := $p.storageClass | default dict }}
@@ -45,7 +46,7 @@ allowVolumeExpansion: true
 {{- end }}
 {{- $archiveProvisioner := $archiveCfg.provisioner | default "efs.csi.aws.com" }}
 {{- if ne $archiveProvisioner "efs.csi.aws.com" }}
-{{- fail (printf "global.trustArchiveStorage.provisioner must be 'efs.csi.aws.com' for ReadOnlyMany sealed trust archives (got %q; ebs.csi.aws.com/gp3 supports ReadWriteOnce only)" $archiveProvisioner) }}
+{{- fail (printf "global.trustArchiveStorage.provisioner must be 'efs.csi.aws.com' for multi-replica sealed trust archives (got %q; ebs.csi.aws.com/gp3 supports ReadWriteOnce only)" $archiveProvisioner) }}
 {{- end }}
 {{- if not ($archiveCfg.tlsInTransit | default false) }}
 {{- fail "global.trustArchiveStorage.tlsInTransit must be true (EFS mountOptions must enforce TLS in transit)" }}
@@ -53,6 +54,11 @@ allowVolumeExpansion: true
 {{- $efsId := $archiveCfg.fileSystemId | default "" }}
 {{- if not (regexMatch "^fs-[0-9a-f]{8,17}$" $efsId) }}
 {{- fail (printf "global.trustArchiveStorage.fileSystemId must be an encrypted AWS EFS filesystem ID matching ^fs-[0-9a-f]{8,17}$ (terraform output trust_archive_efs_id); got %q" $efsId) }}
+{{- end }}
+{{- $gidStart := toString ($archiveCfg.gidRangeStart | default "10001") }}
+{{- $gidEnd := toString ($archiveCfg.gidRangeEnd | default "10100") }}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $gidStart)) (not (regexMatch "^[1-9][0-9]*$" $gidEnd)) (le (int $gidEnd) (int $gidStart)) }}
+{{- fail (printf "global.trustArchiveStorage gidRangeEnd (%q) must be strictly greater than gidRangeStart (%q) for AWS EFS CSI dynamic provisioning" $gidEnd $gidStart) }}
 {{- end }}
 {{- $archiveKms := $archiveCfg.kmsKeyId | default "" }}
 {{- if and $prod (not (regexMatch "^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$" $archiveKms)) }}
@@ -79,8 +85,8 @@ parameters:
   provisioningMode: "efs-ap"
   fileSystemId: {{ $efsId | quote }}
   directoryPerms: {{ $archiveCfg.directoryPerms | default "0550" | quote }}
-  gidRangeStart: "10001"
-  gidRangeEnd: "10001"
+  gidRangeStart: {{ $gidStart | quote }}
+  gidRangeEnd: {{ $gidEnd | quote }}
   basePath: {{ $archiveCfg.basePath | default "/trust-archive" | quote }}
 mountOptions:
   - tls

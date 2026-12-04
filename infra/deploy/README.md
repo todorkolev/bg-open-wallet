@@ -36,28 +36,36 @@ mode is controlled by `platform_network_policies_installed`:
 | `true` | `strict` | every pod is default-deny until a NetworkPolicy allows its traffic, including new pods before their policies are programmed |
 
 Enabling `strict` before the platform namespaces carry policies would isolate CoreDNS, the EBS
-CSI controller, the ingress controller, SPIRE, cert-manager and Prometheus: DNS stops resolving
-and no encrypted volume can attach. So the cluster is brought up in two steps:
+and EFS CSI controllers, the ingress controller, SPIRE, cert-manager and Prometheus: DNS stops
+resolving and no encrypted EBS or EFS archive volume can attach. So the cluster is brought up in
+two steps:
 
 1. **First apply (`standard`).** Run `terraform apply` with the default
-   `platform_network_policies_installed = false`. Install the platform components
-   (ingress controller, SPIRE, cert-manager, monitoring), then apply the platform policies:
+   `platform_network_policies_installed = false`. Terraform installs the managed `vpc-cni`,
+   `eks-pod-identity-agent`, `aws-ebs-csi-driver` (`ebs-csi-controller-sa`), and
+   `aws-efs-csi-driver` (`efs-csi-controller-sa`, scoped strictly to the cluster's encrypted
+   `trust_archive` EFS filesystem) EKS add-ons. Install the remaining platform components
+   (edge ingress controller, SPIRE, cert-manager, monitoring), then apply the platform policies:
 
    ```sh
    kubectl apply --server-side -f infra/deploy/k8s/platform-network-policies.yaml
-   kubectl -n kube-system get networkpolicy coredns ebs-csi-controller ebs-csi-node
+   kubectl -n kube-system get networkpolicy coredns ebs-csi-controller ebs-csi-node efs-csi-controller
    ```
 
-   For the shared ingress-nginx controller, set the privacy-safe access format,
-   TLS 1.3 + AES-GCM cipher suite restriction, `ssl-reject-handshake` (disabling
-   nginx's default fake self-signed fallback certificate), and HSM-backed OpenSSL 3
-   `pkcs11-provider` edge TLS binding in the controller's installation values.
-   Apply it to an existing controller before exposing workloads and retain it
+   For the shared NGINX ingress controller, use a **pinned NGINX `>= 1.29.0` build with OpenSSL 3
+   `pkcs11-provider`** (matching `docs/architecture/implementation-technology-stack.md` and
+   `infra/key-management/Dockerfile.edge`; stock upstream `ingress-nginx` v1.15.1 ships NGINX 1.27.1,
+   which does **not** support `ssl_certificate_key "store:pkcs11:..."` and MUST NOT be used with
+   `edgeTlsCustody: hsm-edge`). Set the privacy-safe access format, TLS 1.3 + AES-GCM cipher suite
+   restriction, `ssl-reject-handshake` (disabling nginx's default fake self-signed fallback
+   certificate), and HSM-backed OpenSSL 3 `pkcs11-provider` edge TLS binding in the controller's
+   installation values. Apply it to an existing controller before exposing workloads and retain it
    across controller upgrades.
 
    ```sh
+   # Requires NGINX >= 1.29.0 with OpenSSL 3 pkcs11-provider (NOT stock ingress-nginx v1.15.1 / NGINX 1.27.1).
    kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
-     --patch '{"data":{"log-format-upstream":"status=$status","allow-snippet-annotations":"false","annotations-risk-level":"High","ssl-protocols":"TLSv1.3","ssl-reject-handshake":"true","http-snippet":"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;","server-snippet":"ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key \"store:pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private\";","hsts":"true","hsts-max-age":"63072000","hsts-include-subdomains":"true","hsts-preload":"true"}}'
+     --patch '{"metadata":{"annotations":{"bgow.eudi.bg/edge-tls-min-nginx-version":"1.29.0"}},"data":{"log-format-upstream":"status=$status","allow-snippet-annotations":"false","annotations-risk-level":"High","ssl-protocols":"TLSv1.3","ssl-reject-handshake":"true","http-snippet":"ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256;","server-snippet":"ssl_certificate /etc/bgow/edge-tls/fullchain.pem; ssl_certificate_key \"store:pkcs11:token=bgow-edge-tls;object=edge-tls-key;type=private\";","hsts":"true","hsts-max-age":"63072000","hsts-include-subdomains":"true","hsts-preload":"true"}}'
    ```
 
    Render and apply the StorageClass from the same chart, release name, namespace and

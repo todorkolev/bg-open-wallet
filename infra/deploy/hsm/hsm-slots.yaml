@@ -38,14 +38,16 @@ policy:
 #                 CU (alphanumeric + underscores only, <= 31 chars per AWS CloudHSM username rules),
 #                 distinct workload SPIFFE identity, and paired P-256 ES256 + Ed25519 C2SP keys,
 #                 so a compromise of the main cluster or another domain cannot forge cosignatures.
-#                 AWS CloudHSM v2 supports Ed25519 (CKM_EDDSA) ONLY on hsm2m.medium clusters in
-#                 NON_FIPS mode; the main cluster stays mode = FIPS.
+#                 AWS CloudHSM v2 supports Ed25519 ONLY on hsm2m.medium clusters in NON_FIPS mode
+#                 and Client SDK 5 signs Ed25519 via vendor mechanism CKM_CLOUDHSM_EDDSA (standard
+#                 PKCS#11 v3.0 CKM_EDDSA is rejected by CloudHSM); the main cluster stays mode = FIPS.
 #   partitioned - Thales Luna / Utimaco / Entrust: one partition (slot) per key domain, so
 #                 slotListIndex = slot_index (0..10); the chart's hsmSlots[].slotIndex must match.
 slot_model:
   cloudhsm:
     slot_list_index: 0
     isolation: per-domain-crypto-user
+    eddsa_mechanism: CKM_CLOUDHSM_EDDSA
     cluster_modes:
       main: FIPS
       witness: NON_FIPS
@@ -61,6 +63,7 @@ slot_model:
                 witness-audit-jws-signing-key, witness-audit-c2sp-signing-key]
   partitioned:
     slot_list_index: slot_index
+    eddsa_mechanism: CKM_EDDSA
     partitions: 11
 
 slots:
@@ -229,7 +232,7 @@ slots:
   - slot_index: 8
     partition_label: bgow-prod-witness-release-operator
     key_domain: witness-release-operator
-    witness_domain: release-operator
+    witness_domain: witness-release-operator
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
@@ -252,7 +255,8 @@ slots:
         key_label: bgow-witness-release-operator-ed25519-c2sp-v1
         algorithm: EdDSA
         curve: Ed25519
-        pkcs11_mechanism: CKM_EDDSA
+        pkcs11_mechanism: CKM_CLOUDHSM_EDDSA
+        partitioned_pkcs11_mechanism: CKM_EDDSA
         cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
         purpose: "release-operator external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
     rotation_period_days: 365
@@ -265,7 +269,7 @@ slots:
   - slot_index: 9
     partition_label: bgow-prod-witness-independent-review
     key_domain: witness-independent-review
-    witness_domain: independent-review
+    witness_domain: witness-independent-review
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
@@ -288,7 +292,8 @@ slots:
         key_label: bgow-witness-independent-review-ed25519-c2sp-v1
         algorithm: EdDSA
         curve: Ed25519
-        pkcs11_mechanism: CKM_EDDSA
+        pkcs11_mechanism: CKM_CLOUDHSM_EDDSA
+        partitioned_pkcs11_mechanism: CKM_EDDSA
         cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
         purpose: "independent-review external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
     rotation_period_days: 365
@@ -301,7 +306,7 @@ slots:
   - slot_index: 10
     partition_label: bgow-prod-witness-audit
     key_domain: witness-audit
-    witness_domain: audit
+    witness_domain: witness-audit
     hsm_cluster: witness
     custody: ops-keys-witness-broker
     cloudhsm_crypto_users:
@@ -324,7 +329,8 @@ slots:
         key_label: bgow-witness-audit-ed25519-c2sp-v1
         algorithm: EdDSA
         curve: Ed25519
-        pkcs11_mechanism: CKM_EDDSA
+        pkcs11_mechanism: CKM_CLOUDHSM_EDDSA
+        partitioned_pkcs11_mechanism: CKM_EDDSA
         cosignature_format: c2sp-tlog-cosignature-v1.0.1-type-0x04
         purpose: "audit external C2SP tlog-cosignature v1.0.1 timestamped type-0x04 signer"
     rotation_period_days: 365

@@ -129,6 +129,7 @@ internal data class AllocationIntent(
     val preparationLocked: Boolean = false,
     val dpopJkt: String? = null,
     val grantExpiresAt: Instant? = null,
+    val expiredSweeping: Boolean = false,
 )
 
 internal sealed interface BeginAllocationResult {
@@ -593,8 +594,33 @@ internal class AttestationStateStore(
     @Synchronized fun expiredAllocationIntents(now: Instant, dpopJkt: String? = null): List<AllocationIntent> = withLockedState {
         allocationIntents.values.filter { intent ->
             (dpopJkt == null || intent.dpopJkt == dpopJkt) &&
-                intent.grantExpiresAt != null && !now.isBefore(intent.grantExpiresAt)
+                (intent.expiredSweeping || (intent.grantExpiresAt != null && !now.isBefore(intent.grantExpiresAt)))
         }.map(AllocationIntent::copy)
+    }
+
+    @Synchronized fun markAllocationIntentSweeping(grantJti: String, now: Instant): AllocationIntent? = mutate(JournalWrite.SETTLEMENT) {
+        val existing = allocationIntents[grantJti] ?: return@mutate null
+        if (!existing.expiredSweeping && (existing.grantExpiresAt == null || now.isBefore(existing.grantExpiresAt))) {
+            return@mutate null
+        }
+        if (existing.expiredSweeping) return@mutate existing.copy()
+        val updated = existing.copy(expiredSweeping = true)
+        val staged = LinkedHashMap(allocationIntents).apply { put(grantJti, updated) }
+        persistUnlocked(allocationIntentRows = staged.values)
+        allocationIntents[grantJti] = updated
+        updated.copy()
+    }
+
+    @Synchronized fun recordOrphanedAllocationIntent(intent: AllocationIntent): Boolean = mutate(JournalWrite.SETTLEMENT) {
+        if (batches.containsKey(intent.grantJti)) return@mutate false
+        val sweeping = intent.copy(expiredSweeping = true)
+        if (allocationIntents[intent.grantJti] == sweeping) return@mutate true
+        val staged = LinkedHashMap(allocationIntents).apply { put(sweeping.grantJti, sweeping) }
+        val nextLastGeneration = maxOf(lastGenerationId, sweeping.generationId ?: 0L)
+        persistUnlocked(allocationIntentRows = staged.values, storedLastGenerationId = nextLastGeneration)
+        allocationIntents[sweeping.grantJti] = sweeping
+        lastGenerationId = nextLastGeneration
+        true
     }
 
     @Synchronized fun removeAllocationIntent(grantJti: String): Boolean = mutate(JournalWrite.SETTLEMENT) {
@@ -660,6 +686,7 @@ internal class AttestationStateStore(
             return@mutate BeginAllocationResult.ExistingBatch(existingBatch.copySafe())
         }
         val existing = allocationIntents[intent.grantJti]
+        if (existing != null && existing.expiredSweeping) throw ProtocolFailure(FailureReason.EXPIRED)
         if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         val familyJkt = intent.dpopJkt ?: existing?.dpopJkt
         if (existing != null && existing.dpopJkt != null && intent.dpopJkt != null && existing.dpopJkt != intent.dpopJkt) {
@@ -707,6 +734,7 @@ internal class AttestationStateStore(
         now: Instant,
     ): Pair<AllocationIntent, BatchRecord?> = mutate {
         val existing = allocationIntents[grantJti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        if (existing.expiredSweeping) throw ProtocolFailure(FailureReason.EXPIRED)
         if (existing.requestDigest != requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         if (existing.dpopJkt != null && existing.dpopJkt != dpopJkt) throw ProtocolFailure(FailureReason.CONFLICT)
         requireSingleInFlightForFamilyUnlocked(grantJti, dpopJkt, now)
@@ -1148,6 +1176,7 @@ internal class AttestationStateStore(
                     preparationLocked = meta?.get("preparation_locked")?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: false,
                     dpopJkt = meta?.let { text(it, "dpop_jkt") },
                     grantExpiresAt = meta?.let { time(it, "grant_expires_at") },
+                    expiredSweeping = meta?.get("expired_sweeping")?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: false,
                 )
                 loadedAllocationIntents[grantJti] = value
             }
@@ -1293,7 +1322,8 @@ internal class AttestationStateStore(
                     .put("request_digest", intent.requestDigest))
                 intent.batchValidUntil?.let { allocationValidity.put(intent.grantJti, it.epochSecond) }
                 if (intent.generationId != null || intent.createdAt != null || intent.priorGenerationId != null ||
-                    intent.preparationLocked || intent.dpopJkt != null || intent.grantExpiresAt != null
+                    intent.preparationLocked || intent.dpopJkt != null || intent.grantExpiresAt != null ||
+                    intent.expiredSweeping
                 ) {
                     val meta = JSON.createObjectNode()
                     intent.generationId?.let { meta.put("generation_id", it) }
@@ -1302,6 +1332,7 @@ internal class AttestationStateStore(
                     if (intent.preparationLocked) meta.put("preparation_locked", true)
                     intent.dpopJkt?.let { meta.put("dpop_jkt", it) }
                     intent.grantExpiresAt?.let { meta.putInstant("grant_expires_at", it) }
+                    if (intent.expiredSweeping) meta.put("expired_sweeping", true)
                     allocationMeta.set(intent.grantJti, meta)
                 }
             }

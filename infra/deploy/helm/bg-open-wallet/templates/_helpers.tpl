@@ -231,6 +231,7 @@ exact OPERATOR_MODULE, OPERATOR_ORIGIN, and backend connector.
 {{- $_ := set $baseEnv "OPERATOR_BACKEND_WRITES" (toString $mod.backendWrites) -}}
 {{- $_ := set $modSvc "env" $baseEnv -}}
 {{- $_ := set $modSvc "egressTargets" ($mod.egressTargets | default list) -}}
+{{- $_ := set $modSvc "extraEgress" (concat ($modSvc.extraEgress | default list) ($mod.extraEgress | default list)) -}}
 {{- $ing := deepCopy ($modSvc.ingress | default dict) -}}
 {{- $_ := set $ing "host" $mod.host -}}
 {{- $_ := set $ing "hosts" (list $mod.host) -}}
@@ -616,8 +617,12 @@ true
 {{- $hsmEdge := .Values.global.ingress.hsmEdge | default dict -}}
 {{- $hsmCert := $hsmEdge.certificatePath | default "" -}}
 {{- $hsmKeyUri := $hsmEdge.pkcs11KeyUri | default "" -}}
+{{- $hsmNginxVer := toString ($hsmEdge.nginxVersion | default "") -}}
 {{- if or (not ($hsmEdge.sslRejectHandshake | default false)) (not (hasPrefix "/" $hsmCert)) (not (hasPrefix "pkcs11:" $hsmKeyUri)) (not (contains "type=private" $hsmKeyUri)) -}}
 {{- fail "global.ingress.hsmEdge must enable sslRejectHandshake and bind certificatePath + pkcs11: private key URI under edgeTlsCustody=hsm-edge" -}}
+{{- end -}}
+{{- if not (regexMatch "^1\\.(29|[3-9][0-9])\\.[0-9]+$" $hsmNginxVer) -}}
+{{- fail (printf "global.ingress.hsmEdge.nginxVersion must pin NGINX >= 1.29.0 with OpenSSL 3 pkcs11-provider for store:pkcs11: ssl_certificate_key (got %q; stock ingress-nginx v1.15.1 ships NGINX 1.27.1 which rejects store:pkcs11:)" $hsmNginxVer) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -684,13 +689,13 @@ true
 {{- fail "trust-publication must mount the 30-day sealed trust archive via a read-only encrypted PersistentVolumeClaim (archivePvc), never a Kubernetes Secret (1 MiB etcd ceiling)" -}}
 {{- end -}}
 {{- $archivePvc := $svc.archivePvc | default dict -}}
-{{- if not (and $archivePvc.enabled (eq ($archivePvc.accessMode | default "") "ReadOnlyMany") ($archivePvc.readOnly | default false) $archivePvc.claimName $archivePvc.size $archivePvc.mountPath) -}}
-{{- fail "trust-publication requires archivePvc with enabled=true, accessMode=ReadOnlyMany, readOnly=true, claimName, size, and mountPath" -}}
+{{- if not (and $archivePvc.enabled (eq ($archivePvc.accessMode | default "") "ReadWriteMany") ($archivePvc.readOnly | default false) $archivePvc.claimName $archivePvc.size $archivePvc.mountPath) -}}
+{{- fail "trust-publication requires archivePvc with enabled=true, accessMode=ReadWriteMany (AWS EFS CSI), readOnly=true, claimName, size, and mountPath" -}}
 {{- end -}}
 {{- $archiveSc := tpl ($archivePvc.storageClassName | default $.Values.global.trustArchiveStorageClass | default "") $ -}}
 {{- $rwoSc := ($.Values.global.persistence | default dict).storageClassName | default "" -}}
 {{- if or (eq $archiveSc "") (and $rwoSc (eq $archiveSc $rwoSc)) (contains "gp3" (lower $archiveSc)) (contains "ebs" (lower $archiveSc)) -}}
-{{- fail (printf "trust-publication ReadOnlyMany archivePvc cannot use EBS/gp3 StorageClass %q; configure dedicated EFS global.trustArchiveStorageClass" $archiveSc) -}}
+{{- fail (printf "trust-publication multi-replica archivePvc cannot use EBS/gp3 StorageClass %q; configure dedicated EFS global.trustArchiveStorageClass" $archiveSc) -}}
 {{- end -}}
 {{- $archiveFiles := $archivePvc.files | default list -}}
 {{- $requiredArchiveFiles := list "bootstrap.jws" "bootstrap-signer.spki" "projection-chain.json" "time-chain.json" "time-chain.json.prepared-final" -}}
@@ -741,6 +746,27 @@ true
 {{- $mod := index $opModules $modKey | default dict -}}
 {{- if or (ne ($mod.module | default "") $spec.module) (ne ($mod.host | default "") $spec.host) -}}
 {{- fail (printf "operator-portal.modules.%s must declare module=%q and host=%q (got module=%q host=%q)" $modKey $spec.module $spec.host ($mod.module | default "") ($mod.host | default "")) -}}
+{{- end -}}
+{{- $modHasBackend8444 := false -}}
+{{- range $rule := (concat ($svc.extraEgress | default list) ($mod.extraEgress | default list)) -}}
+{{- $ruleHasPeer := false -}}
+{{- range $peer := ($rule.to | default list) -}}
+{{- if or (and (kindIs "map" $peer.podSelector) (or (gt (len ($peer.podSelector.matchLabels | default dict)) 0) (gt (len ($peer.podSelector.matchExpressions | default list)) 0))) (and (kindIs "map" $peer.ipBlock) (ne ($peer.ipBlock.cidr | default "") "") (ne ($peer.ipBlock.cidr | default "") "0.0.0.0/0")) -}}
+{{- $ruleHasPeer = true -}}
+{{- end -}}
+{{- end -}}
+{{- $ruleHas8444 := false -}}
+{{- range $p := ($rule.ports | default list) -}}
+{{- if and (eq (upper (toString ($p.protocol | default "TCP"))) "TCP") (eq (printf "%v" ($p.port | default "")) "8444") -}}
+{{- $ruleHas8444 = true -}}
+{{- end -}}
+{{- end -}}
+{{- if and $ruleHasPeer $ruleHas8444 -}}
+{{- $modHasBackend8444 = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $modHasBackend8444 -}}
+{{- fail (printf "operator-portal.modules.%s must declare an explicit extraEgress rule permitting TCP 8444 to its OPERATOR_BACKEND_ORIGIN backend" $modKey) -}}
 {{- end -}}
 {{- end -}}
 {{- $opArgs := $svc.args | default list -}}
@@ -1045,9 +1071,9 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- end -}}
 {{- $slotNames := dict -}}
 {{- $witnessBrokers := dict
-  "ops-keys-witness-release-operator" "release-operator"
-  "ops-keys-witness-independent-review" "independent-review"
-  "ops-keys-witness-audit" "audit"
+  "ops-keys-witness-release-operator" "witness-release-operator"
+  "ops-keys-witness-independent-review" "witness-independent-review"
+  "ops-keys-witness-audit" "witness-audit"
 -}}
 {{- $allowedHsmBrokers := list "ops-keys" "ops-keys-witness-release-operator" "ops-keys-witness-independent-review" "ops-keys-witness-audit" -}}
 {{- range $name, $svc := .Values.services -}}
@@ -1066,10 +1092,10 @@ unknown slot models, inconsistent partition indices, and a witness not on its ow
 {{- end -}}
 {{- $brokerDomain := ($svc.env | default dict).BGOW_BROKER_DOMAIN | default "" -}}
 {{- if ne $brokerDomain $expectedDomain -}}
-{{- fail (printf "%s must pin BGOW_BROKER_DOMAIN=%q (got %q)" $name $expectedDomain $brokerDomain) -}}
+{{- fail (printf "%s must pin BGOW_BROKER_DOMAIN=%q matching infra/key-management/catalogue.json (got %q)" $name $expectedDomain $brokerDomain) -}}
 {{- end -}}
-{{- if or (ne (len ($svc.hsmSlots | default list)) 1) (ne ((first $svc.hsmSlots).name | default "") (printf "witness-%s" $expectedDomain)) -}}
-{{- fail (printf "%s must declare exactly one hsmSlots entry named witness-%s" $name $expectedDomain) -}}
+{{- if or (ne (len ($svc.hsmSlots | default list)) 1) (ne ((first $svc.hsmSlots).name | default "") $expectedDomain) -}}
+{{- fail (printf "%s must declare exactly one hsmSlots entry named %s" $name $expectedDomain) -}}
 {{- end -}}
 {{- else if eq $cluster "witness" -}}
 {{- fail (printf "Service %s may not use the independent witness HSM cluster" $name) -}}

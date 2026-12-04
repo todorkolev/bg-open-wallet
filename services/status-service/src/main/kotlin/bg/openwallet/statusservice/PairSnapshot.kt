@@ -175,6 +175,12 @@ class PairSnapshotPublisher(
     }
 }
 
+data class SnapshotChainLink(
+    val head: PairSnapshotHead,
+    val mdoc: List<SnapshotListRow>,
+    val sdJwt: List<SnapshotListRow>,
+)
+
 class PidSnapshotConsumer(
     private val profileId: String,
     private val runId: String,
@@ -193,23 +199,59 @@ class PidSnapshotConsumer(
     private var accepted: PairSnapshotHead? = null
 
     @Synchronized
-    fun stageAndCommit(candidate: PairSnapshotHead, mdoc: List<SnapshotListRow>, sdJwt: List<SnapshotListRow>): Boolean {
+    fun stageAndCommit(candidate: PairSnapshotHead, mdoc: List<SnapshotListRow>, sdJwt: List<SnapshotListRow>): Boolean =
+        stageAndCommitChain(listOf(SnapshotChainLink(candidate, mdoc, sdJwt)))
+
+    /**
+     * Atomically verifies and commits a contiguous ordered snapshot chain from the pinned genesis (sequence 0)
+     * or locally accepted head through one current unexpired target head. Historical links (0..N-1) are verified
+     * for cryptographic authenticity, genesis pin, sequence continuity, previous_digest linkage, and exact signed
+     * validity interval without failing solely because they have since expired; only the final target head (and
+     * every list it references) must be unexpired at [clock].
+     */
+    @Synchronized
+    fun stageAndCommitChain(chain: List<SnapshotChainLink>): Boolean {
+        if (chain.isEmpty()) return false
+        val now = clock.instant()
+        var cursor = accepted
+        for ((index, link) in chain.withIndex()) {
+            val verified = verifyLink(
+                candidate = link.head,
+                mdoc = link.mdoc,
+                sdJwt = link.sdJwt,
+                prior = cursor,
+                now = now,
+                requireUnexpired = index == chain.lastIndex,
+            ) ?: return false
+            cursor = verified
+        }
+        accepted = cursor
+        return true
+    }
+
+    private fun verifyLink(
+        candidate: PairSnapshotHead,
+        mdoc: List<SnapshotListRow>,
+        sdJwt: List<SnapshotListRow>,
+        prior: PairSnapshotHead?,
+        now: Instant,
+        requireUnexpired: Boolean,
+    ): PairSnapshotHead? {
         val candidateBytes = candidate.compact.bytes()
-        if (candidateBytes.size > 262_144) return false
+        if (candidateBytes.size > 262_144) return null
         val payload = runCatching {
             CompactJwsCodec(signer).verify(
                 candidateBytes, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
                 PID_SNAPSHOT_FIELDS,
                 statusHeader = false,
             )
-        }.getOrNull() ?: return false
-        val now = clock.instant()
-        val prior = accepted
+        }.getOrNull() ?: return null
         val expectedPrior = prior?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
         val expectedSequence = prior?.sequence?.plus(1) ?: 0L
         val candidateDigest = sha256Hex(candidateBytes)
-        if (expectedSequence == 0L && candidateDigest != expectedGenesisDigest) return false
-        if (candidate.sequence != expectedSequence || candidate.previousDigest != expectedPrior || !now.isBefore(candidate.expiresAt) ||
+        if (expectedSequence == 0L && candidateDigest != expectedGenesisDigest) return null
+        if (candidate.sequence != expectedSequence || candidate.previousDigest != expectedPrior ||
+            (requireUnexpired && !now.isBefore(candidate.expiresAt)) ||
             candidate.issuedAt.nano != 0 || candidate.expiresAt.nano != 0 ||
             (prior != null && candidate.issuedAt.isBefore(prior.issuedAt)) ||
             candidate.issuedAt.isAfter(now.plusSeconds(300)) ||
@@ -217,25 +259,24 @@ class PidSnapshotConsumer(
             payload["sequence"]?.asLong() != candidate.sequence || payload["issued_at"]?.asString() != candidate.issuedAt.toString() ||
             payload["expires_at"]?.asString() != candidate.expiresAt.toString() || payload["previous_digest"]?.asString() != expectedPrior ||
             snapshotRows(payload[PidStatusLane.MDOC.snapshotField]) != mdoc || snapshotRows(payload[PidStatusLane.SD_JWT.snapshotField]) != sdJwt
-        ) return false
+        ) return null
         val isFinal = plannedTeardown != null && candidate.sequence > 0L &&
             candidate.issuedAt == plannedTeardown &&
             candidate.expiresAt == plannedTeardown.plus(Duration.ofDays(31))
         val isOrdinary = candidate.expiresAt == candidate.issuedAt.plus(Duration.ofHours(24)) &&
             (plannedTeardown == null || candidate.issuedAt.isBefore(plannedTeardown))
-        if (!isOrdinary && !isFinal) return false
-        if (mdoc.isEmpty() || sdJwt.isEmpty() || (mdoc + sdJwt).map(SnapshotListRow::uri).distinct().size != mdoc.size + sdJwt.size) return false
+        if (!isOrdinary && !isFinal) return null
+        if (mdoc.isEmpty() || sdJwt.isEmpty() || (mdoc + sdJwt).map(SnapshotListRow::uri).distinct().size != mdoc.size + sdJwt.size) return null
         if (mdoc.any { !PidStatusLane.MDOC.isCanonicalUri(runId, it.uri) } ||
             sdJwt.any { !PidStatusLane.SD_JWT.isCanonicalUri(runId, it.uri) }
-        ) return false
-        if ((mdoc + sdJwt).any { row ->
+        ) return null
+        if (requireUnexpired && (mdoc + sdJwt).any { row ->
                 val bytes = objectStore.get(row.compactJwsSha256)?.bytes()
                 bytes == null || sha256Hex(bytes) != row.compactJwsSha256 ||
                     runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence, now = now) }.isFailure
             }
-        ) return false
-        accepted = candidate.copy(compact = ExactBytes(candidateBytes))
-        return true
+        ) return null
+        return candidate.copy(compact = ExactBytes(candidateBytes))
     }
 
     @Synchronized fun current(): PairSnapshotHead? {

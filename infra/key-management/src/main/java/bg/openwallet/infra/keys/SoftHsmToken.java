@@ -37,8 +37,11 @@ import sun.security.pkcs11.wrapper.PKCS11;
 public class SoftHsmToken implements AutoCloseable {
     static final Path SOFTHSM_MODULE = Path.of("/usr/lib/softhsm/libsofthsm2.so");
     static final String SOFTHSM_MODULE_SHA256 = "10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e";
+    /** AWS CloudHSM Client SDK 5 vendor-defined Ed25519 signing mechanism (CKM_VENDOR_DEFINED + 0x1057). */
+    static final long CKM_CLOUDHSM_EDDSA = CKM_VENDOR_DEFINED + 0x1057L;
+    private static final Path CLOUDHSM_MODULE = Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so");
     private static final Set<Path> PRODUCTION_LIBRARIES = Set.of(
-        Path.of("/opt/cloudhsm/lib/libcloudhsm_pkcs11.so"),
+        CLOUDHSM_MODULE,
         Path.of("/opt/hsm/lib/libCryptoki2_64.so"),
         Path.of("/opt/hsm/lib/libcs_pkcs11_R3.so"),
         Path.of("/opt/hsm/lib/libcknfast.so")
@@ -52,6 +55,7 @@ public class SoftHsmToken implements AutoCloseable {
     private static final byte[] P256_SPKI_PREFIX = HexFormat.of().parseHex("3059301306072a8648ce3d020106082a8648ce3d030107034200");
     private final PKCS11 pkcs11;
     private final long session;
+    private final long edDsaSignMechanism;
     private final Map<String, Long> privateHandles = new HashMap<>();
     private final Map<String, byte[]> publicSpkis = new HashMap<>();
 
@@ -59,6 +63,7 @@ public class SoftHsmToken implements AutoCloseable {
     SoftHsmToken() {
         this.pkcs11 = null;
         this.session = -1L;
+        this.edDsaSignMechanism = CKM_EDDSA;
     }
 
     public SoftHsmToken(String expectedTokenLabel, Path pinFile) throws Exception {
@@ -88,6 +93,15 @@ public class SoftHsmToken implements AutoCloseable {
             }
         }
         if (assigned == -1) throw new SecurityException("assigned token is absent");
+        long[] supportedMechanisms = null;
+        if (selection.edDsaMechanism() == EdDsaMechanism.AUTO) {
+            try {
+                supportedMechanisms = pkcs11.C_GetMechanismList(assigned);
+            } catch (Exception ignored) {
+                // Fall back to module-based mechanism selection if mechanism listing is unavailable.
+            }
+        }
+        this.edDsaSignMechanism = resolveEdDsaMechanism(selection.edDsaMechanism(), selection.library(), supportedMechanisms);
         session = pkcs11.C_OpenSession(assigned, CKF_SERIAL_SESSION | CKF_RW_SESSION, null, null);
         byte[] bytes = Files.readAllBytes(pinFile);
         try {
@@ -96,6 +110,53 @@ public class SoftHsmToken implements AutoCloseable {
             try { pkcs11.C_Login(session, CKU_USER, pin); }
             finally { Arrays.fill(pin, '\0'); }
         } finally { Arrays.fill(bytes, (byte) 0); }
+    }
+
+    /** Deployment-selectable Ed25519 PKCS#11 signing mechanism (`BGOW_HSM_EDDSA_MECHANISM`). */
+    enum EdDsaMechanism {
+        AUTO,
+        CKM_EDDSA,
+        CKM_CLOUDHSM_EDDSA;
+
+        static EdDsaMechanism parse(String raw) {
+            if (raw == null || raw.isBlank()) return AUTO;
+            return switch (raw.trim()) {
+                case "AUTO" -> AUTO;
+                case "CKM_EDDSA" -> CKM_EDDSA;
+                case "CKM_CLOUDHSM_EDDSA" -> CKM_CLOUDHSM_EDDSA;
+                default -> throw new SecurityException(
+                    "BGOW_HSM_EDDSA_MECHANISM must be AUTO, CKM_EDDSA, or CKM_CLOUDHSM_EDDSA");
+            };
+        }
+    }
+
+    static long resolveEdDsaMechanism(EdDsaMechanism configured, Path library, long[] supportedMechanisms) {
+        return switch (configured) {
+            case CKM_EDDSA -> CKM_EDDSA;
+            case CKM_CLOUDHSM_EDDSA -> CKM_CLOUDHSM_EDDSA;
+            case AUTO -> {
+                if (supportedMechanisms != null) {
+                    boolean hasStandard = false;
+                    boolean hasCloudHsm = false;
+                    for (long mechanism : supportedMechanisms) {
+                        if (mechanism == CKM_EDDSA) hasStandard = true;
+                        else if (mechanism == CKM_CLOUDHSM_EDDSA) hasCloudHsm = true;
+                    }
+                    if (hasStandard) yield CKM_EDDSA;
+                    if (hasCloudHsm) yield CKM_CLOUDHSM_EDDSA;
+                }
+                yield isCloudHsmLibrary(library) ? CKM_CLOUDHSM_EDDSA : CKM_EDDSA;
+            }
+        };
+    }
+
+    private static boolean isCloudHsmLibrary(Path library) {
+        return library != null && (library.equals(CLOUDHSM_MODULE)
+            || library.getFileName().toString().toLowerCase(Locale.ROOT).contains("cloudhsm"));
+    }
+
+    long edDsaSignMechanism() {
+        return edDsaSignMechanism;
     }
 
     private static String libraryDigest(Path library) throws IOException {
@@ -110,7 +171,11 @@ public class SoftHsmToken implements AutoCloseable {
      * The PKCS#11 module, slot index and token label one broker process uses.
      * {@code slotIndex == -1} selects the unique present slot whose token carries {@code tokenLabel}.
      */
-    record ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel) {
+    record ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel, EdDsaMechanism edDsaMechanism) {
+        ModuleSelection(Path library, String librarySha256, int slotIndex, String tokenLabel) {
+            this(library, librarySha256, slotIndex, tokenLabel, EdDsaMechanism.AUTO);
+        }
+
         static ModuleSelection resolve(Map<String, String> env, String expectedTokenLabel) {
             boolean production = BrokerEnvironment.isProduction(env);
             String forbidFlag = env.get("BGOW_HSM_FORBID_SOFTHSM");
@@ -174,7 +239,8 @@ public class SoftHsmToken implements AutoCloseable {
             if (label == null || !TOKEN_LABEL.matcher(label).matches() || !label.equals(label.trim())) {
                 throw new SecurityException("PKCS#11 token label must be 1..32 printable ASCII characters");
             }
-            return new ModuleSelection(library, sha256, slotIndex, label);
+            EdDsaMechanism edDsaMechanism = EdDsaMechanism.parse(env.get("BGOW_HSM_EDDSA_MECHANISM"));
+            return new ModuleSelection(library, sha256, slotIndex, label, edDsaMechanism);
         }
 
         private static boolean namesSoftHsm(Path path) {
@@ -604,7 +670,7 @@ public class SoftHsmToken implements AutoCloseable {
     public synchronized byte[] sign(String keyId, byte[] message) throws Exception {
         Long key = privateHandles.get(keyId);
         if (key == null) throw new SecurityException("Ed25519 key was not provisioned");
-        pkcs11.C_SignInit(session, new CK_MECHANISM(CKM_EDDSA), key);
+        pkcs11.C_SignInit(session, new CK_MECHANISM(edDsaSignMechanism), key);
         byte[] signature = pkcs11.C_Sign(session, message.clone());
         if (signature.length != 64) throw new SecurityException("unexpected Ed25519 signature length");
         return signature;

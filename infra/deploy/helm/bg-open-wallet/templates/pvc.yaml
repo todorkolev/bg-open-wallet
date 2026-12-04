@@ -1,6 +1,9 @@
 {{- /*
-Read-only encrypted PersistentVolumeClaims for sealed archives (e.g. trust-publication 30-day
-run archive) so multi-megabyte archives never hit the 1 MiB Kubernetes Secret/etcd ceiling.
+Encrypted PersistentVolumeClaims for sealed archives (e.g. trust-publication 30-day run archive)
+so multi-megabyte archives never hit the 1 MiB Kubernetes Secret/etcd ceiling.
+AWS EFS CSI dynamic access-point provisioning supports ReadWriteMany (not ReadOnlyMany); read-only
+access is strictly enforced on every pod via persistentVolumeClaim.readOnly=true, container
+volumeMounts[].readOnly=true, and EFS Access Point directoryPerms=0550.
 */ -}}
 {{- range $serviceName, $svc := .Values.services }}
 {{- if and $svc.enabled $svc.archivePvc $svc.archivePvc.enabled }}
@@ -13,11 +16,14 @@ run archive) so multi-megabyte archives never hit the 1 MiB Kubernetes Secret/et
 {{- $rwoClass := ($.Values.global.persistence | default dict).storageClassName | default "" }}
 {{- $scLower := lower $storageClass }}
 {{- if or (and $rwoClass (eq $storageClass $rwoClass)) (contains "gp3" $scLower) (contains "ebs" $scLower) }}
-{{- fail (printf "services.%s.archivePvc ReadOnlyMany claim cannot use EBS/gp3 StorageClass %q (AWS EBS supports ReadWriteOnce only; use global.trustArchiveStorageClass / efs.csi.aws.com)" $serviceName $storageClass) }}
+{{- fail (printf "services.%s.archivePvc multi-replica claim cannot use EBS/gp3 StorageClass %q (AWS EBS supports ReadWriteOnce only; use global.trustArchiveStorageClass / efs.csi.aws.com)" $serviceName $storageClass) }}
 {{- end }}
-{{- $accessMode := $pvc.accessMode | default "ReadOnlyMany" }}
-{{- if ne $accessMode "ReadOnlyMany" }}
-{{- fail (printf "services.%s.archivePvc.accessMode must be ReadOnlyMany (got %q)" $serviceName $accessMode) }}
+{{- $accessMode := $pvc.accessMode | default "ReadWriteMany" }}
+{{- if ne $accessMode "ReadWriteMany" }}
+{{- fail (printf "services.%s.archivePvc.accessMode must be ReadWriteMany for AWS EFS CSI dynamic provisioning (got %q; ReadOnlyMany is rejected by efs.csi.aws.com, and pods mount the PVC strictly readOnly: true)" $serviceName $accessMode) }}
+{{- end }}
+{{- if not ($pvc.readOnly | default false) }}
+{{- fail (printf "services.%s.archivePvc.readOnly must be true so pods mount the sealed archive strictly read-only" $serviceName) }}
 {{- end }}
 {{- $files := $pvc.files | default list }}
 {{- if not $files }}

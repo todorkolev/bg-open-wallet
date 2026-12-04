@@ -23,6 +23,10 @@ interface KeyOperations {
 }
 
 internal const val MAX_MOBILE_TRUST_LIST_BYTES = 1_000_000
+internal const val DEFAULT_PID_ISSUER_SVID = "spiffe://bg-open-wallet.test/pid-provider"
+internal const val DEFAULT_POA_ISSUER_SVID = "spiffe://bg-open-wallet.test/attestation-provider"
+
+internal enum class IssuerCallbackRole { PID, POA }
 
 class WalletProviderConfig(
     val profileId: String,
@@ -53,6 +57,10 @@ class WalletProviderConfig(
     internal val strictAssuranceRequired: Boolean = (profileId != SYNTHETIC_ONBOARDING_PROFILE_ID),
     issuerNonceVerificationKeys: Map<String, PublicKey> = emptyMap(),
     selfCareHost: String = SELFCARE_RP_ID,
+    val pidIssuerPeerIdentity: String = DEFAULT_PID_ISSUER_SVID,
+    val poaIssuerPeerIdentity: String = DEFAULT_POA_ISSUER_SVID,
+    pidIssuerCallbackSecret: ByteArray? = null,
+    poaIssuerCallbackSecret: ByteArray? = null,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     internal val selfCareHost = requireSelfCareHost(selfCareHost)
@@ -68,9 +76,37 @@ class WalletProviderConfig(
         }
     }
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
+    private val pidIssuerCallbackSecretBytes = pidIssuerCallbackSecret?.copyOf()
+    private val poaIssuerCallbackSecretBytes = poaIssuerCallbackSecret?.copyOf()
     val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
 
+    internal fun hasDistinctIssuerSecrets(): Boolean =
+        pidIssuerCallbackSecretBytes != null || poaIssuerCallbackSecretBytes != null
+
+    internal fun callbackSecretFor(role: IssuerCallbackRole?): ByteArray = when (role) {
+        IssuerCallbackRole.PID -> pidIssuerCallbackSecretBytes?.copyOf() ?: issuerCallbackSecretBytes.copyOf()
+        IssuerCallbackRole.POA -> poaIssuerCallbackSecretBytes?.copyOf() ?: issuerCallbackSecretBytes.copyOf()
+        null -> issuerCallbackSecretBytes.copyOf()
+    }
+
     init {
+        require(pidIssuerPeerIdentity.isNotBlank() && poaIssuerPeerIdentity.isNotBlank()) {
+            "Issuer mTLS peer identities must not be blank"
+        }
+        require(pidIssuerPeerIdentity != poaIssuerPeerIdentity) {
+            "PID and PoA issuer mTLS peer identities must be distinct"
+        }
+        pidIssuerCallbackSecretBytes?.let {
+            require(it.size >= 32) { "PID issuer callback secret must be at least 32 bytes" }
+        }
+        poaIssuerCallbackSecretBytes?.let {
+            require(it.size >= 32) { "PoA issuer callback secret must be at least 32 bytes" }
+        }
+        if (pidIssuerCallbackSecretBytes != null && poaIssuerCallbackSecretBytes != null) {
+            require(!pidIssuerCallbackSecretBytes.contentEquals(poaIssuerCallbackSecretBytes)) {
+                "PID and PoA issuer callback secrets must be distinct"
+            }
+        }
         require(this.issuerNonceVerificationKeys.values.all { (it as? ECPublicKey)?.params?.order == P256_ORDER } &&
             this.issuerNonceVerificationKeys.values.map { Encoding.sha256Hex(it.encoded) }.distinct().size == this.issuerNonceVerificationKeys.size) {
             "Nonce verification requires a distinct P-256 pin per issuer"
@@ -668,7 +704,40 @@ class WalletProviderService(
         (unit.state == UnitState.OPERATIONAL || unit.state == UnitState.VALID) &&
             (lifecycle == null || lifecycle.verifierUnitStates(setOf(unit.unitHandle))[unit.unitHandle] == "ACTIVE")
 
-    private fun authenticateIssuerCallback(payload: ByteArray, timestamp: String, signature: ByteArray): JsonValue.Object {
+    internal fun requirePidIssuerPeer(peerIdentity: String) {
+        if (peerIdentity != config.pidIssuerPeerIdentity) {
+            throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+        }
+    }
+
+    internal fun requirePoaIssuerPeer(peerIdentity: String) {
+        if (peerIdentity != config.poaIssuerPeerIdentity) {
+            throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+        }
+    }
+
+    private fun resolvePeerIssuerRole(authenticatedPeerIdentity: String?): IssuerCallbackRole? {
+        if (authenticatedPeerIdentity == null) return null
+        return when (authenticatedPeerIdentity) {
+            config.pidIssuerPeerIdentity -> IssuerCallbackRole.PID
+            config.poaIssuerPeerIdentity -> IssuerCallbackRole.POA
+            else -> throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+        }
+    }
+
+    private fun verifyHmac(secret: ByteArray, authenticated: ByteArray, signatureBytes: ByteArray): Boolean {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret, "HmacSHA256"))
+        return Encoding.constantTimeEqual(mac.doFinal(authenticated), signatureBytes)
+    }
+
+    private fun authenticateIssuerCallback(
+        payload: ByteArray,
+        timestamp: String,
+        signature: ByteArray,
+        authenticatedPeerIdentity: String? = null,
+    ): Pair<JsonValue.Object, IssuerCallbackRole?> {
+        val peerRole = resolvePeerIssuerRole(authenticatedPeerIdentity)
         val payloadBytes = payload.copyOf()
         val signatureBytes = signature.copyOf()
         val signedAt = runCatching { Instant.ofEpochSecond(timestamp.toLong()) }.getOrNull()
@@ -677,25 +746,65 @@ class WalletProviderService(
             throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
         }
         val authenticated = timestamp.toByteArray(StandardCharsets.US_ASCII) + byteArrayOf('.'.code.toByte()) + payloadBytes
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(config.issuerCallbackSecret, "HmacSHA256"))
-        if (!Encoding.constantTimeEqual(mac.doFinal(authenticated), signatureBytes)) {
-            throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
+        val effectiveRole: IssuerCallbackRole? = if (peerRole != null) {
+            if (!verifyHmac(config.callbackSecretFor(peerRole), authenticated, signatureBytes)) {
+                throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
+            }
+            peerRole
+        } else if (config.hasDistinctIssuerSecrets()) {
+            val matchesPid = verifyHmac(config.callbackSecretFor(IssuerCallbackRole.PID), authenticated, signatureBytes)
+            val matchesPoa = verifyHmac(config.callbackSecretFor(IssuerCallbackRole.POA), authenticated, signatureBytes)
+            when {
+                matchesPid && !matchesPoa -> IssuerCallbackRole.PID
+                matchesPoa && !matchesPid -> IssuerCallbackRole.POA
+                matchesPid && matchesPoa -> null
+                else -> throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
+            }
+        } else {
+            if (!verifyHmac(config.callbackSecretFor(null), authenticated, signatureBytes)) {
+                throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
+            }
+            null
         }
-        return Json.parse(payloadBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+        val json = Json.parse(payloadBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
+        return json to effectiveRole
     }
 
-    internal fun handleIssuerNonceCallback(payload: ByteArray, timestamp: String, signature: ByteArray): Pair<String, Instant> {
-        val json = authenticateIssuerCallback(payload, timestamp, signature)
+    private fun requireAuthorizedIssuerRole(actual: IssuerCallbackRole?, required: IssuerCallbackRole) {
+        if (actual != null && actual != required) {
+            throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+        }
+    }
+
+    private fun configuredPidOrigins(): Set<String> = setOfNotNull(
+        config.expectedIssuers[IssuanceKind.PID_MDOC],
+        config.expectedIssuers[IssuanceKind.PID_SD_JWT_VC],
+    ).mapTo(linkedSetOf()) { canonicalHttpsOrigin(it, allowTrailingSlash = true, label = "PID issuer") }
+
+    internal fun handleIssuerNonceCallback(
+        payload: ByteArray,
+        timestamp: String,
+        signature: ByteArray,
+        authenticatedPeerIdentity: String? = null,
+    ): Pair<String, Instant> {
+        val (json, role) = authenticateIssuerCallback(payload, timestamp, signature, authenticatedPeerIdentity)
         if (json.fields.keys == setOf("signed_nonce")) {
             val now = clock.instant()
             requireIssuanceOpen(null)
             val nonce = verifySignedIssuerNonce(json.string("signed_nonce"), config.issuerNonceVerificationKeys, now)
+            if (role != null) {
+                val pidOrigins = configuredPidOrigins()
+                val isPidIssuer = nonce.issuer in pidOrigins
+                if ((role == IssuerCallbackRole.PID && !isPidIssuer) || (role == IssuerCallbackRole.POA && isPidIssuer)) {
+                    throw WalletProviderException("WUA_ISSUER_PEER_FORBIDDEN")
+                }
+            }
             repository.registerSignedNonce(nonce, now, clock::instant, config.plannedTeardown)
             return nonce.replayId to nonce.expiresAt
         }
         if (json.fields.keys == setOf("poa_nonce", "run_id", "issued_at", "expires_at")) {
+            requireAuthorizedIssuerRole(role, IssuerCallbackRole.POA)
             val now = clock.instant()
             requireIssuanceOpen(null)
             val value = json.string("poa_nonce")
@@ -710,6 +819,7 @@ class WalletProviderService(
             return nonce.digest to nonce.expiresAt
         }
         if (json.fields.keys == setOf("pid_nonce", "run_id", "issued_at", "expires_at")) {
+            requireAuthorizedIssuerRole(role, IssuerCallbackRole.PID)
             val now = clock.instant()
             requireIssuanceOpen(null)
             val value = json.string("pid_nonce")
@@ -723,14 +833,16 @@ class WalletProviderService(
             repository.registerPidNonce(nonce, now, clock::instant, config.plannedTeardown)
             return nonce.digest to nonce.expiresAt
         }
-        val nonce = registerIssuerNonce(json)
+        val nonce = registerIssuerNonce(json, role)
         return nonce.receiptId to nonce.expiresAt
     }
 
-    fun registerIssuerNonce(payload: ByteArray, timestamp: String, signature: ByteArray): IssuerNonce =
-        registerIssuerNonce(authenticateIssuerCallback(payload, timestamp, signature))
+    fun registerIssuerNonce(payload: ByteArray, timestamp: String, signature: ByteArray): IssuerNonce {
+        val (json, role) = authenticateIssuerCallback(payload, timestamp, signature)
+        return registerIssuerNonce(json, role)
+    }
 
-    private fun registerIssuerNonce(json: JsonValue.Object): IssuerNonce {
+    private fun registerIssuerNonce(json: JsonValue.Object, role: IssuerCallbackRole? = null): IssuerNonce {
         requireIssuanceOpen(null)
         if (json.fields.keys != setOf(
                 "account_handle", "issuance_kind", "issuer", "maximum_credential_valid_until", "nonce",
@@ -739,6 +851,8 @@ class WalletProviderService(
         ) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
         val kind = runCatching { IssuanceKind.valueOf(json.string("issuance_kind")) }.getOrNull()
             ?: throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
+        val expectedRole = if (kind == IssuanceKind.PROOF_OF_AGE) IssuerCallbackRole.POA else IssuerCallbackRole.PID
+        requireAuthorizedIssuerRole(role, expectedRole)
         val issuer = json.string("issuer")
         val expectedIssuer = config.expectedIssuers[kind]
             ?: throw WalletProviderException("WUA_TARGET_ISSUER_REJECTED")

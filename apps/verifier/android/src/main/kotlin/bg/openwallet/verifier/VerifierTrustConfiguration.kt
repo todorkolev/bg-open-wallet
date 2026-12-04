@@ -4,6 +4,8 @@ import android.content.Context
 import bg.openwallet.androidwallet.ProximityReaderAccessPolicy
 import bg.openwallet.androidwallet.ReaderAccessCrlCheckpoint
 import bg.openwallet.androidwallet.ReaderAccessCrlCheckpointStore
+import bg.openwallet.androidwallet.RpProjectionCheckpoint
+import bg.openwallet.androidwallet.RpProjectionCheckpointStore
 import bg.openwallet.verifier.proximity.AndroidReaderProvisioningKeyStore
 import bg.openwallet.verifier.proximity.LoadedIacaTrustList
 import bg.openwallet.verifier.proximity.PoaVerifierTrust
@@ -16,6 +18,7 @@ import bg.openwallet.verifier.proximity.VerifierTrustedTime
 import java.io.File
 import java.math.BigInteger
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.cert.X509Certificate
 import java.security.spec.X509EncodedKeySpec
@@ -43,12 +46,14 @@ internal class VerifierTrustConfiguration(
     private val trustList = FileTextStore(File(directory, "iaca-trust-list.jws"))
     private val trustSequence = FileTextStore(File(directory, "iaca-trust-list.sequence"))
     private val epochStore = FileTextStore(File(directory, "trust-status-epoch.json"), MAX_STATUS_IMPORT_BYTES)
+    private val legacyProjectionStore = FileTextStore(File(directory, "trust-projection-chain.jws"), MAX_TRUST_REFRESH_BYTES)
+    private val legacyStatusStore = FileTextStore(File(directory, "status-lists.jws"), MAX_STATUS_IMPORT_BYTES)
     private var cached: LoadedIacaTrustList? = null
     private val packagedPoaTrust = poaTrust
     private var epochLoaded = false
     private var hasPersistedProjection = false
     private var persistedProjection: PoaVerifierTrust.Companion.SignedTrustProjection? = null
-    private var persistedChainLines: List<String> = emptyList()
+    private var persistedHeadCheckpoint: PoaVerifierTrust.Companion.PersistedProjectionCheckpoint? = null
     private var persistedCrlDer: ByteArray? = null
     private var cachedStatusBundle: VerifierStatusListBundle? = null
     private var cachedStatusText: String? = null
@@ -61,7 +66,7 @@ internal class VerifierTrustConfiguration(
 
     private class StagedTrustProjection(
         val verified: PoaVerifierTrust.Companion.SignedTrustProjection,
-        val persistedChain: List<String>,
+        val headCheckpoint: PoaVerifierTrust.Companion.PersistedProjectionCheckpoint,
         val crlDer: ByteArray?,
     )
 
@@ -229,21 +234,18 @@ internal class VerifierTrustConfiguration(
                 }
             }
         }
-        val persistedChain = buildList {
-            if (checkpoint != null && persistedChainLines.isNotEmpty()) {
-                addAll(persistedChainLines)
-                for (entry in chain.map(String::trim)) {
-                    if (lastOrNull() != entry) add(entry)
-                }
-            } else {
-                addAll(chain.map(String::trim))
-            }
+        // Persist ONLY the verified current accepted projection head + chain checkpoint metadata (O(1) storage).
+        val headJws = chain.last().trim()
+        val headCheckpoint = PoaVerifierTrust.Companion.PersistedProjectionCheckpoint(
+            headJws = headJws,
+            genesisDigest = persistedHeadCheckpoint?.genesisDigest ?: genesisPin ?: verified.trust.initialTrustProjectionDigest,
+            head = verified.head,
+            projectionSigners = verified.trust.trustProjectionSigners,
+        )
+        require(headJws.toByteArray(Charsets.UTF_8).size <= MAX_TRUST_REFRESH_BYTES) {
+            "Trust projection head exceeds storage limit"
         }
-        val encodedChainBytes = persistedChain.joinToString("\n").toByteArray(Charsets.UTF_8).size
-        require(encodedChainBytes <= MAX_TRUST_REFRESH_BYTES) {
-            "Trust projection chain exceeds storage limit"
-        }
-        return StagedTrustProjection(verified, persistedChain, effectiveCrl)
+        return StagedTrustProjection(verified, headCheckpoint, effectiveCrl)
     }
 
     private fun commitEpochLocked(
@@ -251,23 +253,23 @@ internal class VerifierTrustConfiguration(
         nextStatusBundle: VerifierStatusListBundle?,
         nextStatusText: String?,
     ) {
-        val chainToPersist = stagedProjection?.persistedChain ?: persistedChainLines
+        val headToPersist = stagedProjection?.headCheckpoint ?: persistedHeadCheckpoint
         val crlToPersist = stagedProjection?.crlDer ?: persistedCrlDer
         val encoded = PoaVerifierTrust.encodeAtomicEpochState(
-            projectionChain = chainToPersist,
+            persistedHead = headToPersist,
             documentSignerCrlDer = crlToPersist,
             statusBundleText = nextStatusText,
         )
         require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES) {
             "Combined trust/status epoch exceeds storage limit"
         }
-        // Single atomic file write (staging + rename) commits trust projection and status bundle together.
+        // Single atomic file write (staging + rename) commits trust projection head and status bundle together.
         epochStore.save(encoded)
 
         if (stagedProjection != null) {
             persistedProjection = stagedProjection.verified
             hasPersistedProjection = true
-            persistedChainLines = stagedProjection.persistedChain
+            persistedHeadCheckpoint = stagedProjection.headCheckpoint
             persistedCrlDer = stagedProjection.crlDer
             if (stagedProjection.verified.trust.trustedTimeSigners.isNotEmpty()) {
                 trustedTime?.updateSigners(stagedProjection.verified.trust.trustedTimeSigners)
@@ -283,25 +285,50 @@ internal class VerifierTrustConfiguration(
     private fun ensureEpochLoaded() {
         if (epochLoaded) return
         epochLoaded = true
-        val raw = epochStore.load()?.takeIf(String::isNotBlank) ?: return
+        val raw = epochStore.load()?.takeIf(String::isNotBlank)
+        if (raw == null) {
+            migrateLegacyEpochLocked()
+            return
+        }
         val decoded = PoaVerifierTrust.decodeAtomicEpochState(raw) ?: return
-
-        val chain = decoded.projectionChain
         val crlBytes = decoded.documentSignerCrlDer ?: packagedPoaTrust?.documentSignerCrlEncoded()
+        val activeSigners = trustProjectionSigners.takeIf { it.isNotEmpty() }
+            ?: packagedPoaTrust?.trustProjectionSigners.orEmpty()
+        val knownStatusRoots = packagedPoaTrust?.statusRoots.orEmpty()
+        val genesisPin = expectedTrustProjectionGenesisDigest ?: packagedPoaTrust?.initialTrustProjectionDigest
+        val now = runCatching { clock() }.getOrNull() ?: Instant.EPOCH
 
-        if (chain.isNotEmpty()) {
+        val decodedHead = decoded.persistedHead
+        if (decodedHead != null) {
             // Once a projection has been persisted, never clear it or fall back to packaged trust on expiry.
             hasPersistedProjection = true
-            persistedChainLines = chain
+            persistedHeadCheckpoint = decodedHead
             persistedCrlDer = crlBytes
-            val activeSigners = trustProjectionSigners.takeIf { it.isNotEmpty() }
-                ?: packagedPoaTrust?.trustProjectionSigners.orEmpty()
-            val knownStatusRoots = packagedPoaTrust?.statusRoots.orEmpty()
-            val genesisPin = expectedTrustProjectionGenesisDigest ?: packagedPoaTrust?.initialTrustProjectionDigest
-            val now = runCatching { clock() }.getOrNull() ?: Instant.EPOCH
+            val reloaded = runCatching {
+                PoaVerifierTrust.reloadPersistedTrustProjectionHead(
+                    persisted = decodedHead,
+                    packagedSigners = activeSigners,
+                    knownStatusRoots = knownStatusRoots,
+                    now = now,
+                    expectedGenesisDigest = genesisPin,
+                    expectedRunId = packagedPoaTrust?.runId,
+                    expectedBootstrapDigest = packagedPoaTrust?.bootstrapDigest,
+                    plannedTeardown = trustedTime?.plannedTeardown ?: packagedPoaTrust?.plannedTeardown,
+                    documentSignerCrlDer = crlBytes,
+                    allowExpiredHead = true,
+                )
+            }.getOrNull()
+            persistedProjection = reloaded
+            if (reloaded != null && reloaded.trust.trustedTimeSigners.isNotEmpty()) {
+                trustedTime?.updateSigners(reloaded.trust.trustedTimeSigners)
+            }
+        } else if (decoded.projectionChain.isNotEmpty()) {
+            // Backwards compatibility for pre-compaction trust-status-epoch.json files containing full chain arrays.
+            hasPersistedProjection = true
+            persistedCrlDer = crlBytes
             val reloaded = runCatching {
                 PoaVerifierTrust.importTrustProjectionChain(
-                    chain = chain,
+                    chain = decoded.projectionChain,
                     trustedSigners = activeSigners,
                     knownStatusRoots = knownStatusRoots,
                     now = now,
@@ -315,8 +342,16 @@ internal class VerifierTrustConfiguration(
                 )
             }.getOrNull()
             persistedProjection = reloaded
-            if (reloaded != null && reloaded.trust.trustedTimeSigners.isNotEmpty()) {
-                trustedTime?.updateSigners(reloaded.trust.trustedTimeSigners)
+            if (reloaded != null) {
+                persistedHeadCheckpoint = PoaVerifierTrust.Companion.PersistedProjectionCheckpoint(
+                    headJws = decoded.projectionChain.last().trim(),
+                    genesisDigest = genesisPin ?: reloaded.trust.initialTrustProjectionDigest,
+                    head = reloaded.head,
+                    projectionSigners = reloaded.trust.trustProjectionSigners,
+                )
+                if (reloaded.trust.trustedTimeSigners.isNotEmpty()) {
+                    trustedTime?.updateSigners(reloaded.trust.trustedTimeSigners)
+                }
             }
         }
 
@@ -325,6 +360,101 @@ internal class VerifierTrustConfiguration(
             runCatching { VerifierStatusListBundle.parse(statusText) }.getOrNull()?.let { bundle ->
                 cachedStatusBundle = bundle
                 cachedStatusText = statusText
+            }
+        }
+    }
+
+    /**
+     * One-time upgrade migration from pre-atomic `trust-projection-chain.jws` and/or
+     * `status-lists.jws` files into the compact O(1) `trust-status-epoch.json`, verifying
+     * signatures and preserving accepted rollback checkpoints instead of falling back to packaged trust.
+     */
+    private fun migrateLegacyEpochLocked() {
+        val rawLegacyProj = legacyProjectionStore.load()?.takeIf(String::isNotBlank)
+        val rawLegacyStatus = legacyStatusStore.load()?.takeIf(String::isNotBlank)
+        if (rawLegacyProj == null && rawLegacyStatus == null) return
+
+        val projLinks = mutableListOf<String>()
+        if (rawLegacyProj != null) {
+            projLinks += rawLegacyProj.lineSequence().map(String::trim).filter(String::isNotEmpty)
+        }
+        var extractedStatusText: String? = null
+        if (rawLegacyStatus != null) {
+            val trimmed = rawLegacyStatus.trim()
+            when {
+                trimmed.startsWith(TRUST_PROJECTION_PREFIX) && '\n' in trimmed -> {
+                    val header = trimmed.substringBefore('\n').removePrefix(TRUST_PROJECTION_PREFIX).trim()
+                    val inlineLinks = header.split(' ').filter(String::isNotBlank)
+                    if (projLinks.isEmpty()) projLinks += inlineLinks
+                    extractedStatusText = trimmed.substringAfter('\n').trim().takeIf(String::isNotBlank)
+                }
+                trimmed.startsWith(LEGACY_TRUST_REFRESH_PREFIX) && '\n' in trimmed -> {
+                    // Prohibited legacy LoTE refresh authority is ignored, while the status list rollback checkpoint is kept.
+                    extractedStatusText = trimmed.substringAfter('\n').trim().takeIf(String::isNotBlank)
+                }
+                else -> extractedStatusText = trimmed
+            }
+        }
+
+        val crlBytes = packagedPoaTrust?.documentSignerCrlEncoded()
+        var migratedHead: PoaVerifierTrust.Companion.PersistedProjectionCheckpoint? = null
+        if (projLinks.isNotEmpty()) {
+            hasPersistedProjection = true
+            persistedCrlDer = crlBytes
+            val activeSigners = trustProjectionSigners.takeIf { it.isNotEmpty() }
+                ?: packagedPoaTrust?.trustProjectionSigners.orEmpty()
+            val knownStatusRoots = packagedPoaTrust?.statusRoots.orEmpty()
+            val genesisPin = expectedTrustProjectionGenesisDigest ?: packagedPoaTrust?.initialTrustProjectionDigest
+            val now = runCatching { clock() }.getOrNull() ?: Instant.EPOCH
+            val reloaded = runCatching {
+                PoaVerifierTrust.importTrustProjectionChain(
+                    chain = projLinks,
+                    trustedSigners = activeSigners,
+                    knownStatusRoots = knownStatusRoots,
+                    now = now,
+                    expectedGenesisDigest = genesisPin,
+                    priorHead = null,
+                    expectedRunId = packagedPoaTrust?.runId,
+                    expectedBootstrapDigest = packagedPoaTrust?.bootstrapDigest,
+                    plannedTeardown = trustedTime?.plannedTeardown ?: packagedPoaTrust?.plannedTeardown,
+                    documentSignerCrlDer = crlBytes,
+                    allowExpiredHead = true,
+                )
+            }.getOrNull()
+            persistedProjection = reloaded
+            if (reloaded != null) {
+                migratedHead = PoaVerifierTrust.Companion.PersistedProjectionCheckpoint(
+                    headJws = projLinks.last().trim(),
+                    genesisDigest = genesisPin ?: reloaded.trust.initialTrustProjectionDigest,
+                    head = reloaded.head,
+                    projectionSigners = reloaded.trust.trustProjectionSigners,
+                )
+                persistedHeadCheckpoint = migratedHead
+                if (reloaded.trust.trustedTimeSigners.isNotEmpty()) {
+                    trustedTime?.updateSigners(reloaded.trust.trustedTimeSigners)
+                }
+            }
+        }
+
+        var migratedStatusText: String? = null
+        if (extractedStatusText != null) {
+            runCatching { VerifierStatusListBundle.parse(extractedStatusText) }.getOrNull()?.let { bundle ->
+                cachedStatusBundle = bundle
+                cachedStatusText = extractedStatusText
+                migratedStatusText = extractedStatusText
+            }
+        }
+
+        if (migratedHead != null || migratedStatusText != null) {
+            val encoded = PoaVerifierTrust.encodeAtomicEpochState(
+                persistedHead = migratedHead,
+                documentSignerCrlDer = if (migratedHead != null) crlBytes else null,
+                statusBundleText = migratedStatusText,
+            )
+            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_STATUS_IMPORT_BYTES) {
+                epochStore.save(encoded)
+                legacyProjectionStore.clear()
+                legacyStatusStore.clear()
             }
         }
     }
@@ -375,6 +505,7 @@ internal class VerifierTrustConfiguration(
             val clock = { checkNotNull(trustedClock()) { "Trusted time is unconfigured" } }
             val configuredAccessRoots = VerifierTrustListLoader.configuredRpAccessRoots()
             val crlCheckpoints = FileReaderAccessCrlCheckpointStore(File(directory, "rp-access-crl-checkpoints.json"))
+            val projectionCheckpoints = FileRpProjectionCheckpointStore(File(directory, "rp-projection-checkpoints.tsv"))
             var configuration: VerifierTrustConfiguration? = null
             val approvedAccessRoots: () -> List<X509Certificate> = {
                 (configuration?.currentTrustList()?.rpAccessRoots.orEmpty() + configuredAccessRoots).distinct()
@@ -383,17 +514,16 @@ internal class VerifierTrustConfiguration(
                 runCatching {
                     val crlB64 = requireNotNull(packagedText("rp-access-crl.b64", MAX_TRUST_LIST_BYTES)).trim()
                     val rpJws = requireNotNull(packagedText("rp-registry-projection.jws", MAX_TRUST_LIST_BYTES)).trim()
-                    val signers = parseSpkiPublicKeys(
-                        requireNotNull(packagedText("rp-projection-signers.base64", MAX_TRUST_LIST_BYTES)),
-                    )
-                    require(signers.isNotEmpty())
-                    ProximityReaderAccessPolicy(
-                        accessCertificateCrlDer = Base64.getDecoder().decode(crlB64),
+                    val signersBase64 = requireNotNull(packagedText("rp-projection-signers.base64", MAX_TRUST_LIST_BYTES))
+                    val genesisPin = packagedText("rp-projection-genesis.sha256", 256)?.trim()?.takeIf(String::isNotEmpty)
+                    buildPackagedReaderAccessPolicy(
+                        crlBase64 = crlB64,
                         rpRegistryProjectionJws = rpJws,
-                        trustedProjectionSigners = signers,
+                        projectionSignersBase64 = signersBase64,
+                        expectedGenesisDigest = genesisPin,
                         expectedRunId = configuration?.poaTrust?.runId,
-                        expectedIntendedUse = VerifierReaderProvisioning.DEFAULT_INTENDED_USE,
                         crlCheckpointStore = crlCheckpoints,
+                        projectionCheckpointStore = projectionCheckpoints,
                     )
                 }.getOrNull()
             }
@@ -419,6 +549,36 @@ internal class VerifierTrustConfiguration(
                     PoaVerifierTrust.fromRelease(projection, Base64.getDecoder().decode(crl.trim()))
                 }.getOrNull(),
             ).also { configuration = it }
+        }
+
+        internal fun buildPackagedReaderAccessPolicy(
+            crlBase64: String,
+            rpRegistryProjectionJws: String,
+            projectionSignersBase64: String,
+            expectedGenesisDigest: String? = null,
+            expectedRunId: String? = null,
+            crlCheckpointStore: ReaderAccessCrlCheckpointStore,
+            projectionCheckpointStore: RpProjectionCheckpointStore,
+        ): ProximityReaderAccessPolicy {
+            val trimmedJws = rpRegistryProjectionJws.trim()
+            val signers = parseSpkiPublicKeys(projectionSignersBase64)
+            require(trimmedJws.isNotEmpty() && signers.isNotEmpty()) {
+                "Packaged RP registry projection and signers are required"
+            }
+            val resolvedGenesis = expectedGenesisDigest?.trim()?.takeIf(String::isNotEmpty)
+                ?: MessageDigest.getInstance("SHA-256")
+                    .digest(trimmedJws.toByteArray(Charsets.US_ASCII))
+                    .joinToString("") { "%02x".format(it) }
+            return ProximityReaderAccessPolicy(
+                accessCertificateCrlDer = Base64.getDecoder().decode(crlBase64.trim()),
+                rpRegistryProjectionJws = trimmedJws,
+                trustedProjectionSigners = signers,
+                expectedRunId = expectedRunId,
+                expectedIntendedUse = VerifierReaderProvisioning.DEFAULT_INTENDED_USE,
+                crlCheckpointStore = crlCheckpointStore,
+                projectionCheckpointStore = projectionCheckpointStore,
+                expectedGenesisDigest = resolvedGenesis,
+            )
         }
 
         private fun parseSpkiPublicKeys(encoded: String): List<PublicKey> =
@@ -469,6 +629,44 @@ internal class FileReaderAccessCrlCheckpointStore(
                 crlNumber = BigInteger(parts[1]),
                 derDigest = parts[2],
             )
+        }
+        return out
+    }
+}
+
+internal class FileRpProjectionCheckpointStore(
+    private val file: File,
+) : RpProjectionCheckpointStore {
+    private val textStore = FileTextStore(file, 256 * 1024)
+
+    @Synchronized
+    override fun load(profileId: String, runId: String): RpProjectionCheckpoint? = loadAll()["$profileId|$runId"]
+
+    @Synchronized
+    override fun save(checkpoint: RpProjectionCheckpoint) {
+        val map = loadAll().toMutableMap()
+        map["${checkpoint.profileId}|${checkpoint.runId}"] = checkpoint
+        val encoded = map.entries.sortedBy { it.key }.joinToString("\n") { (_, entry) ->
+            "${entry.profileId}\t${entry.runId}\t${entry.sequence}\t${entry.compactDigest}\t${entry.issuedAt}"
+        }
+        textStore.save(encoded)
+    }
+
+    private fun loadAll(): Map<String, RpProjectionCheckpoint> {
+        val raw = textStore.load()?.takeIf(String::isNotBlank) ?: return emptyMap()
+        val out = LinkedHashMap<String, RpProjectionCheckpoint>()
+        for (line in raw.lineSequence()) {
+            if (line.isBlank()) continue
+            val parts = line.split('\t')
+            require(parts.size == 5) { "Malformed rp projection checkpoint entry" }
+            val checkpoint = RpProjectionCheckpoint(
+                profileId = parts[0],
+                runId = parts[1],
+                sequence = parts[2].toLong(),
+                compactDigest = parts[3],
+                issuedAt = Instant.parse(parts[4]),
+            )
+            out["${checkpoint.profileId}|${checkpoint.runId}"] = checkpoint
         }
         return out
     }

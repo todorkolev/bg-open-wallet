@@ -747,6 +747,234 @@ class StatusProfileAndTrustRefreshTest {
         return "$input.${b64.encodeToString(signature)}".toByteArray(Charsets.US_ASCII)
     }
 
+    @Test
+    fun zone3Finding3_freshlyProvisionedReaderSucceedsAndPersistsRpProjectionCheckpoint() {
+        val directory = Files.createTempDirectory("verifier-fresh-reader").toFile()
+        val rpKey = TestX509.p256()
+        val rpName = TestX509.name("Fresh RP Access CA")
+        val rpRoot = TestX509.issue(
+            rpName, rpName, rpKey.public, rpKey.private, 1,
+            now.minusSeconds(86_400), now.plusSeconds(86_400 * 365L), ca = true, pathLen = 0,
+        )
+        val keys = SoftwareKeys()
+        val chainStore = MemoryStore()
+        val crlCheckpoints = FileReaderAccessCrlCheckpointStore(java.io.File(directory, "rp-access-crl-checkpoints.json"))
+        val projCheckpoints = FileRpProjectionCheckpointStore(java.io.File(directory, "rp-projection-checkpoints.tsv"))
+        var policy: bg.openwallet.androidwallet.ProximityReaderAccessPolicy? = null
+        val provisioning = VerifierReaderProvisioning(
+            keys = keys,
+            store = chainStore,
+            approvedAccessRoots = { listOf(rpRoot) },
+            clock = { now },
+            readerAccessPolicy = { policy },
+        )
+        try {
+            val csrKey = TestX509.verifiedCsrPublicKey(provisioning.certificationRequest("Fresh Verifier", "Test RP"))
+            val readerLeaf = TestX509.issue(
+                TestX509.name("Fresh Verifier", "Test RP"), rpName, csrKey, rpKey.private, 2,
+                now.minusSeconds(3_600), now.plusSeconds(29L * 86_400), ca = false, ekus = listOf(TestX509.READER_EKU),
+            )
+            val crl = TestX509.crl(rpRoot, rpKey.private, now.minusSeconds(60), now.plusSeconds(3_600))
+            val projSigner = TestX509.p256()
+            val (rpJws, _) = TestX509.rpRegistryProjectionJws(
+                leaf = readerLeaf,
+                crlDer = crl,
+                now = now,
+                sequence = 0L,
+                projectionKey = projSigner,
+            )
+            val b64 = Base64.getEncoder()
+            policy = VerifierTrustConfiguration.buildPackagedReaderAccessPolicy(
+                crlBase64 = b64.encodeToString(crl),
+                rpRegistryProjectionJws = rpJws,
+                projectionSignersBase64 = b64.encodeToString(projSigner.public.encoded),
+                expectedGenesisDigest = null,
+                expectedRunId = TestX509.DEFAULT_TEST_RUN_ID,
+                crlCheckpointStore = crlCheckpoints,
+                projectionCheckpointStore = projCheckpoints,
+            )
+            // Freshly provisioned reader succeeds end-to-end and persists sequence-0 RP checkpoint on disk.
+            val imported = provisioning.importIssuedChain(listOf(readerLeaf.encoded, rpRoot.encoded))
+            assertEquals(2, imported.size)
+            assertNotNull(provisioning.signer())
+            val persistedCheckpoint = FileRpProjectionCheckpointStore(java.io.File(directory, "rp-projection-checkpoints.tsv"))
+                .load(bg.openwallet.androidwallet.ProximityReaderAccessPolicy.DEFAULT_PROFILE_ID, TestX509.DEFAULT_TEST_RUN_ID)
+            assertNotNull(persistedCheckpoint)
+            assertEquals(0L, persistedCheckpoint?.sequence)
+            assertEquals(sha256Hex(rpJws.toByteArray(Charsets.US_ASCII)), persistedCheckpoint?.compactDigest)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun zone3Finding5_fiftyFiveConsecutiveProjectionsStayConstantSizeAndSurviveRestart() {
+        val directory = Files.createTempDirectory("verifier-o1-storage").toFile()
+        val operator = TestLote.Operator(now)
+        val (reader, _) = provisionReader()
+        val projKey = TestX509.p256()
+        val timeKey = TestX509.p256()
+        val canonicalIssuer = PoaVerifierTrust.CANONICAL_STATUS_ISSUER
+        var currentClock = now
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { currentClock })
+        val trustList = operator.sign(
+            listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
+            now.minusSeconds(60), now.plusSeconds(86_400 * 30L), 4,
+        )
+
+        val firstIssued = now.minusSeconds(300)
+        val proj0 = canonicalProjectionJws(
+            signer = projKey, sequence = 0, previousDigest = "0".repeat(64),
+            issuedAt = firstIssued, docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val genesisDigest = sha256Hex(proj0.toByteArray(Charsets.US_ASCII))
+        val packagedTrust = PoaVerifierTrust(
+            runId = poaTestRun,
+            statusIssuer = canonicalIssuer,
+            statusRoots = listOf(statusPki.iaca),
+            signingHistory = emptyList(),
+            documentSignerCrl = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCRL(poaTestCrl(issuer, now, number = 0).inputStream()) as java.security.cert.X509CRL,
+            trustProjectionSigners = listOf(
+                PoaVerifierTrust.TrustProjectionSigner(
+                    kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey.public.encoded),
+                    publicKey = projKey.public,
+                    state = "CURRENT",
+                    signingNotBefore = now.minusSeconds(3_600),
+                    signingNotAfter = now.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            initialTrustProjectionDigest = genesisDigest,
+        )
+        fun config() = VerifierTrustConfiguration(
+            directory = directory, reader = reader, loader = loader, clock = { currentClock },
+            packagedTrustList = { trustList }, poaTrust = packagedTrust,
+        )
+        try {
+            val cfg = config()
+            cfg.importTrustProjectionChain(listOf(proj0), poaTestCrl(issuer, now, number = 1))
+            var prevDigest = genesisDigest
+            for (seq in 1L..55L) {
+                val issuedAt = firstIssued.plusSeconds(seq * 900L)
+                currentClock = issuedAt.plusSeconds(5)
+                val nextProj = canonicalProjectionJws(
+                    signer = projKey, sequence = seq, previousDigest = prevDigest,
+                    issuedAt = issuedAt, docSigningStart = now.minusSeconds(600),
+                    timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+                )
+                cfg.importTrustProjectionChain(listOf(nextProj), poaTestCrl(issuer, currentClock, number = seq + 1))
+                prevDigest = sha256Hex(nextProj.toByteArray(Charsets.US_ASCII))
+            }
+            val epochFile = java.io.File(directory, "trust-status-epoch.json")
+            assertTrue(epochFile.isFile)
+            assertTrue(
+                "Persisted epoch file must remain O(1) bounded (<256 KiB), was ${epochFile.length()} bytes",
+                epochFile.length() < 256 * 1024L,
+            )
+            assertEquals(55L, cfg.currentTrustProjection()?.head?.sequence)
+
+            // Reopen from disk and accept sequence 56 cleanly.
+            val reopened = config()
+            assertEquals(55L, reopened.currentTrustProjection()?.head?.sequence)
+            val seq56Issued = firstIssued.plusSeconds(56L * 900L)
+            currentClock = seq56Issued.plusSeconds(5)
+            val proj56 = canonicalProjectionJws(
+                signer = projKey, sequence = 56L, previousDigest = prevDigest,
+                issuedAt = seq56Issued, docSigningStart = now.minusSeconds(600),
+                timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+            )
+            reopened.importTrustProjectionChain(listOf(proj56), poaTestCrl(issuer, currentClock, number = 57L))
+            assertEquals(56L, reopened.currentTrustProjection()?.head?.sequence)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun zone3Finding6_upgradeMigratesLegacyProjectionAndStatusCheckpointsWithoutRollback() {
+        val directory = Files.createTempDirectory("verifier-legacy-upgrade").toFile()
+        val operator = TestLote.Operator(now)
+        val (reader, _) = provisionReader()
+        val projKey = TestX509.p256()
+        val timeKey = TestX509.p256()
+        val canonicalIssuer = PoaVerifierTrust.CANONICAL_STATUS_ISSUER
+        val canonicalStatusUri = "$canonicalIssuer/poa/v1/$poaTestRun/list-7"
+        val loader = VerifierTrustListLoader(listOf(operator.anchor), clock = { now })
+        val trustList = operator.sign(
+            listOf(TestLote.Entity("iaca", TestLote.PID, listOf(issuer.iaca))),
+            now.minusSeconds(60), now.plusSeconds(86_400 * 10L), 4,
+        )
+        val proj0 = canonicalProjectionJws(
+            signer = projKey, sequence = 0, previousDigest = "0".repeat(64),
+            issuedAt = now.minusSeconds(300), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val d0 = sha256Hex(proj0.toByteArray(Charsets.US_ASCII))
+        val proj1 = canonicalProjectionJws(
+            signer = projKey, sequence = 1, previousDigest = d0,
+            issuedAt = now.minusSeconds(180), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val d1 = sha256Hex(proj1.toByteArray(Charsets.US_ASCII))
+        val proj2 = canonicalProjectionJws(
+            signer = projKey, sequence = 2, previousDigest = d1,
+            issuedAt = now.minusSeconds(60), docSigningStart = now.minusSeconds(600),
+            timeSigners = listOf(Triple(timeKey, "CURRENT", 1)),
+        )
+        val packagedTrust = PoaVerifierTrust(
+            runId = poaTestRun,
+            statusIssuer = canonicalIssuer,
+            statusRoots = listOf(statusPki.iaca),
+            signingHistory = emptyList(),
+            documentSignerCrl = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCRL(poaTestCrl(issuer, now, number = 0).inputStream()) as java.security.cert.X509CRL,
+            trustProjectionSigners = listOf(
+                PoaVerifierTrust.TrustProjectionSigner(
+                    kid = PoaVerifierTrust.keyVersion(PoaVerifierTrust.TRUST_PROJECTION_SIGNER, projKey.public.encoded),
+                    publicKey = projKey.public,
+                    state = "CURRENT",
+                    signingNotBefore = now.minusSeconds(3_600),
+                    signingNotAfter = now.plusSeconds(86_400 * 30L),
+                ),
+            ),
+            initialTrustProjectionDigest = d0,
+        )
+        val statusAt = now.minusSeconds(60)
+        val legacyStatus = token(statusList(0), iat = statusAt, issuerOrigin = canonicalIssuer, uri = canonicalStatusUri)
+            .toString(Charsets.US_ASCII)
+        try {
+            // Seed pre-upgrade legacy files ONLY (no trust-status-epoch.json).
+            val legacyProjFile = java.io.File(directory, "trust-projection-chain.jws")
+            val legacyStatusFile = java.io.File(directory, "status-lists.jws")
+            legacyProjFile.writeText(listOf(proj0, proj1, proj2).joinToString("\n"))
+            legacyStatusFile.writeText(legacyStatus)
+
+            val upgraded = VerifierTrustConfiguration(
+                directory = directory, reader = reader, loader = loader, clock = { now },
+                packagedTrustList = { trustList }, poaTrust = packagedTrust,
+            )
+            // Migrated cleanly to seq=2 and retained status bundle iat checkpoint.
+            assertEquals(2L, upgraded.currentTrustProjection()?.head?.sequence)
+            assertEquals(statusAt.epochSecond, upgraded.currentStatusBundle()?.heads?.get(canonicalStatusUri)?.issuedAt?.epochSecond)
+            assertTrue(java.io.File(directory, "trust-status-epoch.json").isFile)
+            assertTrue(!legacyProjFile.exists() && !legacyStatusFile.exists())
+
+            // Rollback to seq=1 projection MUST be rejected!
+            assertThrows(IllegalArgumentException::class.java) {
+                upgraded.importTrustProjectionChain(listOf(proj1))
+            }
+            // Rollback to earlier status iat MUST be rejected!
+            val olderStatus = token(statusList(0), iat = statusAt.minusSeconds(10), issuerOrigin = canonicalIssuer, uri = canonicalStatusUri)
+                .toString(Charsets.US_ASCII)
+            assertThrows(IllegalArgumentException::class.java) {
+                upgraded.importStatusBundle(olderStatus)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun provisionReader(): Triple<VerifierReaderProvisioning, X509Certificate, bg.openwallet.androidwallet.ProximityReaderAccessPolicy> {
         val rpKey = TestX509.p256()
         val rpName = TestX509.name("Test RP Access CA")

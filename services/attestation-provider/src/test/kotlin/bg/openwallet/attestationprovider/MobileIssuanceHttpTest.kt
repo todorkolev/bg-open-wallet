@@ -205,7 +205,9 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
                         ehicSigner = ExtendedDocumentSignerMaterial(ExtendedSignerPurpose.EHIC, ehic.leafKey, ehic.leafCert.encoded,
                             ehic.rootCert.encoded, ehic.crl.encoded, poa.teardown),
                         extendedRecordProvider = FixtureAuthoritativeExtendedRecordProvider(clock),
-                        issuerNonceTokens = IssuerNonceTokens(attestNonceKey, callback.origin, callbackSecret, client),
+                        issuerNonceTokens = IssuerNonceTokens(
+                            attestNonceKey, callback.origin, callbackSecret, client, allowLoopbackHttpForTest = true,
+                        ),
                     )
                     AttestationApplication.start(configuration, tls.first, extendedPort = port).use { attestation ->
                         val pidDs = buildIssuerCertPair("mobile-PID-DS", now)
@@ -234,7 +236,9 @@ private fun testMobileIssuanceHttp(directory: Path, database: EmbeddedPostgres) 
                             attestationStatusResolver = AttestationStatusResolver { _, _, _, _ -> statusExpiry },
                             plannedTeardown = poa.teardown,
                             extendedScopes = ExtendedCredentialScope.entries.toSet(),
-                            issuerNonceTokens = PidNonceTokens(pidNonceKey, callback.origin, callbackSecret, client),
+                            issuerNonceTokens = PidNonceTokens(
+                                pidNonceKey, callback.origin, callbackSecret, client, allowLoopbackHttpForTest = true,
+                            ),
                             publicOrigin = pidIssuer,
                         )
                         HttpContractHarness(pid, advertiseBatchMetadata = "true").use { pidHttp ->
