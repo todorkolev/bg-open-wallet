@@ -97,14 +97,12 @@ class StatusHttpHandler(
     private fun requireFinalPidObjects(head: PairSnapshotHead) {
         val payload = compactPayload(head.compact.bytes()) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         val seen = mutableSetOf<String>()
-        for ((field, lane) in mapOf("pid_mdoc_lists" to "pid-mdoc", "pid_sd_jwt_vc_lists" to "pid-sd-jwt")) {
-            val rows = payload[field]
+        for (lane in PidStatusLane.entries) {
+            val rows = payload[lane.snapshotField]
             if (rows == null || !rows.isArray || rows.isEmpty) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            val prefix = "${issuer.trimEnd('/')}/$lane/v1/$runId/"
             for (row in rows) {
-                val uri = row["uri"]?.asString()?.takeIf {
-                    it.startsWith(prefix) && LIST_ID_PATTERN.matches(it.removePrefix(prefix)) && seen.add(it)
-                } ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+                val uri = row["uri"]?.asString()?.takeIf { lane.isCanonicalUri(runId, it, issuer) && seen.add(it) }
+                    ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 val digest = row["compact_jws_sha256"]?.asString()
                     ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
                 val list = objectStore?.get(digest) ?: finalReader?.statusObject(uri)
@@ -233,28 +231,23 @@ class StatusHttpHandler(
             .onErrorResume(IllegalArgumentException::class.java) { ServerResponse.badRequest().build() }
     }
 
-    fun pidStatusList(request: ServerRequest, kind: String): Mono<ServerResponse> {
+    fun pidStatusList(request: ServerRequest, lane: PidStatusLane): Mono<ServerResponse> {
         if (request.uri().rawQuery != null) return ServerResponse.notFound().build()
         val pathRunId = request.pathVariable("run_id")
         val listId = request.pathVariable("list_id")
-        if (pathRunId != runId || !LIST_ID_PATTERN.matches(listId)) {
+        if (pathRunId != runId || !PidStatusLane.isCanonicalListId(listId)) {
             return ServerResponse.notFound().build()
         }
         val store = objectStore
         if (store == null && finalReader == null) return ServerResponse.notFound().build()
-        val field = when (kind) {
-            "pid-mdoc" -> "pid_mdoc_lists"
-            "pid-sd-jwt" -> "pid_sd_jwt_vc_lists"
-            else -> return ServerResponse.notFound().build()
-        }
-        val uri = "${issuer.trimEnd('/')}/$kind/v1/$runId/$listId"
+        val uri = lane.runPrefix(runId, issuer) + listId
         return Mono.fromCallable {
             val now = clock.instant()
             val head = if (plannedTeardown != null && now >= plannedTeardown) {
                 preparedFinalHead(now) ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
             } else pidHead()
             val isFinal = plannedTeardown == head.issuedAt || chain.finalHeadOrNull()?.sequence == head.sequence
-            val digest = digestInHead(head, field, uri) ?: return@fromCallable null
+            val digest = digestInHead(head, lane.snapshotField, uri) ?: return@fromCallable null
             val stored = store?.get(digest)
                 ?: (if (isFinal) finalReader?.statusObject(uri) else null)
                 ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
@@ -285,7 +278,7 @@ class StatusHttpHandler(
         if (request.uri().rawQuery != null) return ServerResponse.notFound().build()
         val pathRunId = request.pathVariable("run_id")
         val listId = request.pathVariable("list_id")
-        if (pathRunId != runId || !LIST_ID_PATTERN.matches(listId)) {
+        if (pathRunId != runId || !PidStatusLane.isCanonicalListId(listId)) {
             return ServerResponse.notFound().build()
         }
         val lane = when (type) {
@@ -361,6 +354,5 @@ class StatusHttpHandler(
 
     private companion object {
         val DIGEST_PATTERN = Regex("[0-9a-f]{64}")
-        val LIST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,128}$")
     }
 }

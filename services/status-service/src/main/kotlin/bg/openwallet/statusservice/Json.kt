@@ -21,8 +21,10 @@ internal object Jcs {
     fun encodeRaw(bytes: ByteArray): ByteArray = JsonCanonicalizer(bytes.copyOf()).encodedUTF8.copyOf()
 }
 
+private fun Char.isBase64UrlAlphabet(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9' || this == '-' || this == '_'
+
 internal fun decodeB64(value: String): ByteArray {
-    if (value.isEmpty() || '=' in value || value.length % 4 == 1 || value.any { !it.isLetterOrDigit() && it != '-' && it != '_' }) {
+    if (value.isEmpty() || value.length % 4 == 1 || !value.all { it.isBase64UrlAlphabet() }) {
         throw StatusRefusal(RefusalCode.INVALID_WIRE)
     }
     val decoded = try { B64D.decode(value) } catch (failure: IllegalArgumentException) {
@@ -30,6 +32,16 @@ internal fun decodeB64(value: String): ByteArray {
     }
     if (B64.encodeToString(decoded) != value) throw StatusRefusal(RefusalCode.INVALID_WIRE)
     return decoded.copyOf()
+}
+
+/**
+ * Exactly [octets] bytes in unpadded canonical base64url — the same rule SVC-PID applies to every DPoP and
+ * client-attestation PoP `jti` (16 octets).
+ */
+internal fun isCanonicalB64Octets(value: String, octets: Int): Boolean = try {
+    decodeB64(value).size == octets
+} catch (_: StatusRefusal) {
+    false
 }
 
 internal fun exactObject(raw: ByteArray, fields: Set<String>): ObjectNode {

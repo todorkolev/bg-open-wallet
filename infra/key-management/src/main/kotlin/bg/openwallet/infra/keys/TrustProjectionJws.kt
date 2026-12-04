@@ -354,7 +354,6 @@ internal object TrustProjectionJws {
         val tail = bytes.takeLast(32).toByteArray()
         ByteArray(32 - tail.size) + tail
     }
-    private fun JsonObject.text(name: String) = members.getValue(name).stringValue()
 }
 
 

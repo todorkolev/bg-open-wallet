@@ -95,7 +95,7 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun refusesInvalidOrSpentChallengesAndPreservesExistingKeys() {
+    fun refusesInvalidOrSpentChallengesAndKeepsExistingKeys() {
         val backend = TestBackend()
         val spent = mutableSetOf<String>()
         val keys = manager(backend, spent)
@@ -145,7 +145,7 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun revocationInvalidatesPendingHolderProofAndResetPreservesUnrelatedAliases() {
+    fun revocationInvalidatesPendingHolderProofAndResetKeepsUnrelatedAliases() {
         val backend = TestBackend().apply { entries["storage-key"] = null }
         lateinit var keys: AndroidHardwareKeyStore
         keys = manager(backend) { keys.destroyUnit("revoked") }
@@ -551,7 +551,7 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun retryableClientStatusesPreserveTheExactStagedKeyAndPayload() {
+    fun retryableClientStatusesKeepTheExactStagedKeyAndPayload() {
         for (status in listOf(408, 425, 429, 499)) {
             ActivationProvider().use { provider ->
                 provider.activationStatus = status
@@ -630,7 +630,7 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun transientOrUnboundActivationRepliesPreserveThePendingKeyAndRequest() {
+    fun transientOrUnboundActivationRepliesKeepThePendingKeyAndRequest() {
         val responses = listOf(
             Triple(503, emptyMap(), LiveIssue.SERVICE_UNAVAILABLE),
             Triple(409, mapOf("code" to "WUA_AMBIGUOUS_RESULT"), LiveIssue.SERVICE_UNAVAILABLE),

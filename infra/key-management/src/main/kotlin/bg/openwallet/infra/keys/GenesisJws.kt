@@ -95,5 +95,4 @@ internal object GenesisJws {
     private fun timestamp(text: String): Instant = ChainWindow.timestamp(text)
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    private fun JsonObject.text(name: String) = members.getValue(name).stringValue()
 }

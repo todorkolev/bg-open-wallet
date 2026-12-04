@@ -170,13 +170,11 @@ class PidIssuanceService(
         val grant = ScopeGrantPolicy.resolve(command.scopes, extendedScopes, standaloneMobileEnabled) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.clientId != CanonicalPidProfile.clientId || command.codeChallengeMethod != "S256" ||
             command.responseType != "code" || command.redirectUri !in redirectUris ||
-            !isB64(command.codeChallenge, 32) || !isB64(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            !isCanonicalB64Octets(command.codeChallenge, 32) || !isCanonicalB64Octets(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val presentedJkt = command.dpopJkt.takeIf(String::isNotEmpty)
-        if (presentedJkt != null && !isB64(presentedJkt, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (presentedJkt != null && !isCanonicalB64Octets(presentedJkt, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val dpop = command.dpopProof?.let {
-            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen).also { proof ->
-                if (!isB64(proof.jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            }
+            Jose.verifyDpop(it, "POST", command.endpoint, clock.instant(), presentedJkt, null, store::replaySeen)
         }
         val dpopJkt = dpop?.keyThumbprint ?: presentedJkt ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (grant is ScopeGrant.Standalone) return parStandalone(command, grant.requestedScope, dpopJkt, dpop)
@@ -265,7 +263,7 @@ class PidIssuanceService(
     @Synchronized
     internal fun finishBrowserConsent(runId: String, challenge: String, browserSecret: String): Transaction {
         requireRun(runId)
-        if (!isB64(challenge, 32) || !isB64(browserSecret, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (!isCanonicalB64Octets(challenge, 32) || !isCanonicalB64Octets(browserSecret, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         requireAdmissionOpen()
         val digest = sha256Hex(challenge.toByteArray(Charsets.US_ASCII))
         val transaction = store.findByConsentChallenge(digest) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -738,7 +736,7 @@ class PidIssuanceService(
         val kaCompact = request["ka_compact_jwt"].requireText(FailureReason.WRONG_BODY)
         if (request["profile_id"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.poaProfileId ||
             request["run_id"].requireText(FailureReason.WRONG_BODY) != command.runId ||
-            !isB64(requestId, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            !isCanonicalB64Octets(requestId, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val wiaDigest = sha256Hex(wiaCompact.toByteArray(Charsets.US_ASCII))
         if (wiaDigest != transaction.poaEpochWiaDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keyNodes = request["ordered_target_public_keys"]
@@ -1329,7 +1327,7 @@ class PidIssuanceService(
         val ka = values.getValue("ka_sha256")
         val hex = Regex("[0-9a-f]{64}")
         if (values.getValue("profile_id") != CanonicalPidProfile.poaProfileId ||
-            !epoch.matches(Regex("[1-9][0-9]{0,18}")) || !isB64(jti, 16) || !isB64(grantJti, 16) ||
+            !epoch.matches(Regex("[1-9][0-9]{0,18}")) || !isCanonicalB64Octets(jti, 16) || !isCanonicalB64Octets(grantJti, 16) ||
             !hex.matches(wia) || !hex.matches(ka)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val digest = sha256Hex(Jcs.encode(command))
         val transaction = store.allTransactions().singleOrNull {

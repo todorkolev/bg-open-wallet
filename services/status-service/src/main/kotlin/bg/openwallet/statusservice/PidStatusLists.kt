@@ -10,6 +10,34 @@ internal val StatusListType.isPid: Boolean
     get() = this == StatusListType.PID_MDOC || this == StatusListType.PID_SD_JWT_VC
 
 /**
+ * The two PID status lanes and their single canonical URI namespace,
+ * `<issuer>/<lane>/v1/<run_id>/<list_id>`. Publication routes, snapshot consumers and the trust/status cache all use
+ * [isCanonicalUri], so a snapshot can only reference lists the public routes are able to serve.
+ */
+enum class PidStatusLane(val path: String, val type: StatusListType, val snapshotField: String) {
+    MDOC("pid-mdoc", StatusListType.PID_MDOC, "pid_mdoc_lists"),
+    SD_JWT("pid-sd-jwt", StatusListType.PID_SD_JWT_VC, "pid_sd_jwt_vc_lists"),
+    ;
+
+    fun runPrefix(runId: String, issuer: String = STATUS_ISSUER): String = "${issuer.trimEnd('/')}/$path/v1/$runId/"
+
+    fun isCanonicalUri(runId: String, uri: String, issuer: String = STATUS_ISSUER): Boolean {
+        val prefix = runPrefix(runId, issuer)
+        return uri.startsWith(prefix) && isCanonicalListId(uri.substring(prefix.length))
+    }
+
+    companion object {
+        const val STATUS_ISSUER = "https://status.bg-open-wallet.test"
+        private val LIST_ID = Regex("[A-Za-z0-9_-]{1,128}")
+
+        /** One path segment of unreserved characters; `.`/`..` and any traversal or escape are impossible. */
+        fun isCanonicalListId(listId: String): Boolean = LIST_ID.matches(listId)
+
+        fun of(type: StatusListType): PidStatusLane? = entries.firstOrNull { it.type == type }
+    }
+}
+
+/**
  * PID reserves against this status-owned layout before signing. The private backing store
  * persists one immutable layout per exact URI and serializes assignments for each format.
  */
@@ -68,12 +96,12 @@ class PidStatusListReader(private val database: DatabaseClient) {
 
     /** Lists all PID status-list URIs (including rolled-over list-2, list-3, ...) present for [runId] and [type]. */
     fun listUris(runId: String, type: StatusListType): List<String> {
-        val (configuration, format) = when (type) {
-            StatusListType.PID_MDOC -> "MDOC" to "pid-mdoc"
-            StatusListType.PID_SD_JWT_VC -> "SD_JWT" to "pid-sd-jwt"
+        val (configuration, lane) = when (type) {
+            StatusListType.PID_MDOC -> "MDOC" to PidStatusLane.MDOC
+            StatusListType.PID_SD_JWT_VC -> "SD_JWT" to PidStatusLane.SD_JWT
             else -> throw StatusRefusal(RefusalCode.INVALID_WIRE)
         }
-        val prefix = "https://status.bg-open-wallet.test/$format/v1/$runId/list-"
+        val prefix = lane.runPrefix(runId) + "list-"
         return database.sql(
             "SELECT list_id FROM pid_status_publication_input WHERE configuration=:configuration ORDER BY list_id",
         ).bind("configuration", configuration)
@@ -93,8 +121,8 @@ class PidStatusListReader(private val database: DatabaseClient) {
         requiredSdJwtUris: Collection<String> = emptyList(),
         beforeSdJwtRead: (() -> Unit)? = null,
     ): PidPairPublicationSnapshot {
-        val mdocPrefix = "https://status.bg-open-wallet.test/pid-mdoc/v1/$runId/list-"
-        val sdJwtPrefix = "https://status.bg-open-wallet.test/pid-sd-jwt/v1/$runId/list-"
+        val mdocPrefix = PidStatusLane.MDOC.runPrefix(runId) + "list-"
+        val sdJwtPrefix = PidStatusLane.SD_JWT.runPrefix(runId) + "list-"
         val requiredMdoc = requiredMdocUris.toSet()
         val requiredSdJwt = requiredSdJwtUris.toSet()
         return inRepeatableReadOnlyTransaction { client ->

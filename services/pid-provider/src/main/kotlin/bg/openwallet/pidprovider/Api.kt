@@ -292,10 +292,11 @@ class PidController @Autowired constructor(
         @PathVariable runId: String,
         exchange: ServerWebExchange,
     ): Mono<ResponseEntity<Any>> {
-        val headerCandidate = isPoaTransportCandidate(exchange)
-        return readBoundedTokenBody(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { tokenBody ->
-            val body = tokenBody.bytes
-            if (headerCandidate || isPoaRefreshBody(body, tokenBody.oversized)) {
+        val headerCandidate = CoverRequestClassifier.hasCoverTransportSignal(exchange.request.headers)
+        return CoverRequestClassifier.readBounded(exchange.request.body, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { tokenBody ->
+            val body = tokenBody.prefix
+            val route = CoverRequestClassifier.tokenRoute(headerCandidate, tokenBody)
+            if (route == CoverRequestClassifier.TokenRoute.POA_REFRESH_COVER) {
                 val bodyCompleted = System.nanoTime()
                 if (tokenBody.oversized) {
                     return@flatMap paddedProtocolFailure(
@@ -303,8 +304,7 @@ class PidController @Autowired constructor(
                     ).map { it.asAnyResponse() }
                 }
                 blockingPadded {
-                    requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
-                        CanonicalPidProfile.poaRefreshRequestBytes, CanonicalPidProfile.poaRefreshRequestHeaderNames)
+                    CoverRequestClassifier.requireEnvelope(exchange.request, CoverEnvelope.POA_REFRESH)
                     val wia = exactHeader(exchange, "OAuth-Client-Attestation")
                         ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
                     val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP")
@@ -375,8 +375,7 @@ class PidController @Autowired constructor(
         return exactBodyBytes(exchange, CanonicalPidProfile.poaGrantRequestBytes).flatMap { body ->
             val bodyCompleted = System.nanoTime()
             blockingPadded {
-                requireCoverHeaders(exchange, "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
-                    CanonicalPidProfile.poaGrantRequestBytes, CanonicalPidProfile.poaGrantRequestHeaderNames)
+                CoverRequestClassifier.requireEnvelope(exchange.request, CoverEnvelope.POA_GRANT)
                 val authorization = exactHeader(exchange, HttpHeaders.AUTHORIZATION)
                     ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
                 val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
@@ -732,75 +731,6 @@ class PidController @Autowired constructor(
         service.rejectCredentialRequest(runId, endpoint, method, accessToken, dpop, reason)
     private fun exactHeader(exchange: ServerWebExchange, name: String): String? =
         exchange.request.headers[name]?.singleOrNull()
-    private fun requireCoverHeaders(exchange: ServerWebExchange, contentType: String, exactBytes: Int, permitted: Set<String>) {
-        val presented = mutableSetOf<String>()
-        exchange.request.headers.forEach { name, _ -> presented += name.lowercase() }
-        if ("dpop" in permitted && "dpop" !in presented && (presented + "dpop") == permitted) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER, "invalid_dpop_proof")
-        }
-        if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null || presented != permitted ||
-            exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != contentType ||
-            exactHeader(exchange, HttpHeaders.CONTENT_ENCODING) != "bgow-pad-v1" ||
-            exactHeader(exchange, HttpHeaders.ACCEPT_ENCODING) != "bgow-pad-v1" ||
-            exactHeader(exchange, HttpHeaders.CACHE_CONTROL) != "no-store" ||
-            exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() != exactBytes ||
-            exchange.request.headers[HttpHeaders.COOKIE] != null ||
-            exchange.request.headers[HttpHeaders.TRANSFER_ENCODING] != null) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        }
-    }
-    private fun isPoaTransportCandidate(exchange: ServerWebExchange): Boolean =
-        listOf(HttpHeaders.CONTENT_ENCODING, HttpHeaders.ACCEPT_ENCODING).any { name ->
-            exchange.request.headers[name].orEmpty().any { header ->
-                header.split(',').any { it.substringBefore(';').trim().equals("bgow-pad-v1", ignoreCase = true) }
-            }
-        } || exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() == CanonicalPidProfile.poaRefreshRequestBytes
-
-    private fun isPoaRefreshBody(body: ByteArray, oversized: Boolean = false): Boolean =
-        (!oversized && body.size == CanonicalPidProfile.poaRefreshRequestBytes) ||
-            (body.size >= 8 && body.copyOfRange(0, 8).contentEquals("BGOWPAD1".toByteArray(Charsets.US_ASCII))) ||
-            body.toString(Charsets.US_ASCII).split('&').any { parameter ->
-                val key = runCatching { URLDecoder.decode(parameter.substringBefore('='), Charsets.UTF_8) }.getOrNull()
-                val value = runCatching { URLDecoder.decode(parameter.substringAfter('=', ""), Charsets.UTF_8) }.getOrNull()
-                (key == "grant_type" && value == "refresh_token") ||
-                    (key == "scope" && value?.split(' ')?.contains(CanonicalPidProfile.proofOfAgeScope) == true)
-            }
-
-    private data class BoundedTokenBody(val bytes: ByteArray, val oversized: Boolean)
-
-    private fun readBoundedTokenBody(exchange: ServerWebExchange, maximumBytes: Int): Mono<BoundedTokenBody> =
-        Mono.defer {
-            val prefix = java.io.ByteArrayOutputStream()
-            var oversized = false
-            exchange.request.body
-                .takeWhile { !oversized }
-                .doOnNext { buffer ->
-                    try {
-                        val remaining = maximumBytes - prefix.size()
-                        val readable = buffer.readableByteCount()
-                        if (readable > remaining) {
-                            if (remaining > 0) {
-                                val slice = ByteArray(remaining)
-                                buffer.read(slice)
-                                prefix.write(slice)
-                            }
-                            oversized = true
-                        } else if (readable > 0) {
-                            val slice = ByteArray(readable)
-                            buffer.read(slice)
-                            prefix.write(slice)
-                        }
-                    } finally {
-                        DataBufferUtils.release(buffer)
-                    }
-                }
-                .doOnDiscard(org.springframework.core.io.buffer.DataBuffer::class.java, DataBufferUtils::release)
-                .then(Mono.fromCallable { BoundedTokenBody(prefix.toByteArray(), oversized) })
-                .onErrorMap { failure ->
-                    if (failure is ProtocolFailure) failure else ProtocolFailure(FailureReason.WRONG_BODY)
-                }
-        }
-
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>
     private fun paddedProtocolFailure(exchange: ServerWebExchange, failure: ProtocolFailure, grant: Boolean, started: Long): Mono<ResponseEntity<ByteArray>> {

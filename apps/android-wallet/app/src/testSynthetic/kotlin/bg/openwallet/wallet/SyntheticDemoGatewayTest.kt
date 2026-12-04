@@ -29,7 +29,7 @@ class SyntheticDemoGatewayTest {
     }
 
     @Test
-    fun completeLifecycleRoundTripsAndQuarantinePreservesVerifiedDocuments() = runBlocking<Unit> {
+    fun completeLifecycleRoundTripsAndQuarantineKeepsVerifiedDocuments() = runBlocking<Unit> {
         val vault = Vault()
         var gateway = vault.open()
         val activation = activate(gateway)

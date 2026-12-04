@@ -105,10 +105,21 @@ struct PIDReplenishmentGrant: Sendable, Equatable, Codable {
     let ordinaryAlias: String?
 }
 
+/// A bounded, digest-only record that a PoA family ended NON_ENROLLED; it holds no run or issuance identifier.
 public struct TerminalNonEnrolledReceipt: Sendable, Equatable, Codable {
     public let bindingSHA256: String
     public let outcome: String
     public let expiresAt: Int64
+
+    /// Retention never exceeds one day, nor the planned teardown when that comes first.
+    static let maxRetention: TimeInterval = 86_400
+
+    static func boundedExpiry(now: Date, plannedTeardown: Date?) -> Int64 {
+        let ceiling = now.addingTimeInterval(maxRetention)
+        return Int64((plannedTeardown.map { min($0, ceiling) } ?? ceiling).timeIntervalSince1970)
+    }
+
+    func isActive(at epochSecond: Int64) -> Bool { expiresAt > epochSecond }
 }
 
 private struct PIDOAuthJournal: Sendable, Codable {
@@ -495,7 +506,7 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
         let now = clock()
         let nowSec = Int64(now.timeIntervalSince1970)
         try updateJournal { journal in
-            journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.expiresAt > nowSec }
+            journal.nonEnrolledReceipts = journal.nonEnrolledReceipts?.filter { $0.isActive(at: nowSec) }
             if let grant = journal.grants[issuanceID], grant.runID == run {
                 let pending = journal.poaFlows?[issuanceID]?["aliases"]?.split(separator: ",") ?? []
                 journal.pendingRetiredKeys = (journal.pendingRetiredKeys ?? []).union(pending.map(String.init) + [grant.keyAlias])
@@ -505,17 +516,13 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
             if nonEnrolled {
                 let rawBinding = terminalRequestBinding ?? Data("\(run):\(issuanceID)".utf8)
                 let digest = try WalletEncoding.sha256Hex(rawBinding)
-                let maxExpiry = now.addingTimeInterval(86_400)
-                let bounded = plannedTeardown.map { min($0, maxExpiry) } ?? maxExpiry
-                let boundedSec = Int64(bounded.timeIntervalSince1970)
-                if boundedSec > nowSec {
-                    var receipts = (journal.nonEnrolledReceipts ?? []).filter { $0.bindingSHA256 != digest }
-                    receipts.append(TerminalNonEnrolledReceipt(
-                        bindingSHA256: digest,
-                        outcome: "NON_ENROLLED",
-                        expiresAt: boundedSec
-                    ))
-                    journal.nonEnrolledReceipts = receipts
+                let receipt = TerminalNonEnrolledReceipt(
+                    bindingSHA256: digest,
+                    outcome: "NON_ENROLLED",
+                    expiresAt: TerminalNonEnrolledReceipt.boundedExpiry(now: now, plannedTeardown: plannedTeardown)
+                )
+                if receipt.isActive(at: nowSec) {
+                    journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.bindingSHA256 != digest } + [receipt]
                 }
             }
         }
@@ -524,13 +531,11 @@ public actor LiveWalletCredentialAuthorizer: LiveCredentialAuthorizer {
 
     func terminalNonEnrolledReceipts() throws -> [TerminalNonEnrolledReceipt] {
         let nowSec = Int64(clock().timeIntervalSince1970)
-        var active: [TerminalNonEnrolledReceipt] = []
-        let stored = try journal()
-        let current = stored.nonEnrolledReceipts ?? []
-        active = current.filter { $0.expiresAt > nowSec }
+        let current = try journal().nonEnrolledReceipts ?? []
+        let active = current.filter { $0.isActive(at: nowSec) }
         if active.count != current.count {
             try updateJournal { journal in
-                journal.nonEnrolledReceipts = (journal.nonEnrolledReceipts ?? []).filter { $0.expiresAt > nowSec }
+                journal.nonEnrolledReceipts = journal.nonEnrolledReceipts?.filter { $0.isActive(at: nowSec) }
             }
         }
         return active

@@ -56,10 +56,21 @@ internal fun decodeBase64UrlNoPadding(value: String): ByteArray {
     return decoded
 }
 
+/** Exactly [octets] bytes in unpadded canonical base64url (the only encoding that round-trips byte-for-byte). */
 internal fun isCanonicalB64Octets(value: String, octets: Int): Boolean = try {
     decodeBase64UrlNoPadding(value).size == octets
 } catch (_: IllegalArgumentException) {
     false
+}
+
+internal const val PROOF_JTI_OCTETS = 16
+
+/**
+ * The one `jti` rule shared by every DPoP proof and WIA client-attestation PoP: a JSON string carrying exactly
+ * [PROOF_JTI_OCTETS] octets of canonical unpadded base64url. Anything else is `WRONG_BODY`.
+ */
+internal fun JsonNode?.requireProofJti(): String = requireText(FailureReason.WRONG_BODY).also {
+    if (!isCanonicalB64Octets(it, PROOF_JTI_OCTETS)) throw ProtocolFailure(FailureReason.WRONG_BODY)
 }
 
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
@@ -314,8 +325,7 @@ internal object Jose {
         if (accessToken != null && jws.payload["ath"].requireText(FailureReason.WRONG_ATH) != sha256B64(accessToken)) {
             throw ProtocolFailure(FailureReason.WRONG_ATH)
         }
-        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
-        if (!isCanonicalB64Octets(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val jti = jws.payload["jti"].requireProofJti()
         val thumbprint = jwk.thumbprint()
         if (expectedJkt != null && thumbprint != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
         val reservation = ReplayReservation(thumbprint, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))

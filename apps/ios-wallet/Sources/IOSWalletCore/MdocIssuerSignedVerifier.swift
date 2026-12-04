@@ -50,7 +50,21 @@ public enum MdocIssuerSignedVerifier {
         try requireContract(try MdocCBORCursor.onlyText(try required(mso["digestAlgorithm"])) == "SHA-256", "Unsupported MSO digest algorithm")
         let docType = try MdocCBORCursor.onlyText(try required(mso["docType"]))
         try requireContract(admittedDocTypes.contains(docType), "Issued credential has an unexpected docType")
+        let (validFrom, validUntil) = try validityWindow(mso, signerCertificate: issuerSigningCertificate, now: now)
+        let digests = try valueDigests(mso)
+        try requireBoundDeviceKey(mso, expected: expectedDeviceKey)
+        let elements = try disclosedElements(try required(fields["nameSpaces"]), digests: digests, docType: docType)
+        let status = try statusReference(mso)
+        return VerifiedIssuerSigned(
+            docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
+            statusIndex: status?.index, statusURI: status?.uri, issuerSigningKeySPKI: issuerSigningKeySPKI,
+            issuerSigningCertificate: issuerSigningCertificate
+        )
+    }
 
+    /// `validityInfo` without `expectedUpdate`, with `signed == validFrom < validUntil` inside the
+    /// Document Signer validity and `now` in `[validFrom, validUntil)`.
+    private static func validityWindow(_ mso: [String: Data], signerCertificate: Data, now: Date) throws -> (Date, Date) {
         var validityCursor = MdocCBORCursor(try required(mso["validityInfo"]))
         let validity = try validityCursor.readStringMap()
         try requireContract(validity["expectedUpdate"] == nil, "MSO expectedUpdate is forbidden")
@@ -59,28 +73,36 @@ public enum MdocIssuerSignedVerifier {
         let validUntil = try dateTime(try required(validity["validUntil"]))
         try requireContract(signed == validFrom, "MSO signed must equal validFrom")
         try requireContract(validFrom < validUntil, "MSO validity window is empty")
-        let signerValidity = try certificateValidity(issuerSigningCertificate)
+        let signerValidity = try certificateValidity(signerCertificate)
         try requireContract(signerValidity.contains(validFrom) && signerValidity.contains(validUntil),
                             "MSO exceeds document signer validity")
         try requireContract(validFrom <= now && now < validUntil, "Issued credential is not valid now")
+        return (validFrom, validUntil)
+    }
 
+    private static func valueDigests(_ mso: [String: Data]) throws -> [String: [Int64: Data]] {
         var digestsCursor = MdocCBORCursor(try required(mso["valueDigests"]))
-        var digests: [String: [Int64: Data]] = [:]
-        for (namespace, encoded) in try digestsCursor.readStringMap() {
-            digests[namespace] = try digestMap(encoded)
-        }
+        return try digestsCursor.readStringMap().mapValues(digestMap)
+    }
 
+    /// `deviceKeyInfo` carries only `deviceKey`, and it is exactly the hardware key generated for this credential.
+    private static func requireBoundDeviceKey(_ mso: [String: Data], expected: WalletECPublicKey) throws {
         var deviceKeyInfoCursor = MdocCBORCursor(try required(mso["deviceKeyInfo"]))
         let deviceKeyInfo = try deviceKeyInfoCursor.readStringMap()
         try requireContract(deviceKeyInfo["keyInfo"] == nil && deviceKeyInfo["keyAuthorizations"] == nil,
                             "Forbidden MSO device key fields")
         let deviceKey = try coseP256Key(try required(deviceKeyInfo["deviceKey"]))
-        try requireContract(
-            deviceKey.x == expectedDeviceKey.x && deviceKey.y == expectedDeviceKey.y,
-            "MSO deviceKey is not the wallet key generated for this credential"
-        )
+        try requireContract(deviceKey.x == expected.x && deviceKey.y == expected.y,
+                            "MSO deviceKey is not the wallet key generated for this credential")
+    }
 
-        var namespacesCursor = MdocCBORCursor(try required(fields["nameSpaces"]))
+    /// Checks every `IssuerSignedItem` against its MSO digest and returns the disclosed element names per
+    /// namespace. PID needs its canonical namespace and every mandatory claim; proof of age discloses exactly
+    /// `age_over_18 = true` as digest 0.
+    private static func disclosedElements(
+        _ encodedNamespaces: Data, digests: [String: [Int64: Data]], docType: String
+    ) throws -> [String: Set<String>] {
+        var namespacesCursor = MdocCBORCursor(encodedNamespaces)
         let namespaces = try namespacesCursor.readStringMap()
         try requireContract(!namespaces.isEmpty, "IssuerSigned has no namespace")
         let isPID = docType == pidDocType
@@ -121,15 +143,16 @@ public enum MdocIssuerSignedVerifier {
                 let digest = try required(expected[digestID])
                 try requireContract(try WalletCrypto.sha256(tagged) == digest, "IssuerSignedItem digest mismatch")
                 let name = try MdocCBORCursor.onlyText(try required(item["elementIdentifier"]))
+                let value = try required(item["elementValue"])
                 if isAge {
                     try requireContract(name == "age_over_18", "Unexpected proof-of-age claim")
-                    var valueCursor = MdocCBORCursor(try required(item["elementValue"]))
+                    var valueCursor = MdocCBORCursor(value)
                     try requireContract(try valueCursor.readBool(), "Proof of age requires age_over_18=true")
                     try valueCursor.requireEnd()
                 }
                 let unique = names.insert(name).inserted
                 if isPID {
-                    try requireContract(unique && (try validPIDClaim(name, encoded: required(item["elementValue"]))), "Invalid PID element")
+                    try requireContract(unique && (try validPIDClaim(name, encoded: value)), "Invalid PID element")
                 }
             }
             if isPID {
@@ -138,25 +161,20 @@ public enum MdocIssuerSignedVerifier {
             if isAge { try requireContract(seen == [0], "Proof of age requires one disclosed item") }
             elements[namespace] = names
         }
+        return elements
+    }
 
-        var statusIndex: Int64?
-        var statusURI: String?
-        if let encodedStatus = mso["status"] {
-            var statusCursor = MdocCBORCursor(encodedStatus)
-            var listCursor = MdocCBORCursor(try required(try statusCursor.readStringMap()["status_list"]))
-            let list = try listCursor.readStringMap()
-            var indexCursor = MdocCBORCursor(try required(list["idx"]))
-            let index = try indexCursor.readInt()
-            try indexCursor.requireEnd()
-            try requireContract(index >= 0, "MSO status idx is negative")
-            statusIndex = index
-            statusURI = try MdocCBORCursor.onlyText(try required(list["uri"]))
-        }
-        return VerifiedIssuerSigned(
-            docType: docType, validFrom: validFrom, validUntil: validUntil, elements: elements,
-            statusIndex: statusIndex, statusURI: statusURI, issuerSigningKeySPKI: issuerSigningKeySPKI,
-            issuerSigningCertificate: issuerSigningCertificate
-        )
+    /// The optional MSO `status.status_list` reference.
+    private static func statusReference(_ mso: [String: Data]) throws -> (index: Int64, uri: String)? {
+        guard let encodedStatus = mso["status"] else { return nil }
+        var statusCursor = MdocCBORCursor(encodedStatus)
+        var listCursor = MdocCBORCursor(try required(try statusCursor.readStringMap()["status_list"]))
+        let list = try listCursor.readStringMap()
+        var indexCursor = MdocCBORCursor(try required(list["idx"]))
+        let index = try indexCursor.readInt()
+        try indexCursor.requireEnd()
+        try requireContract(index >= 0, "MSO status idx is negative")
+        return (index, try MdocCBORCursor.onlyText(try required(list["uri"])))
     }
 
     private static func validPIDClaim(_ name: String, encoded: Data) throws -> Bool {

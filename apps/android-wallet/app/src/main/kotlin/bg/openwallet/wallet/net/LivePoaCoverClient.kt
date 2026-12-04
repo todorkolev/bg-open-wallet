@@ -146,7 +146,7 @@ private fun exchangeFrames(
         responseOrder.add(name)
     }
     val status = responseHeaders[":status"]?.toIntOrNull() ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-    verifyCoverResponseHeaders(requestPath, status, responseOrder, responseHeaders, responseSize)
+    PoaCoverProfile.verifyResponseHeaders(requestPath, status, responseOrder, responseHeaders, responseSize)
     val response = ByteArray(responseSize)
     try {
         var offset = 0
@@ -176,28 +176,35 @@ private fun exchangeFrames(
     }
 }
 
-internal fun verifyCoverResponseHeaders(
-    requestPath: String,
-    status: Int,
-    headerOrder: List<String>,
-    headers: Map<String, String>,
-    responseSize: Int,
-) {
-    val isTokenRefresh = requestPath.endsWith("/token")
-    val isCredentialBatch = requestPath.endsWith("/credential")
-    val base = if (isTokenRefresh) {
-        listOf(":status", "content-type", "content-encoding", "content-length", "cache-control", "pragma")
-    } else {
-        listOf(":status", "content-type", "content-encoding", "content-length", "cache-control")
-    }
-    val allowWwwAuth = status == 401 && (isTokenRefresh || isCredentialBatch)
-    val orderValid = headerOrder == base || (allowWwwAuth && headerOrder == base + "www-authenticate")
-    require(orderValid) { "Cover response headers do not match exact profile set and order" }
-    require(headers["content-encoding"] == "bgow-pad-v1") { "Unexpected cover content-encoding" }
-    require(headers["content-length"] == responseSize.toString()) { "Unexpected cover content-length" }
-    require(headers["cache-control"] == "no-store") { "Unexpected cover cache-control" }
-    if (isTokenRefresh) {
-        require(headers["pragma"] == "no-cache") { "Token refresh response requires pragma: no-cache" }
+/**
+ * The bgow-pad-v1 cover profile in one place: the request header order every PoA leg sends and the
+ * exact response header set and order the cover client accepts.
+ */
+internal object PoaCoverProfile {
+    const val ENCODING = "bgow-pad-v1"
+    private val RESPONSE_HEADERS = listOf(":status", "content-type", "content-encoding", "content-length", "cache-control")
+
+    /** Leg-specific headers (authorization, DPoP, client attestation) first, then the fixed cover headers. */
+    fun requestHeaders(legHeaders: Map<String, String>, contentType: String?, contentLength: Int): Map<String, String> =
+        LinkedHashMap(legHeaders).apply {
+            contentType?.let { put("Content-Type", it) }
+            put("Content-Encoding", ENCODING)
+            put("Accept-Encoding", ENCODING)
+            put("Content-Length", contentLength.toString())
+            put("Cache-Control", "no-store")
+        }
+
+    fun verifyResponseHeaders(requestPath: String, status: Int, headerOrder: List<String>, headers: Map<String, String>, responseSize: Int) {
+        val isTokenRefresh = requestPath.endsWith("/token")
+        val expected = if (isTokenRefresh) RESPONSE_HEADERS + "pragma" else RESPONSE_HEADERS
+        val challengeAllowed = status == 401 && (isTokenRefresh || requestPath.endsWith("/credential"))
+        require(headerOrder == expected || (challengeAllowed && headerOrder == expected + "www-authenticate")) {
+            "Cover response headers do not match exact profile set and order"
+        }
+        require(headers["content-encoding"] == ENCODING) { "Unexpected cover content-encoding" }
+        require(headers["content-length"] == responseSize.toString()) { "Unexpected cover content-length" }
+        require(headers["cache-control"] == "no-store") { "Unexpected cover cache-control" }
+        if (isTokenRefresh) require(headers["pragma"] == "no-cache") { "Token refresh response requires pragma: no-cache" }
     }
 }
 

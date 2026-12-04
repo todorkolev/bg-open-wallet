@@ -80,8 +80,7 @@ internal class PidCertificateVerifier(
         if (issuedAt.isBefore(clock.instant().minusSeconds(60)) || issuedAt.isAfter(clock.instant().plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
-        if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val jti = jws.payload["jti"].requireProofJti()
         val reservation = ReplayReservation(dedicatedJkt, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return VerifiedPoaDpop(reservation, sha256Hex(compact.toByteArray(Charsets.US_ASCII)))
@@ -186,8 +185,7 @@ internal class PidCertificateVerifier(
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         if (jwk.crv != "P-256") throw ProtocolFailure(FailureReason.WRONG_KEY)
         Jose.verify(jws, jwk.publicKey())
-        val jti = jws.payload["jti"].requireText(FailureReason.WRONG_BODY)
-        if (!isCanonicalB64Octets(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val jti = jws.payload["jti"].requireProofJti()
         val reservation = ReplayReservation(jwk.thumbprint(), wiaPopReplayIdentity(runId, jti),
             iat.plusSeconds(60), iat.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
@@ -436,17 +434,13 @@ internal class PidCertificateVerifier(
             token.payload["epoch_id"].requireText(FailureReason.WRONG_BODY) != transaction.poaEpoch.toString() ||
             token.payload["scope"].requireText(FailureReason.WRONG_BODY) != CanonicalPidProfile.proofOfAgeScope ||
             cnf["jkt"].requireText(FailureReason.WRONG_BODY) != transaction.poaDpopJkt ||
-            !isB64(token.payload["jti"].requireText(FailureReason.WRONG_BODY), 16) ||
+            !isCanonicalB64Octets(token.payload["jti"].requireText(FailureReason.WRONG_BODY), 16) ||
             expiresAt != transaction.poaAccessTokenExpiresAt?.truncatedTo(ChronoUnit.SECONDS) ||
             issuedAt.isAfter(clock.instant().plusSeconds(5)) ||
             expiresAt.isAfter(issuedAt.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return expiresAt
     }
 }
-
-internal fun isB64(value: String, bytes: Int): Boolean = try {
-    value.length == (bytes * 8 + 5) / 6 && decodeBase64UrlNoPadding(value).size == bytes
-} catch (_: IllegalArgumentException) { false }
 
 internal const val LEGACY_WIA_POP_REPLAY_PATTERN = "^wia:https://[^/]+/oauth/([^/]+)/(?:par|token):(.*)$"
 

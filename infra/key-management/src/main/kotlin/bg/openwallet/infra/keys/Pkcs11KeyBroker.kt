@@ -7,9 +7,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PublicKey
@@ -33,12 +31,31 @@ private data class TokenKey(
     val tokenObjectId: String = definition.keyId,
 )
 
+/** AEAD-30 and MAC-30 (ops-keys.md): maximum life 30 days, successor at seven days remaining. */
+private val ENVELOPE_MAX_LIFE: Duration = Duration.ofDays(30)
+private val ENVELOPE_ROTATION_DUE_AFTER: Duration = Duration.ofDays(23)
+
 private data class EnvelopeVersion(
     val key: TokenKey,
     val tokenObjectId: String,
     val createdAt: Instant,
     val usedNonces: MutableSet<String> = HashSet(),
-)
+) {
+    /** Decrypt/verify with this version: CURRENT and before its 30-day maximum life. */
+    fun requireCurrentAt(now: Instant) {
+        if (key.status.get() != KeyStatus.CURRENT || now >= createdAt.plus(ENVELOPE_MAX_LIFE)) {
+            refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+    }
+
+    /** Encrypt/mint with this version: current, and before day 23 (then only the approved rotation may follow). */
+    fun requireMintableAt(now: Instant) {
+        requireCurrentAt(now)
+        if (now >= createdAt.plus(ENVELOPE_ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
+    }
+
+    fun rotationDueAt(now: Instant): Boolean = now >= createdAt.plus(ENVELOPE_ROTATION_DUE_AFTER)
+}
 
 private class EnvelopeRing(
     val definition: StaticKeyDefinition,
@@ -47,6 +64,9 @@ private class EnvelopeRing(
 ) {
     var retired: EnvelopeVersion? = null
     var retiredUntil: Instant? = null
+
+    /** A verify/decrypt-only predecessor exists and its overlap (the instant itself included) is over. */
+    fun retiredOverlapOver(now: Instant): Boolean = retired != null && now >= (retiredUntil ?: now)
 }
 
 private enum class KeyLifeEnd { DESTROYED, EXPIRED }
@@ -70,19 +90,14 @@ internal fun recordBootstrapCaHistory(publicSpki: ByteArray) {
     val directory = Path.of("/var/lib/softhsm/tokens/.bgow-static")
     require(!Files.exists(directory)) { "bootstrap CA history already exists or is incomplete" }
     Files.createDirectory(directory)
-    Files.setPosixFilePermissions(directory, setOf(
-        PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
-    val digest = MessageDigest.getInstance("SHA-256").digest(CA_KEY.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    val version = CA_KEY + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(
-        MessageDigest.getInstance("SHA-256").digest(publicSpki))
-    val target = directory.resolve("$digest.state")
+    Files.setPosixFilePermissions(directory, OWNER_DIRECTORY_MODE)
+    val target = directory.resolve(keyIdDigestHex(CA_KEY) + ".state")
     val lines = listOf("BGOW-STATIC-1", CA_KEY, "WORKLOAD_X509_SVID_ISSUANCE", "workload-identity",
-        KeyClass.SYNTHETIC_CA_P256.name, version, Base64.getEncoder().encodeToString(publicSpki),
+        KeyClass.SYNTHETIC_CA_P256.name, spkiVersionId(CA_KEY, publicSpki), Base64.getEncoder().encodeToString(publicSpki),
         Instant.now().toString(), KeyStatus.CURRENT.name)
     FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
-        Files.setPosixFilePermissions(target, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-        val data = ByteBuffer.wrap((lines.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8))
+        Files.setPosixFilePermissions(target, OWNER_FILE_MODE)
+        val data = ByteBuffer.wrap(lineRecord(lines))
         while (data.hasRemaining()) channel.write(data)
         channel.force(true)
     }
@@ -97,19 +112,15 @@ internal fun bootstrapCaPublicSpki(token: SoftHsmToken): ByteArray {
         return token.provisionP256(CA_KEY).also(::recordBootstrapCaHistory)
     }
     require(!Files.isSymbolicLink(directory)) { "bootstrap CA history directory is a link" }
-    val digest = MessageDigest.getInstance("SHA-256").digest(CA_KEY.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    val target = directory.resolve("$digest.state")
+    val target = directory.resolve(keyIdDigestHex(CA_KEY) + ".state")
     require(Files.isRegularFile(target) && !Files.isSymbolicLink(target) && Files.size(target) <= 8192 &&
-        Files.getPosixFilePermissions(target) == setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) {
+        Files.getPosixFilePermissions(target) == OWNER_FILE_MODE) {
         "bootstrap CA history is absent or unsafe"
     }
     val fields = Files.readAllLines(target, Charsets.UTF_8)
     val spki = token.loadExistingP256(CA_KEY)
-    val version = CA_KEY + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(
-        MessageDigest.getInstance("SHA-256").digest(spki))
     require(fields.size == 9 && fields.take(6) == listOf("BGOW-STATIC-1", CA_KEY,
-        "WORKLOAD_X509_SVID_ISSUANCE", "workload-identity", KeyClass.SYNTHETIC_CA_P256.name, version) &&
+        "WORKLOAD_X509_SVID_ISSUANCE", "workload-identity", KeyClass.SYNTHETIC_CA_P256.name, spkiVersionId(CA_KEY, spki)) &&
         fields[6] == Base64.getEncoder().encodeToString(spki) && fields[8] == KeyStatus.CURRENT.name) {
         "bootstrap CA history does not match the live token"
     }
@@ -168,6 +179,25 @@ class Pkcs11KeyBroker(
         if (closed) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
     }
 
+    /**
+     * The one private-use gate of a token key. The caller holds [key]'s monitor, which [revoke], [destroy],
+     * cutover and expiry also hold while they change it, so the broker is still open, [key] is still the live
+     * object of its logical id and still CURRENT for the whole private operation that follows (no TOCTOU).
+     */
+    private fun requireLiveKey(key: TokenKey) {
+        check(Thread.holdsLock(key))
+        requireOpenBroker()
+        if (keys[key.definition.keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
+            refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+    }
+
+    /** Runs [action] under [key]'s monitor once [requireLiveKey] admits it. */
+    private inline fun <T> withLiveKey(key: TokenKey, action: () -> T): T = synchronized(key) {
+        requireLiveKey(key)
+        action()
+    }
+
     private val stopReaper = java.util.concurrent.CountDownLatch(1)
     private val reaper = Thread(Runnable {
         // close() ends the wait between ticks, never a tick in flight (an interrupt could break a state write).
@@ -179,8 +209,7 @@ class Pkcs11KeyBroker(
     private val volumeLockPath = run {
         Files.createDirectories(envelopeStateDir)
         check(!Files.isSymbolicLink(envelopeStateDir)) { "envelope state directory is a link" }
-        Files.setPosixFilePermissions(envelopeStateDir, setOf(
-            PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
+        Files.setPosixFilePermissions(envelopeStateDir, OWNER_DIRECTORY_MODE)
         envelopeStateDir.toRealPath().resolve("owner.lock")
     }
     private val volumeChannel = run {
@@ -218,61 +247,42 @@ class Pkcs11KeyBroker(
         reaper.start()
     }
 
-    private fun keyDigestHex(keyId: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(keyId.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
     /** Every lifetime, overlap and expiry decision reads this one platform clock seam; a clock that cannot answer refuses. */
     private fun lifecycleNow(): Instant = try { lifecycleClock() }
     catch (refusal: KeyBrokerRefusalException) { throw refusal }
     catch (failure: Exception) { refused(KeyBrokerRefusalReason.MISSED_EXACT_TIME, failure) }
 
-    private fun persistLife(life: KeyLife): Unit = synchronized(historyFence) {
-        requireOpenBroker()
-        try {
-            Files.createDirectories(lifecycleStateDir)
-            if (Files.isSymbolicLink(lifecycleStateDir)) error("lifecycle state directory is a link")
-            Files.setPosixFilePermissions(lifecycleStateDir, setOf(
-                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
-            val target = lifecycleStateDir.resolve(keyDigestHex(life.keyId) + ".state")
-            if (Files.isSymbolicLink(target)) error("lifecycle state file is a link")
-            val bytes = (listOf("BGOW-LIFECYCLE-1", life.keyId, life.keyClass.name, life.createdAt.toString(),
-                life.expiresAt.toString(), life.end?.name ?: "CURRENT").joinToString("\n") + "\n")
-                .toByteArray(Charsets.UTF_8)
-            val temporary = Files.createTempFile(lifecycleStateDir, "life-", ".tmp")
+    /** Every token-volume history write: fenced by [close], durable, and refused (never partial) on failure. */
+    private fun persistHistory(target: Path, lines: List<String>, temporaryPrefix: String, maxBytes: Long = Long.MAX_VALUE): Unit =
+        synchronized(historyFence) {
+            requireOpenBroker()
             try {
-                Files.setPosixFilePermissions(temporary, setOf(
-                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-                FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
-                    val buffer = ByteBuffer.wrap(bytes)
-                    while (buffer.hasRemaining()) channel.write(buffer)
-                    channel.force(true)
-                }
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                FileChannel.open(lifecycleStateDir, StandardOpenOption.READ).use { it.force(true) }
-            } finally { Files.deleteIfExists(temporary) }
-        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
-    }
+                val bytes = lineRecord(lines)
+                if (bytes.size > maxBytes) error("state record is full")
+                replaceDurably(target, bytes, temporaryPrefix)
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        }
+
+    private fun persistLife(life: KeyLife) = persistHistory(
+        lifecycleStateDir.resolve(keyIdDigestHex(life.keyId) + ".state"),
+        listOf("BGOW-LIFECYCLE-1", life.keyId, life.keyClass.name, life.createdAt.toString(),
+            life.expiresAt.toString(), life.end?.name ?: "CURRENT"),
+        "life-",
+    )
 
     private fun loadLives() {
         try {
-            Files.createDirectories(lifecycleStateDir)
-            if (Files.isSymbolicLink(lifecycleStateDir)) error("lifecycle state directory is a link")
-            Files.setPosixFilePermissions(lifecycleStateDir, setOf(
-                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
+            ensureOwnerDirectory(lifecycleStateDir)
             Files.newDirectoryStream(lifecycleStateDir, "*.state").use { entries ->
                 for (target in entries) {
-                    if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.size(target) > 4096 ||
-                        Files.getPosixFilePermissions(target) != setOf(
-                            PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) {
-                        error("invalid lifecycle state file")
-                    }
+                    requireSafeStateFile(target, 4096)
                     val lines = Files.readAllLines(target, Charsets.UTF_8)
                     if (lines.size != 6 || lines[0] != "BGOW-LIFECYCLE-1") error("unknown lifecycle record version")
                     val keyId = lines[1]
                     val pattern = catalogue.pattern(keyId)
                     if (pattern == null || pattern.domains != setOf(domain) || pattern.keyClass.name != lines[2] ||
                         pattern.keyClass !in setOf(KeyClass.PER_RECORD_AEAD_AES256, KeyClass.EPHEMERAL_P256) ||
-                        target.fileName.toString() != keyDigestHex(keyId) + ".state") {
+                        target.fileName.toString() != keyIdDigestHex(keyId) + ".state") {
                         error("lifecycle record binding mismatch")
                     }
                     val created = Instant.parse(lines[3])
@@ -296,9 +306,7 @@ class Pkcs11KeyBroker(
         if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ||
             Files.isSymbolicLink(target) ||
             Files.size(target) > maxBytes ||
-            Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS) != setOf(
-                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
-            )
+            Files.getPosixFilePermissions(target, LinkOption.NOFOLLOW_LINKS) != OWNER_FILE_MODE
         ) {
             error("invalid state file")
         }
@@ -359,9 +367,7 @@ class Pkcs11KeyBroker(
         }
         for (ring in envelopes.values) {
             try {
-                synchronized(ring) {
-                    if (ring.retired != null && !now.isBefore(ring.retiredUntil ?: now)) expireRetired(ring)
-                }
+                synchronized(ring) { if (ring.retiredOverlapOver(now)) expireRetired(ring) }
             } catch (e: Exception) { failure = failure ?: e }
         }
         failure?.let { throw it }
@@ -404,38 +410,13 @@ class Pkcs11KeyBroker(
         }
     }
 
-    private fun staticStatePath(keyId: String): Path {
-        val digest = MessageDigest.getInstance("SHA-256").digest(keyId.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return staticStateDir.resolve("$digest.state")
-    }
+    private fun staticStatePath(keyId: String): Path = staticStateDir.resolve(keyIdDigestHex(keyId) + ".state")
 
-    private fun persistStatic(key: TokenKey, state: KeyStatus): Unit = synchronized(historyFence) {
-        requireOpenBroker()
-        try {
-            Files.createDirectories(staticStateDir)
-            if (Files.isSymbolicLink(staticStateDir)) error("static history directory is a link")
-            Files.setPosixFilePermissions(staticStateDir, setOf(
-                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
-            val target = staticStatePath(key.definition.keyId)
-            if (Files.isSymbolicLink(target)) error("static history file is a link")
-            val created = key.createdAt ?: error("static signer lacks creation time")
-            val lines = listOf("BGOW-STATIC-1", key.definition.keyId, key.definition.purpose,
-                key.definition.domain, key.definition.keyClass.name, key.versionId,
-                Base64.getEncoder().encodeToString(key.publicSpki), created.toString(), state.name)
-            val temporary = Files.createTempFile(staticStateDir, "history-", ".tmp")
-            try {
-                Files.setPosixFilePermissions(temporary, setOf(
-                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-                FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
-                    val data = ByteBuffer.wrap((lines.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8))
-                    while (data.hasRemaining()) channel.write(data)
-                    channel.force(true)
-                }
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                FileChannel.open(staticStateDir, StandardOpenOption.READ).use { it.force(true) }
-            } finally { Files.deleteIfExists(temporary) }
-        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    private fun persistStatic(key: TokenKey, state: KeyStatus) {
+        val created = key.createdAt ?: refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
+        persistHistory(staticStatePath(key.definition.keyId), listOf("BGOW-STATIC-1", key.definition.keyId,
+            key.definition.purpose, key.definition.domain, key.definition.keyClass.name, key.versionId,
+            Base64.getEncoder().encodeToString(key.publicSpki), created.toString(), state.name), "history-")
     }
 
     private fun loadStatic(definition: StaticKeyDefinition): TokenKey {
@@ -448,8 +429,7 @@ class Pkcs11KeyBroker(
         }
         try {
             if (Files.isSymbolicLink(staticStateDir) || Files.isSymbolicLink(target) ||
-                Files.size(target) > 8192 || Files.getPosixFilePermissions(target) != setOf(
-                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) error("invalid static history file")
+                Files.size(target) > 8192 || Files.getPosixFilePermissions(target) != OWNER_FILE_MODE) error("invalid static history file")
             val lines = Files.readAllLines(target, Charsets.UTF_8)
             if (lines.size != 9 || lines[0] != "BGOW-STATIC-1" ||
                 lines[1] != definition.keyId || lines[2] != definition.purpose ||
@@ -457,8 +437,7 @@ class Pkcs11KeyBroker(
                 error("static history binding mismatch")
             }
             val spki = Base64.getDecoder().decode(lines[6])
-            val version = definition.keyId + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(
-                MessageDigest.getInstance("SHA-256").digest(spki))
+            val version = spkiVersionId(definition.keyId, spki)
             if (lines[5] != version) error("static history version mismatch")
             val created = Instant.parse(lines[7])
             val status = KeyStatus.valueOf(lines[8])
@@ -487,42 +466,15 @@ class Pkcs11KeyBroker(
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
     }
 
-    private fun envelopeStatePath(keyId: String): Path {
-        val digest = MessageDigest.getInstance("SHA-256").digest(keyId.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return envelopeStateDir.resolve("$digest.state")
-    }
+    private fun envelopeStatePath(keyId: String): Path = envelopeStateDir.resolve(keyIdDigestHex(keyId) + ".state")
 
-    private fun persistEnvelope(keyId: String, ring: EnvelopeRing): Unit = synchronized(historyFence) {
-        requireOpenBroker()
-        try {
-            Files.createDirectories(envelopeStateDir)
-            if (Files.isSymbolicLink(envelopeStateDir)) error("envelope state directory is a link")
-            Files.setPosixFilePermissions(envelopeStateDir, setOf(
-                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
-                PosixFilePermission.OWNER_EXECUTE))
-            val target = envelopeStatePath(keyId)
-            if (Files.isSymbolicLink(target)) error("envelope state file is a link")
-            fun fields(version: EnvelopeVersion?): List<String> = if (version == null) List(5) { "-" } else listOf(
-                version.key.versionId, version.tokenObjectId, version.createdAt.toString(),
-                version.key.status.get().name, version.usedNonces.sorted().joinToString(","))
-            val lines = listOf("BGOW-ENVELOPE-1", keyId, ring.overlap.toMillis().toString()) +
-                fields(ring.current) + fields(ring.retired) + listOf(ring.retiredUntil?.toString() ?: "-")
-            val bytes = (lines.joinToString("\n") + "\n").toByteArray(Charsets.UTF_8)
-            if (bytes.size > 67_108_864) error("envelope nonce state is full")
-            val temporary = Files.createTempFile(envelopeStateDir, "state-", ".tmp")
-            try {
-                Files.setPosixFilePermissions(temporary, setOf(
-                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-                FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
-                    val buffer = ByteBuffer.wrap(bytes)
-                    while (buffer.hasRemaining()) channel.write(buffer)
-                    channel.force(true)
-                }
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                FileChannel.open(envelopeStateDir, StandardOpenOption.READ).use { it.force(true) }
-            } finally { Files.deleteIfExists(temporary) }
-        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    private fun persistEnvelope(keyId: String, ring: EnvelopeRing) {
+        fun fields(version: EnvelopeVersion?): List<String> = if (version == null) List(5) { "-" } else listOf(
+            version.key.versionId, version.tokenObjectId, version.createdAt.toString(),
+            version.key.status.get().name, version.usedNonces.sorted().joinToString(","))
+        persistHistory(envelopeStatePath(keyId), listOf("BGOW-ENVELOPE-1", keyId, ring.overlap.toMillis().toString()) +
+            fields(ring.current) + fields(ring.retired) + listOf(ring.retiredUntil?.toString() ?: "-"),
+            "state-", MAX_ENVELOPE_STATE_BYTES)
     }
 
     private fun loadEnvelope(definition: StaticKeyDefinition, overlap: Duration): EnvelopeRing {
@@ -627,8 +579,7 @@ class Pkcs11KeyBroker(
         }
         if (domain == "trust") {
             val state = temporal
-            if (state != null && state.phase() in setOf(TemporalPhase.NEXT, TemporalPhase.CUTOVER,
-                    TemporalPhase.FINAL_PENDING, TemporalPhase.SEALED)) {
+            if (state != null && state.phase().hasStagedSuccessor) {
                 var status = KeyStatus.CURRENT
                 val nextSpki = try { token.loadExistingP256(nextTrustObjectId) }
                 catch (failure: Exception) {
@@ -641,15 +592,14 @@ class Pkcs11KeyBroker(
                 if (!MessageDigest.isEqual(nextSpki, state.nextPublicSpki())) {
                     refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED)
                 }
-                if (state.phase() in setOf(TemporalPhase.CUTOVER, TemporalPhase.FINAL_PENDING,
-                        TemporalPhase.SEALED)) {
+                if (state.phase().isPostCutover) {
                     val definition = catalogue.static("trust-projection-signer")
                         ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
                     val nextKey = TokenKey(definition,
                         state.nextVersionId() ?: refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED),
                         nextSpki, tokenObjectId = nextTrustObjectId).also { it.status.set(status) }
                     if (status == KeyStatus.CURRENT &&
-                        state.phase() in setOf(TemporalPhase.FINAL_PENDING, TemporalPhase.SEALED) &&
+                        state.phase().isFinal &&
                         state.trustDestructionAuthorized()) {
                         synchronized(nextKey) { destroyExpiredFinalSigner(nextKey) }
                     }
@@ -714,10 +664,7 @@ class Pkcs11KeyBroker(
         }
         val signer = keys["synthetic-run-bootstrap-signer"]
             ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
-        synchronized(signer) {
-            if (keys["synthetic-run-bootstrap-signer"] !== signer || signer.status.get() != KeyStatus.CURRENT) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
+        withLiveKey(signer) {
             state.beginBootstrapSigning()
             val compact = try {
                 RunBootstrapJws.sign(payload, state.binding()) { message ->
@@ -770,8 +717,7 @@ class Pkcs11KeyBroker(
             token.requireAbsent(nextTrustObjectId)
             token.provisionP256(nextTrustObjectId)
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
-        val version = "trust-projection-signer." + Base64.getUrlEncoder().withoutPadding().encodeToString(
-            MessageDigest.getInstance("SHA-256").digest(spki))
+        val version = spkiVersionId("trust-projection-signer", spki)
         try {
             state.finishNextStaging(version, spki)
         } catch (failure: Throwable) {
@@ -885,9 +831,7 @@ class Pkcs11KeyBroker(
                 }
             } catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
             // Recheck the key and phase after the batch is buffered and validated.
-            if (keys[keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
+            requireLiveKey(key)
             state.validateAndReserveFinalOperation(keyId, key.versionId, finalBatchDigest(inputs, snapshotFrames),
                 if (statusDomain) null else inputs.single())
             fun sign(input: ByteArray): OpaqueSignature {
@@ -918,9 +862,9 @@ class Pkcs11KeyBroker(
     private fun finalBatchDigest(payloads: List<ByteArray>, relatedFrames: List<ByteArray>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun updateFrames(frames: List<ByteArray>) {
-            digest.update(java.nio.ByteBuffer.allocate(Int.SIZE_BYTES).putInt(frames.size).array())
+            digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(frames.size).array())
             frames.forEach {
-                digest.update(java.nio.ByteBuffer.allocate(Int.SIZE_BYTES).putInt(it.size).array())
+                digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(it.size).array())
                 digest.update(it)
             }
         }
@@ -996,10 +940,7 @@ class Pkcs11KeyBroker(
         val key = keys[artefact.keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         if (key.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         val horizon = state.prospective()
-        synchronized(key) {
-            if (keys[artefact.keyId] !== key || key.status.get() != KeyStatus.CURRENT) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
+        withLiveKey(key) {
             val compact = try {
                 GenesisJws.sign(artefact, key.versionId, payload, horizon) { input ->
                     state.beginGenesis(artefact.name)
@@ -1035,10 +976,7 @@ class Pkcs11KeyBroker(
         if (wrongSubjectKey) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val serial = try { RunCertificatePlan.requireIntent(row, horizon, issuer.publicSpki, spki, tbs) }
         catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
-        synchronized(issuer) {
-            if (keys[row.issuer] !== issuer || issuer.status.get() != KeyStatus.CURRENT) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
+        withLiveKey(issuer) {
             state.beginCertificate(subjectKeyId, RunCertificatePlan.sha256(spki), serial.toString(16))
             val der = try {
                 RunCertificatePlan.certificate(tbs, token.signP256(issuer.tokenObjectId, tbs)).also {
@@ -1067,7 +1005,7 @@ class Pkcs11KeyBroker(
         return synchronized(key) {
             val projection = domain == "trust" && keyId == "trust-projection-signer" && temporal != null
             checkKeyAccess(svid, key, purpose, domain)
-            if (keys[keyId] !== key) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            requireLiveKey(key)
             val input = payload.copyOf()
             val signature = try {
                 when (key.definition.keyClass) {
@@ -1131,10 +1069,9 @@ class Pkcs11KeyBroker(
     internal fun signCaDigestForVerifiedSpire(digest: ByteArray): ByteArray {
         if (domain != "workload-identity" || digest.size != 32) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val key = keys[CA_KEY] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
-        return synchronized(key) {
+        return withLiveKey(key) {
             if (key.definition.purpose != "WORKLOAD_X509_SVID_ISSUANCE" ||
-                key.definition.keyClass != KeyClass.SYNTHETIC_CA_P256 ||
-                key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                key.definition.keyClass != KeyClass.SYNTHETIC_CA_P256) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             try { token.signP256Digest(CA_KEY, digest.clone()) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         }
@@ -1144,12 +1081,8 @@ class Pkcs11KeyBroker(
     override fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray {
         val ring = macRing(svid, keyId, purpose, domain)
         synchronized(ring) {
-            val now = lifecycleNow()
             val current = ring.current
-            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
-            if (now >= current.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
+            current.requireMintableAt(lifecycleNow())
             return try { token.hmac(current.tokenObjectId, payload.clone()) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         }
@@ -1165,14 +1098,9 @@ class Pkcs11KeyBroker(
         synchronized(ring) {
             val now = lifecycleNow()
             val current = ring.current
-            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
-            var predecessor = ring.retired
-            if (predecessor != null && now >= (ring.retiredUntil ?: now)) {
-                expireRetired(ring)
-                predecessor = null
-            }
+            current.requireCurrentAt(now)
+            if (ring.retiredOverlapOver(now)) expireRetired(ring)
+            val predecessor = ring.retired
             return try {
                 listOfNotNull(token.hmac(current.tokenObjectId, payload.clone()),
                     predecessor?.let { token.hmac(it.tokenObjectId, payload.clone()) })
@@ -1300,23 +1228,11 @@ class Pkcs11KeyBroker(
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
         if (lives.containsKey(keyId) || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
-        val bytes = ByteArrayOutputStream()
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = plaintext.read(buffer)
-            if (count < 0) break
-            if (count == 0) continue
-            if (bytes.size().toLong() + count > maximumPlaintextBytes) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
-            digest.update(buffer, 0, count)
-            bytes.write(buffer, 0, count)
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        if (actual != expectedPlaintextSha256) refused(KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH)
+        val bytes = readPlaintext(plaintext, maximumPlaintextBytes, expectedPlaintextSha256)
         val key = instantiate(definition)
         val nonce = ByteArray(12).also(random::nextBytes)
         return try {
-            val ciphertext = token.encrypt(keyId, nonce, recordAad(authenticatedData, keyId, key.versionId), bytes.toByteArray())
+            val ciphertext = token.encrypt(keyId, nonce, recordAad(authenticatedData, keyId, key.versionId), bytes)
             // The object key itself is non-extractable. No DEK is exported or wrapped.
             OpaqueWrappedObject(keyId, key.versionId, nonce, ciphertext, byteArrayOf(), byteArrayOf())
         } catch (failure: Exception) {
@@ -1363,37 +1279,21 @@ class Pkcs11KeyBroker(
         val definition = resolveEnvelope(keyId, purpose, requestedDomain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
-        val bytes = ByteArrayOutputStream()
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = plaintext.read(buffer)
-            if (count < 0) break
-            if (count == 0) continue
-            if (bytes.size().toLong() + count > maximumPlaintextBytes) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
-            digest.update(buffer, 0, count)
-            bytes.write(buffer, 0, count)
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        if (actual != expectedPlaintextSha256) refused(KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH)
+        val bytes = readPlaintext(plaintext, maximumPlaintextBytes, expectedPlaintextSha256)
         val ring = envelopes.computeIfAbsent(keyId) {
             val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
             loadEnvelope(definition, Duration.ofMinutes(pattern.decryptOverlapMinutes()))
         }
         synchronized(ring) {
             val version = ring.current
-            val now = lifecycleNow()
-            if (version.key.status.get() != KeyStatus.CURRENT || now >= version.createdAt.plus(MAX_LIFE)) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
-            if (now >= version.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
+            version.requireMintableAt(lifecycleNow())
             val nonce = ByteArray(12).also(random::nextBytes)
             val marker = Base64.getEncoder().encodeToString(nonce)
             if (!version.usedNonces.add(marker)) refused(KeyBrokerRefusalReason.NONCE_REUSE)
             persistEnvelope(keyId, ring)  // Burn the nonce before any token encryption can occur.
             return try {
                 val ciphertext = token.encrypt(version.tokenObjectId, nonce,
-                    recordAad(authenticatedData, keyId, version.key.versionId), bytes.toByteArray())
+                    recordAad(authenticatedData, keyId, version.key.versionId), bytes)
                 OpaqueWrappedObject(keyId, version.key.versionId, nonce, ciphertext, byteArrayOf(), byteArrayOf())
             } catch (failure: Exception) {
                 refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
@@ -1417,15 +1317,10 @@ class Pkcs11KeyBroker(
             val now = lifecycleNow()
             val current = ring.current
             val version = when (wrapped.keyVersionId) {
-                current.key.versionId -> {
-                    if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
-                        refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-                    }
-                    current
-                }
+                current.key.versionId -> current.also { it.requireCurrentAt(now) }
                 ring.retired?.key?.versionId -> {
                     val old = ring.retired ?: refused(KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED)
-                    if (now >= (ring.retiredUntil ?: now)) {
+                    if (ring.retiredOverlapOver(now)) {
                         expireRetired(ring)
                         refused(KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED)
                     }
@@ -1594,11 +1489,9 @@ class Pkcs11KeyBroker(
                 refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
             }
             val now = lifecycleNow()
-            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
-                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            }
-            if (now < current.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
-            if (ring.retired != null && now < (ring.retiredUntil ?: now)) {
+            current.requireCurrentAt(now)
+            if (!current.rotationDueAt(now)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
+            if (ring.retired != null && !ring.retiredOverlapOver(now)) {
                 // A second version may not become decryptable while the last one still is.
                 refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
             }
@@ -1611,7 +1504,7 @@ class Pkcs11KeyBroker(
             val next = newEnvelopeVersion(definition)
             current.key.status.set(KeyStatus.RETIRED_VALIDATION_ONLY)
             ring.retired = current
-            ring.retiredUntil = minOf(now.plus(ring.overlap), current.createdAt.plus(MAX_LIFE))
+            ring.retiredUntil = minOf(now.plus(ring.overlap), current.createdAt.plus(ENVELOPE_MAX_LIFE))
             ring.current = next
             persistEnvelope(keyId, ring)
             return next.key.versionId
@@ -1716,7 +1609,7 @@ class Pkcs11KeyBroker(
     private fun hasFinalRetention(key: TokenKey): Boolean =
         temporal != null && key.definition.keyId == finalSignerForDomain(domain) &&
             (domain != "trust" || key.tokenObjectId == nextTrustObjectId &&
-                temporal.phase() in setOf(TemporalPhase.SEALED, TemporalPhase.FINAL_PENDING))
+                temporal.phase().isFinal)
 
     /** Caller holds the key monitor. The durable decision authorizes interrupted erasure recovery. */
     private fun destroyExpiredFinalSigner(key: TokenKey): Boolean {
@@ -1785,9 +1678,28 @@ class Pkcs11KeyBroker(
             }
             KeyClass.NATIVE_IOS_DISTRIBUTION -> error("native iOS key cannot enter SoftHSM")
         }
-        val discriminator = if (spki.isNotEmpty()) MessageDigest.getInstance("SHA-256").digest(spki)
-        else ByteArray(16).also(random::nextBytes)
-        return TokenKey(definition, "${definition.keyId}.${Base64.getUrlEncoder().withoutPadding().encodeToString(discriminator)}", spki)
+        val versionId = if (spki.isNotEmpty()) spkiVersionId(definition.keyId, spki) else
+            "${definition.keyId}.${Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(random::nextBytes))}"
+        return TokenKey(definition, versionId, spki)
+    }
+
+    /** Buffers at most [maximumBytes] of [plaintext] and admits it only when its SHA-256 is [expectedSha256]. */
+    private fun readPlaintext(plaintext: InputStream, maximumBytes: Long, expectedSha256: String): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = plaintext.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            if (bytes.size().toLong() + count > maximumBytes) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+            digest.update(buffer, 0, count)
+            bytes.write(buffer, 0, count)
+        }
+        if (java.util.HexFormat.of().formatHex(digest.digest()) != expectedSha256) {
+            refused(KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH)
+        }
+        return bytes.toByteArray()
     }
 
     private fun recordAad(aad: ByteArray, keyId: String, versionId: String): ByteArray =
@@ -1841,9 +1753,6 @@ class Pkcs11KeyBroker(
         const val MAX_OBJECT_BYTES = 16L * 1024 * 1024
         const val MAX_ENVELOPE_STATE_BYTES = 67_108_864L
         const val REAP_INTERVAL_MILLIS = 250L
-        /** AEAD-30 and MAC-30 (ops-keys.md): maximum life 30 days, successor at seven days remaining. */
-        val MAX_LIFE: Duration = Duration.ofDays(30)
-        val ROTATION_DUE_AFTER: Duration = Duration.ofDays(23)
     }
 }
 

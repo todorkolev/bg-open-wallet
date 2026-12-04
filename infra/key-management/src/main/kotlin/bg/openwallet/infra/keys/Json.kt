@@ -221,5 +221,6 @@ internal fun JsonValue.objectValue(): JsonObject = this as? JsonObject ?: error(
 internal fun JsonValue.arrayValue(): JsonArray = this as? JsonArray ?: error("expected JSON array")
 internal fun JsonValue.stringValue(): String = (this as? JsonString)?.value ?: error("expected JSON string")
 internal fun JsonValue.integerValue(): Long = (this as? JsonInteger)?.value ?: error("expected JSON integer")
+internal fun JsonObject.text(name: String): String = members.getValue(name).stringValue()
 
 private const val MAX_DEPTH = 64

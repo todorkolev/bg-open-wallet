@@ -60,7 +60,7 @@ internal class EAuthBrowserFlow(
         val pending = synchronized(this) {
             prune(clock.instant())
             val request = requests[relayState] ?: throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
-            if (!isB64(browserSecret, 32) || !MessageDigest.isEqual(
+            if (!isCanonicalB64Octets(browserSecret, 32) || !MessageDigest.isEqual(
                     request.browserSecret.toByteArray(Charsets.US_ASCII), browserSecret.toByteArray(Charsets.US_ASCII),
                 )) throw ProtocolFailure(FailureReason.MATCHING_INSUFFICIENT)
             requests.remove(relayState)

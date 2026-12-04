@@ -357,9 +357,7 @@ class InMemoryWalletRepository internal constructor(
         teardown: Instant,
     ): Unit = synchronized(this) {
         val lockedNow = currentTime()
-        if (recoveryErased || !lockedNow.isBefore(teardown)) {
-            throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-        }
+        requireOpen { requireBeforeTeardown(lockedNow, teardown) }
         poaNonces.values.removeIf { it.first.expiresAt <= lockedNow }
         poaNonces.putIfAbsent(nonce.digest, nonce to false)
     }
@@ -384,6 +382,9 @@ class InMemoryWalletRepository internal constructor(
         issuances[processId to kind]
     }
 
+    /** [requireWriteOpen] under `synchronized(this)`; [recoveryErased] is this store's teardown-erasure marker. */
+    private fun requireOpen(window: () -> Unit) = requireWriteOpen(recoveryErased, window)
+
     override fun eraseAttestationRecovery() = synchronized(this) {
         recoveryErased = true
         poaNonces.clear()
@@ -405,7 +406,7 @@ class InMemoryWalletRepository internal constructor(
             if (existing.requestDigest != preparation.requestDigest || existing.invalidated) {
                 throw WalletProviderException("WUA_ATTESTATION_REPLAY")
             }
-            preparation.requireCommitOpen()
+            requireOpen(preparation.requireCommitOpen)
             return@synchronized existing.result
         }
         if (issuances.any { (leg, stored) -> leg.first == preparation.processId && stored.invalidated }) {
@@ -454,7 +455,7 @@ class InMemoryWalletRepository internal constructor(
         })
         require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
         if (failBeforeIssuanceCommit) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
-        preparation.requireCommitOpen()
+        requireOpen(preparation.requireCommitOpen)
         lifecycleStore?.let { store ->
             store.save(store.load().registerIssued(preparation.unit.unitHandle, commit.result.wia, commit.result.ka))
         }
@@ -505,7 +506,7 @@ class InMemoryWalletRepository internal constructor(
         build: (WalletStatusReservations) -> MobileAttestation,
     ): String = synchronized(this) {
         val lockedAt = currentTime()
-        requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown)
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown) }
         if (units[unit.unitHandle] != unit || !unit.state.occupiesUnitSlot()) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
@@ -555,7 +556,7 @@ class InMemoryWalletRepository internal constructor(
                     }
             }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         val staged = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
-        requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown)
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
         val attestation = build(object : WalletStatusReservations {
             override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
                 statusIndices[kind to listUri].orEmpty().size + staged[kind to listUri].orEmpty().size
@@ -563,7 +564,7 @@ class InMemoryWalletRepository internal constructor(
             override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean =
                 index !in statusIndices[kind to listUri].orEmpty() && staged.getOrPut(kind to listUri, ::mutableSetOf).add(index)
         })
-        requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown)
+        requireOpen { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
         lifecycleStore?.let { store -> store.save(store.load().registerMobileAttestation(unit.unitHandle, attestation)) }
         if (nonce != null) nonces[nonce.receiptId] = nonce.copy(consumed = true)
         if (signedNonce != null) {
@@ -1145,15 +1146,7 @@ class JdbcWalletRepository internal constructor(
             try {
                 lockRecoveryKeys(connection)
                 val lockedNow = currentTime()
-                if (!lockedNow.isBefore(teardown)) {
-                    throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-                }
-                val alreadyErased = connection.createStatement().use { statement ->
-                    statement.executeQuery("SELECT 1 FROM wp_teardown_erasure").use { it.next() }
-                }
-                if (alreadyErased) {
-                    throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-                }
+                requireOpen(connection) { requireBeforeTeardown(lockedNow, teardown) }
                 connection.prepareStatement("DELETE FROM wp_poa_issuer_nonce WHERE expires_at <= ?").use {
                     it.setTimestamp(1, Timestamp.from(lockedNow))
                     it.executeUpdate()
@@ -1168,9 +1161,7 @@ class JdbcWalletRepository internal constructor(
                     it.setTimestamp(3, Timestamp.from(nonce.expiresAt))
                     it.executeUpdate()
                 }
-                if (!currentTime().isBefore(teardown)) {
-                    throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
-                }
+                requireOpen(connection) { requireBeforeTeardown(currentTime(), teardown) }
                 connection.commit()
             } catch (failure: Exception) {
                 connection.rollback()
@@ -1252,7 +1243,7 @@ class JdbcWalletRepository internal constructor(
                 if (stored.requestDigest != preparation.requestDigest || stored.invalidated) {
                     throw WalletProviderException("WUA_ATTESTATION_REPLAY")
                 }
-                preparation.requireCommitOpen()
+                requireOpen(connection, preparation.requireCommitOpen)
                 connection.commit()
                 return@use stored.result
             }
@@ -1296,7 +1287,7 @@ class JdbcWalletRepository internal constructor(
                 connection, preparation.targetKeys.map(DeviceKey::publicKey), preparation.processId,
                 preparation.kind.name, "WUA_KEY_BINDING_MISMATCH",
             )
-            preparation.requireCommitOpen()
+            requireOpen(connection, preparation.requireCommitOpen)
             val commit = build(existing, JdbcWalletStatusReservations(connection))
             require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
             saveProcess(connection, commit.process)
@@ -1310,7 +1301,7 @@ class JdbcWalletRepository internal constructor(
             lifecycleStore?.registerIssued(connection, preparation.unit.unitHandle, commit.result.wia, commit.result.ka)
             issuanceCommitHook()
             if (Thread.currentThread().isInterrupted) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
-            preparation.requireCommitOpen()
+            requireOpen(connection, preparation.requireCommitOpen)
             connection.commit()
             commit.result
         } catch (error: Exception) {
@@ -1475,7 +1466,7 @@ class JdbcWalletRepository internal constructor(
     ): String = connection().use { connection ->
         connection.autoCommit = false
         try {
-            if (enrolledKeys.isNotEmpty() || holderKeys.isNotEmpty()) lockRecoveryKeys(connection)
+            lockRecoveryKeys(connection)
             lifecycleStore?.lock(connection)
             val current = queryOne(connection, "SELECT * FROM wp_unit WHERE unit_handle=? FOR UPDATE", unit.unitHandle,
                 mapper = ::unit)
@@ -1490,7 +1481,7 @@ class JdbcWalletRepository internal constructor(
                 }
             }
             val lockedAt = currentTime()
-            requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown)
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, lockedAt, teardown) }
             // Check and consume/backfill signedNonce BEFORE any issuance writes so a consumed legacy row
             // can commit its canonical backfill atomically while holding FOR UPDATE with zero issuance mutations.
             if (signedNonce != null) writeSignedNonce(connection, signedNonce, lockedAt, consume = true)
@@ -1529,7 +1520,7 @@ class JdbcWalletRepository internal constructor(
                     check(it.executeUpdate() == 1)
                 }
             }
-            requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown)
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
             val attestation = build(JdbcWalletStatusReservations(connection))
             lifecycleStore?.registerMobileAttestation(connection, unit.unitHandle, attestation)
             if (attestation.kind == StatusIndexKind.WIA_CLIENT_STATUS) {
@@ -1550,7 +1541,7 @@ class JdbcWalletRepository internal constructor(
                     check(it.executeUpdate() == 1)
                 }
             }
-            requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown)
+            requireOpen(connection) { requireMobileAttestationOpen(unit, nonce, signedNonce, currentTime(), teardown) }
             connection.commit()
             attestation.compact
         } catch (_: LegacyConsumedNonceException) {
@@ -1759,9 +1750,17 @@ class JdbcWalletRepository internal constructor(
             row.getString("completed_kinds").split(',').filter(String::isNotEmpty).map(IssuanceKind::valueOf).toSet(),
         )
     }
-    // One transaction lock serializes enrollment, activation and issuance across provider instances.
+    // One transaction lock serializes enrollment, activation, issuance and teardown erasure across provider instances.
     private fun lockRecoveryKeys(connection: Connection) {
         connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 89)").use { it.execute() }
+    }
+
+    /** [requireWriteOpen] under [lockRecoveryKeys]; the durable `wp_teardown_erasure` row is the erasure marker. */
+    private fun requireOpen(connection: Connection, window: () -> Unit) {
+        val erased = connection.createStatement().use { statement ->
+            statement.executeQuery("SELECT 1 FROM wp_teardown_erasure").use { it.next() }
+        }
+        requireWriteOpen(erased, window)
     }
 
     private fun requireSeparateWalletKeys(connection: Connection, keys: Collection<DeviceKey>) {
@@ -1890,6 +1889,21 @@ private data class MobileTargetEnrollment(
 ) {
     fun sameIssuance(other: MobileTargetEnrollment): Boolean =
         unit == other.unit && session == other.session && issuanceEpoch == other.issuanceEpoch
+}
+
+/**
+ * The one post-lock admission guard for attestation issuance and registration writes. Each repository calls it while
+ * holding the lock that serializes the write with teardown erasure, and again immediately before commit, so neither a
+ * lock wait nor a lagging clock admits a write after teardown: an erasure marker is terminal on its own, and [window]
+ * then re-reads the clock against teardown and every bound session/nonce expiry.
+ */
+private inline fun requireWriteOpen(erased: Boolean, window: () -> Unit) {
+    if (erased) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+    window()
+}
+
+private fun requireBeforeTeardown(now: Instant, teardown: Instant) {
+    if (!now.isBefore(teardown)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
 }
 
 private fun requireMobileAttestationOpen(

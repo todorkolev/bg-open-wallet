@@ -31,7 +31,7 @@ class TrustProjectionService(
         context.runStart,
         context.teardown,
     )
-    private val cutover = context.runStart.plus(Duration.ofHours(profile.rotationHours))
+    private val cutover = profile.cutoverAt(context)
     private val engine = ChainEngine(profile, profile.projection, context, listOf(currentSigner, successorSigner), persistence, clock)
     private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock, engine)
     private var decision: ObjectNode = initialDecision.deepCopy()
@@ -53,7 +53,7 @@ class TrustProjectionService(
             if (engine.isFinalized() != (heads.last().issuedAt == context.teardown)) invalid()
             heads.forEachIndexed { index, head ->
                 if (head.issuedAt < context.runStart || head.issuedAt > context.teardown ||
-                    head.signerKeyVersionId != (if (head.issuedAt < cutover) currentSigner else successorSigner).keyVersionId) invalid()
+                    head.signerKeyVersionId != signerAt(head.issuedAt).keyVersionId) invalid()
                 if (index > 0 && heads[index - 1].issuedAt < cutover && head.issuedAt >= cutover && head.issuedAt != cutover) invalid()
                 val recovered = parseDecision(head)
                 if (head.issuedAt == context.teardown) {
@@ -92,15 +92,13 @@ class TrustProjectionService(
         val preCutover = at < cutover
         validateDecision(nextDecision, preCutover)
         if (Jcs.encode(nextDecision).contentEquals(Jcs.encode(decision))) return heartbeat(at)
-        val signer = if (preCutover) currentSigner else successorSigner
-        val head = engine.append(at, nextDecision.deepCopy(), signer)
+        val head = engine.append(at, nextDecision.deepCopy(), signerAt(at))
         decision = nextDecision.deepCopy()
         return head
     }
 
     @Synchronized fun heartbeatIfDue(): Boolean {
-        val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        if (operationSeal.isSealed() || now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
+        val now = operationSeal.ordinarySigningSecond() ?: return false
         if (recoverPending()) return true
         if (now == cutover) return rotateIfDue() != null
         val head = engine.all().last()
@@ -112,15 +110,12 @@ class TrustProjectionService(
     @Synchronized fun rotateIfDue(): ProjectionHead? {
         operationSeal.requireOpen()
         val recovered = recoverPending()
-        val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        if (engine.all().any { it.issuedAt >= cutover && it.signerKeyVersionId == successorSigner.keyVersionId }) {
+        val now = clock.nowSecond()
+        if (rotationHeads().isNotEmpty()) {
             return if (recovered && engine.all().last().issuedAt == cutover) engine.all().last() else null
         }
         if (now < cutover) return null
-        if (now != cutover) {
-            failedRotationEvidence = true
-            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        }
+        if (now != cutover) failedRotation()
         validateDecision(decision, preCutover = true)
         val rotated = decision.deepCopy()
         val history = rotated["key_history"] as ArrayNode
@@ -143,7 +138,7 @@ class TrustProjectionService(
     }
 
     @Synchronized fun finalizeAtTeardownIfDue(): Boolean {
-        if (clock.instant().epochSecond != context.teardown.epochSecond || engine.isFinalized()) return false
+        if (!atTeardownSecond() || engine.isFinalized()) return false
         recoverPending()
         if (engine.isFinalized()) return true
         val status = finalStatus ?: return false
@@ -155,13 +150,10 @@ class TrustProjectionService(
     }
 
     @Synchronized fun finalizeAtTeardown(statusDigests: List<FinalStatusListDigest>, pidSnapshotDigest: String, trustedTimeDigest: String): ProjectionHead {
-        if (clock.instant().epochSecond != context.teardown.epochSecond || engine.isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
+        if (!atTeardownSecond() || engine.isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
         recoverPending()
         if (engine.isFinalized()) return engine.current()
-        if (engine.all().none { it.issuedAt == cutover && it.signerKeyVersionId == successorSigner.keyVersionId }) {
-            failedRotationEvidence = true
-            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        }
+        if (rotationHeads().none { it.issuedAt == cutover }) failedRotation()
         validateDecision(decision, preCutover = false)
         FinalStatusListDigest.requireOrdered(statusDigests, context.runId)
         require(pidSnapshotDigest.matches(digestPattern) && trustedTimeDigest.matches(digestPattern))
@@ -182,22 +174,23 @@ class TrustProjectionService(
                 successorSigner.onCommittedTimeAnchor(preparedTime.compact.bytes().toString(Charsets.US_ASCII))
             }
         }
-        val result = engine.append(context.teardown, finalDecision, successorSigner, profile.finalTeardownValidityHours,
-            finalize = true) { requirePreparedFinal(finalDecision) }
+        val result = engine.append(context.teardown, finalDecision, successorSigner, finalize = true) {
+            requirePreparedFinal(finalDecision)
+        }
         decision = finalDecision
         return result
     }
 
     private fun recoverPending(): Boolean = engine.recoverPending(!operationSeal.isSealed(), ::requirePreparedFinal) { payload, kid, finalize ->
-        val preCutover = payload.instant("issued_at") < cutover
-        if (kid != (if (preCutover) currentSigner else successorSigner).keyVersionId) invalid()
+        val issuedAt = payload.instant("issued_at")
+        if (kid != signerAt(issuedAt).keyVersionId) invalid()
         val candidate = payload["payload"] as? ObjectNode ?: invalid()
         if (finalize) {
             requirePreparedFinal(candidate)
             val base = candidate.deepCopy().put("final_teardown_publication", "NONE")
             if (!Jcs.encode(base).contentEquals(requireNotNull(engine.all().last().decisionPayload).bytes())) invalid()
             validateDecision(base, preCutover = false)
-        } else validateDecision(candidate, preCutover)
+        } else validateDecision(candidate, preCutover = issuedAt < cutover)
     }.also { recovered ->
         if (recovered) decision = parseDecision(engine.all().last())
     }
@@ -233,17 +226,28 @@ class TrustProjectionService(
 
     private fun heartbeat(at: Instant): ProjectionHead {
         requireMutable(at)
-        val signer = if (at < cutover) currentSigner else successorSigner
-        return engine.append(at, decision.deepCopy(), signer)
+        return engine.append(at, decision.deepCopy(), signerAt(at))
     }
+
+    /** The one signer rule: the initial signer strictly before the cutover second, the successor from it on. */
+    private fun signerAt(at: Instant): ProjectionSigner = if (at < cutover) currentSigner else successorSigner
+
+    /** Heads the successor signed from the cutover second on: non-empty once the rotation committed. */
+    private fun rotationHeads(): List<ProjectionHead> =
+        engine.all().filter { it.issuedAt >= cutover && it.signerKeyVersionId == successorSigner.keyVersionId }
+
+    /** A missed or failed rotation is durable evidence: it is recorded before the refusal. */
+    private fun failedRotation(): Nothing {
+        failedRotationEvidence = true
+        throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    }
+
+    private fun atTeardownSecond(): Boolean = clock.instant().epochSecond == context.teardown.epochSecond
 
     private fun requireMutable(at: Instant) {
         if (engine.isFinalized() || at >= context.teardown) throw TrustRefusal(RefusalCode.FINALIZED)
         if (at == cutover) rotateIfDue()
-        if (at > cutover && engine.all().none { it.issuedAt >= cutover && it.signerKeyVersionId == successorSigner.keyVersionId }) {
-            failedRotationEvidence = true
-            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        }
+        if (at > cutover && rotationHeads().isEmpty()) failedRotation()
     }
 
     private fun validateDecision(candidate: ObjectNode, preCutover: Boolean) {
@@ -309,21 +313,25 @@ internal class PrivateSigningSeal(
 ) {
     @Volatile private var value: Instant? = engine.earlyShutdownAt()?.also {
         val itSecond = it.truncatedTo(ChronoUnit.SECONDS)
-        if (itSecond < runStart || itSecond >= plannedTeardown || itSecond > clock.instant().truncatedTo(ChronoUnit.SECONDS)) {
+        if (itSecond < runStart || itSecond >= plannedTeardown || itSecond > clock.nowSecond()) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         }
     }
 
     @Synchronized fun seal(at: Instant) {
         val atSecond = at.truncatedTo(ChronoUnit.SECONDS)
-        val clockSecond = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-        if (atSecond != clockSecond || atSecond < runStart || atSecond >= plannedTeardown) throw TrustRefusal(RefusalCode.FINALIZED)
+        if (atSecond != clock.nowSecond() || atSecond < runStart || atSecond >= plannedTeardown) throw TrustRefusal(RefusalCode.FINALIZED)
         value?.let { sealedAt ->
             if (sealedAt.truncatedTo(ChronoUnit.SECONDS) != atSecond) throw TrustRefusal(RefusalCode.FINALIZED)
             return
         }
         engine.recordEarlyShutdown(atSecond)
         value = atSecond
+    }
+
+    /** The current second while ordinary (heartbeat) signing is open: unsealed, in `[run_start, teardown)`, not final. */
+    fun ordinarySigningSecond(): Instant? = clock.nowSecond().takeUnless { now ->
+        value != null || now < runStart || now >= plannedTeardown || engine.isFinalized()
     }
 
     fun requireOpen() { if (value != null) throw TrustRefusal(RefusalCode.FINALIZED) }

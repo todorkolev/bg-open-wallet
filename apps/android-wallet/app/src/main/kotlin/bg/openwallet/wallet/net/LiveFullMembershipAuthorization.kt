@@ -100,8 +100,9 @@ internal class LiveFullMembershipAuthorization(
     private suspend fun installChecked(
         credentials: List<String>, catalogue: AdmittedCatalogueSnapshot, reference: String?, catalogueReference: String = catalogue.digest,
     ) = lock.withLock {
-        val definition = WalletWireJson.decodeResponseObject(catalogue.document("definition"))
-        val policy = WalletWireJson.admittedMembership(catalogue.document("definition")) ?: refuse()
+        val definitionDocument = catalogue.document("definition")
+        val definition = WalletWireJson.decodeResponseObject(definitionDocument)
+        val policy = WalletWireJson.admittedMembership(definitionDocument) ?: refuse()
         val issuer = policy["issuer"] as? String ?: refuse()
         val vct = policy["vct"] as? String ?: refuse()
         val keyID = policy["issuer_key_id"] as? String ?: refuse()
@@ -136,12 +137,9 @@ internal class LiveFullMembershipAuthorization(
     }
 
     suspend fun installedCredentials(): List<WalletCredential> = lock.withLock {
-        val installedRows = load().entries.filter { (_, row) -> row["credential"] != null }
-        val grouped = linkedMapOf<String, MutableList<Map<String, String>>>()
-        for ((binding, row) in installedRows) {
-            val key = row["transaction"] ?: "MEMBERSHIP-${row["alias"] ?: binding}"
-            grouped.getOrPut(key) { mutableListOf() }.add(row)
-        }
+        val grouped = load().entries
+            .filter { (_, row) -> row["credential"] != null }
+            .groupBy({ (binding, row) -> displayReference(binding, row) }, { it.value })
         grouped.entries.map { (ref, group) ->
             val issuer = group.firstNotNullOfOrNull { it["issuer"] }.orEmpty()
             val validFrom = group.mapNotNull { it["valid_from"]?.toLongOrNull() }.minOrNull() ?: clock.instant().epochSecond
@@ -168,11 +166,15 @@ internal class LiveFullMembershipAuthorization(
     suspend fun remove(id: String?, pendingKeys: List<String>) = lock.withLock {
         val rows = load()
         val removed = rows.filter { (binding, row) ->
-            binding in pendingKeys || id == null || id == binding || id == row["transaction"] || id == "MEMBERSHIP-${row["alias"]}"
+            binding in pendingKeys || id == null || id == binding || id == row["transaction"] || id == displayReference(binding, row)
         }
         removed.values.mapNotNull { it["alias"] }.distinct().forEach(keys::destroy)
         write(rows - removed.keys)
     }
+
+    /** The id a membership is shown and deleted by: its transaction reference, else its holder key alias. */
+    private fun displayReference(binding: String, row: Map<String, String>) =
+        row["transaction"] ?: "MEMBERSHIP-${row["alias"] ?: binding}"
 
     private fun load(): Map<String, Map<String, String>> {
         val encrypted = storage.read() ?: return emptyMap()

@@ -74,56 +74,83 @@ object MdocIssuerSignedVerifier {
         require(top.keys == setOf("nameSpaces", "issuerAuth")) { "IssuerSigned must contain exactly nameSpaces and issuerAuth" }
         val (msoBytes, issuerSigningCertificate) = verifyIssuerAuth(requireNotNull(top["issuerAuth"]), trustedIssuerRoots, now)
         val mso = MdocStrictCbor(msoBytes).readStringMap()
-        require(MdocStrictCbor(requireNotNull(mso["version"]) { "MSO version absent" }).onlyText() == "1.0") { "Unsupported MSO version" }
-        require(MdocStrictCbor(requireNotNull(mso["digestAlgorithm"]) { "MSO digestAlgorithm absent" }).onlyText() == "SHA-256") {
-            "Unsupported MSO digest algorithm"
-        }
-        val docType = MdocStrictCbor(requireNotNull(mso["docType"]) { "MSO docType absent" }).onlyText()
+        require(MdocStrictCbor(mso.field("version")).onlyText() == "1.0") { "Unsupported MSO version" }
+        require(MdocStrictCbor(mso.field("digestAlgorithm")).onlyText() == "SHA-256") { "Unsupported MSO digest algorithm" }
+        val docType = MdocStrictCbor(mso.field("docType")).onlyText()
         require(docType in admittedDocTypes) { "Issued credential has an unexpected docType" }
-        val validity = MdocStrictCbor(requireNotNull(mso["validityInfo"]) { "MSO validityInfo absent" }).readStringMap()
+        val (validFrom, validUntil) = validityWindow(mso, issuerSigningCertificate, now)
+        val digests = valueDigests(mso)
+        val deviceKey = boundDeviceKey(mso, expectedDeviceKey)
+        val elements = disclosedElements(requireNotNull(top["nameSpaces"]), digests, docType)
+        val status = statusReference(mso)
+        return VerifiedIssuerSigned(
+            docType, validFrom, validUntil, deviceKey, elements, status?.first, status?.second, issuerSigningCertificate,
+        )
+    }
+
+    private fun Map<String, ByteArray>.field(name: String, label: String = name): ByteArray =
+        requireNotNull(this[name]) { "MSO $label absent" }
+
+    /**
+     * `validityInfo` without `expectedUpdate`, inside the Document Signer validity, with
+     * `signed == validFrom < validUntil` and [now] in `[validFrom, validUntil)`.
+     */
+    private fun validityWindow(mso: Map<String, ByteArray>, signer: X509Certificate, now: Instant): Pair<Instant, Instant> {
+        val validity = MdocStrictCbor(mso.field("validityInfo")).readStringMap()
         require("expectedUpdate" !in validity) { "MSO expectedUpdate is forbidden" }
-        val signed = dateTime(requireNotNull(validity["signed"]) { "MSO signed absent" })
-        val validFrom = dateTime(requireNotNull(validity["validFrom"]) { "MSO validFrom absent" })
-        val validUntil = dateTime(requireNotNull(validity["validUntil"]) { "MSO validUntil absent" })
-        require(!validFrom.isBefore(issuerSigningCertificate.notBefore.toInstant()) &&
-            !validUntil.isAfter(issuerSigningCertificate.notAfter.toInstant())) { "MSO exceeds document signer validity" }
+        val signed = dateTime(validity.field("signed"))
+        val validFrom = dateTime(validity.field("validFrom"))
+        val validUntil = dateTime(validity.field("validUntil"))
+        require(!validFrom.isBefore(signer.notBefore.toInstant()) && !validUntil.isAfter(signer.notAfter.toInstant())) {
+            "MSO exceeds document signer validity"
+        }
         require(signed == validFrom) { "MSO signed must equal validFrom" }
         require(validFrom.isBefore(validUntil)) { "MSO validity window is empty" }
         require(!now.isBefore(validFrom) && now.isBefore(validUntil)) { "Issued credential is not valid now" }
+        return validFrom to validUntil
+    }
 
-        val digests = MdocStrictCbor(requireNotNull(mso["valueDigests"]) { "MSO valueDigests absent" }).readStringMap()
-            .mapValues { (_, encoded) ->
-                MdocStrictCbor(encoded).readIntMap().mapValues { (_, digest) ->
-                    MdocStrictCbor(digest).readBytes().also { require(it.size == 32) { "MSO digest must be 32 bytes" } }
-                }
+    private fun valueDigests(mso: Map<String, ByteArray>): Map<String, Map<Int, ByteArray>> =
+        MdocStrictCbor(mso.field("valueDigests")).readStringMap().mapValues { (_, encoded) ->
+            MdocStrictCbor(encoded).readIntMap().mapValues { (_, digest) ->
+                MdocStrictCbor(digest).readBytes().also { require(it.size == 32) { "MSO digest must be 32 bytes" } }
             }
-        val deviceKeyInfo = MdocStrictCbor(requireNotNull(mso["deviceKeyInfo"]) { "MSO deviceKeyInfo absent" }).readStringMap()
-        require("keyInfo" !in deviceKeyInfo && "keyAuthorizations" !in deviceKeyInfo) { "Forbidden MSO device key fields" }
-        val deviceKey = coseP256Key(requireNotNull(deviceKeyInfo["deviceKey"]) { "MSO deviceKey absent" })
-        require(deviceKey.encoded.contentEquals(expectedDeviceKey.encoded)) {
-            "MSO deviceKey is not the wallet key generated for this credential"
         }
 
-        val namespaces = MdocStrictCbor(requireNotNull(top["nameSpaces"])).readStringMap()
+    /** `deviceKeyInfo` carries only `deviceKey`, and it is exactly the hardware key generated for this credential. */
+    private fun boundDeviceKey(mso: Map<String, ByteArray>, expected: PublicKey): PublicKey {
+        val deviceKeyInfo = MdocStrictCbor(mso.field("deviceKeyInfo")).readStringMap()
+        require("keyInfo" !in deviceKeyInfo && "keyAuthorizations" !in deviceKeyInfo) { "Forbidden MSO device key fields" }
+        val deviceKey = coseP256Key(deviceKeyInfo.field("deviceKey"))
+        require(deviceKey.encoded.contentEquals(expected.encoded)) { "MSO deviceKey is not the wallet key generated for this credential" }
+        return deviceKey
+    }
+
+    /**
+     * Checks every `IssuerSignedItem` against its MSO digest and returns the disclosed element names
+     * per namespace. PID needs its canonical namespace and every mandatory claim; proof of age
+     * discloses exactly `age_over_18 = true` as digest 0.
+     */
+    private fun disclosedElements(
+        encodedNamespaces: ByteArray,
+        digests: Map<String, Map<Int, ByteArray>>,
+        docType: String,
+    ): Map<String, Set<String>> {
+        val namespaces = MdocStrictCbor(encodedNamespaces).readStringMap()
         require(namespaces.isNotEmpty()) { "IssuerSigned has no namespace" }
         val isPid = docType == PID_DOC_TYPE
         val isAge = docType == AGE_DOC_TYPE
-        if (isPid) require(namespaces.keys == setOf(PID_DOC_TYPE) && digests.keys == namespaces.keys) {
-            "PID requires its canonical namespace"
+        if (isPid) require(namespaces.keys == setOf(PID_DOC_TYPE) && digests.keys == namespaces.keys) { "PID requires its canonical namespace" }
+        if (isAge) require(namespaces.keys == setOf(AGE_DOC_TYPE) && digests.keys == namespaces.keys && digests.getValue(AGE_DOC_TYPE).keys == setOf(0)) {
+            "Proof of age requires exactly one digest in its canonical namespace"
         }
-        if (isAge) require(namespaces.keys == setOf(AGE_DOC_TYPE) &&
-            digests.keys == namespaces.keys && digests.getValue(AGE_DOC_TYPE).keys == setOf(0)
-        ) { "Proof of age requires exactly one digest in its canonical namespace" }
-        val elements = namespaces.mapValues { (namespace, encodedItems) ->
+        return namespaces.mapValues { (namespace, encodedItems) ->
             val expected = requireNotNull(digests[namespace]) { "Namespace $namespace has no MSO digests" }
             val seenDigestIds = HashSet<Int>()
             val names = mutableSetOf<String>()
             MdocStrictCbor(encodedItems).readEncodedArray().forEach { tagged ->
-                val itemBytes = MdocStrictCbor(tagged).expectTag24Bytes()
-                val item = MdocStrictCbor(itemBytes).readStringMap()
-                require(item.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) {
-                    "IssuerSignedItem has unexpected fields"
-                }
+                val item = MdocStrictCbor(MdocStrictCbor(tagged).expectTag24Bytes()).readStringMap()
+                require(item.keys == setOf("digestID", "random", "elementIdentifier", "elementValue")) { "IssuerSignedItem has unexpected fields" }
                 val digestId = MdocStrictCbor(requireNotNull(item["digestID"])).onlyInt()
                 require(seenDigestIds.add(digestId)) { "Duplicate digestID" }
                 val saltSize = MdocStrictCbor(requireNotNull(item["random"])).readBytes().size
@@ -131,30 +158,27 @@ object MdocIssuerSignedVerifier {
                 val digest = requireNotNull(expected[digestId]) { "IssuerSignedItem digestID is not in the MSO" }
                 require(java.security.MessageDigest.isEqual(Encoding.sha256(tagged), digest)) { "IssuerSignedItem digest mismatch" }
                 val name = MdocStrictCbor(requireNotNull(item["elementIdentifier"])).onlyText()
+                val value = requireNotNull(item["elementValue"])
                 if (isAge) {
                     require(name == "age_over_18") { "Unexpected proof-of-age claim" }
-                    require(MdocStrictCbor(requireNotNull(item["elementValue"])).onlyBoolean()) { "Proof of age requires age_over_18=true" }
+                    require(MdocStrictCbor(value).onlyBoolean()) { "Proof of age requires age_over_18=true" }
                 }
                 val unique = names.add(name)
-                if (isPid) require(unique && validPidClaim(name, requireNotNull(item["elementValue"]))) {
-                    "Invalid PID element"
-                }
+                if (isPid) require(unique && validPidClaim(name, value)) { "Invalid PID element" }
             }
-            if (isPid) require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) {
-                "PID lacks a mandatory element"
-            }
+            if (isPid) require(names.containsAll(pidClaims) && expected.keys == seenDigestIds) { "PID lacks a mandatory element" }
             if (isAge) require(seenDigestIds == setOf(0)) { "Proof of age requires one disclosed item" }
             names
         }
-        var statusIndex: Long? = null
-        var statusUri: String? = null
-        mso["status"]?.let { encoded ->
-            val list = MdocStrictCbor(requireNotNull(MdocStrictCbor(encoded).readStringMap()["status_list"]) { "MSO status_list absent" })
-                .readStringMap()
-            statusIndex = MdocStrictCbor(requireNotNull(list["idx"]) { "MSO status idx absent" }).onlyInt().toLong()
-            statusUri = MdocStrictCbor(requireNotNull(list["uri"]) { "MSO status uri absent" }).onlyText()
-        }
-        return VerifiedIssuerSigned(docType, validFrom, validUntil, deviceKey, elements, statusIndex, statusUri, issuerSigningCertificate)
+    }
+
+    /** The optional MSO `status.status_list` reference as (`idx`, `uri`). */
+    private fun statusReference(mso: Map<String, ByteArray>): Pair<Long, String>? {
+        val encoded = mso["status"] ?: return null
+        val list = MdocStrictCbor(MdocStrictCbor(encoded).readStringMap().field("status_list")).readStringMap()
+        val index = MdocStrictCbor(list.field("idx", "status idx")).onlyInt().toLong()
+        val uri = MdocStrictCbor(list.field("uri", "status uri")).onlyText()
+        return index to uri
     }
 
     private fun validPidClaim(name: String, encoded: ByteArray): Boolean {

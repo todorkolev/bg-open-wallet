@@ -41,13 +41,15 @@ import tempfile
 import unicodedata
 import unittest
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from fnmatch import fnmatchcase
 from fractions import Fraction
+from functools import lru_cache
 from operator import add, mul, sub, truediv
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, NamedTuple
 
 import yaml
 
@@ -120,13 +122,20 @@ def load_yaml(path: Path) -> Any:
 
 
 def deep_merge(base: Any, override: Any) -> Any:
-    """Helm values merge: maps merge recursively, every other value replaces."""
-    if isinstance(base, dict) and isinstance(override, dict):
-        merged = dict(base)
-        for key, value in override.items():
-            merged[key] = deep_merge(base[key], value) if key in base else copy.deepcopy(value)
-        return merged
-    return copy.deepcopy(override)
+    """Helm values merge: maps merge key by key at every depth, every other value replaces."""
+    if not (isinstance(base, dict) and isinstance(override, dict)):
+        return copy.deepcopy(override)
+    root = dict(base)
+    pending = [(root, base, override)]
+    while pending:
+        merged, left, right = pending.pop()
+        for key, value in right.items():
+            if isinstance(left.get(key), dict) and isinstance(value, dict):
+                merged[key] = dict(left[key])
+                pending.append((merged[key], left[key], value))
+            else:
+                merged[key] = copy.deepcopy(value)
+    return root
 
 
 # ---------------------------------------------------------------------- Terraform
@@ -152,10 +161,15 @@ def scan_hcl(text: str) -> tuple[str, str, str]:
     """Returns (code, blanked, expressions), all offset-preserving: comments are removed in every
     view; string and heredoc contents are blanked in the second; the third blanks only literal
     template text and keeps the ``${...}``/``%{...}`` interpolation expressions, so every
-    reference an expression makes (including inside strings) stays visible."""
+    reference an expression makes (including inside strings) stays visible.
+
+    Nested strings and interpolations live on an explicit context stack bounded by
+    HCL_MAX_DEPTH. A code frame is the list ``[interpolation, brace depth, start, limit]``; a
+    literal-text frame is the tuple ``(quoted, start, limit, heredoc terminator span)``."""
     code: list[str] = []
     blank: list[str] = []
     expr: list[str] = []
+
     def emit(ch: str, keep_in_blank: bool | str, keep_in_expr: bool | str) -> None:
         code.append(ch)
         blank.append(keep_in_blank if isinstance(keep_in_blank, str) else ch if keep_in_blank or ch == "\n" else " ")
@@ -164,14 +178,28 @@ def scan_hcl(text: str) -> tuple[str, str, str]:
         else:
             expr.append(ch if keep_in_expr or ch == "\n" else " ")
 
-    def template(start: int, end: int, *, quoted: bool) -> int:
-        """Scan literal text, delegating each template expression to the HCL scanner."""
-        offset = start
-        while offset < end:
-            ch = text[offset]
-            if quoted and ch == '"':
-                return offset
-            if (quoted and ch == "\\" and offset + 1 < end) or text.startswith(("$${", "%%{"), offset):
+    stack: list[Any] = [[False, 0, 0, len(text)]]
+    offset = 0
+    while stack:
+        if len(stack) > HCL_MAX_DEPTH:
+            raise ValueError(f"HCL template nesting exceeds verifier bound at offset {offset}")
+        frame = stack[-1]
+        if isinstance(frame, tuple):
+            quoted, start, limit, terminator = frame
+            ch = text[offset] if offset < limit else ""
+            if quoted and not ch:
+                raise ValueError(f"unclosed HCL string at offset {start - 1}")
+            if not ch or (quoted and ch == '"'):
+                stack.pop()
+                if quoted:
+                    emit(ch, not stack[-1][0], True)
+                    offset += 1
+                else:
+                    lo, hi = terminator
+                    for position in range(lo, hi):
+                        emit(text[position], ")" if position == hi - 1 else False, False)
+                    offset = hi
+            elif (quoted and ch == "\\" and offset + 1 < limit) or text.startswith(("$${", "%%{"), offset):
                 width = 2 if ch == "\\" else 3
                 for escaped in text[offset:offset + width]:
                     emit(escaped, False, False)
@@ -179,71 +207,59 @@ def scan_hcl(text: str) -> tuple[str, str, str]:
             elif text.startswith(("${", "%{"), offset):
                 emit(ch, False, ch == "%")
                 emit("{", False, "(")
-                offset = scan_code(offset + 2, end, interpolation=True)
-                emit("}", False, ")")
-                offset += 1
+                offset += 2
+                stack.append([True, 0, offset, limit])
             else:
                 emit(ch, False, False)
                 offset += 1
-        if quoted:
-            raise ValueError(f"unclosed HCL string at offset {start - 1}")
-        return offset
-
-    def scan_code(start: int, end: int, *, interpolation: bool = False) -> int:
-        offset = start
-        depth = 0
-        while offset < end:
-            ch = text[offset]
-            if ch == "#" or text.startswith("//", offset):
-                newline = text.find("\n", offset, end)
-                comment_end = end if newline < 0 else newline
-            elif text.startswith("/*", offset):
-                closing = text.find("*/", offset + 2, end)
-                if closing < 0:
-                    raise ValueError(f"unclosed HCL block comment at offset {offset}")
-                comment_end = closing + 2
-            else:
-                comment_end = offset
-            if comment_end != offset:
-                for comment in text[offset:comment_end]:
-                    emit("\n" if comment == "\n" else " ", False, False)
-                offset = comment_end
-                continue
-            if text.startswith("<<", offset):
-                heredoc = HCL_HEREDOC.match(text, offset, end)
-                if not heredoc or not hcl_identifier(heredoc[2]):
-                    raise ValueError(f"invalid HCL heredoc opener at offset {offset}")
-                closing = re.compile(rf"^[ \t]*{re.escape(heredoc[2])}[ \t]*\r?$", re.MULTILINE)
-                match = closing.search(text, heredoc.end(), end)
-                if match is None:
-                    raise ValueError(f"unclosed HCL heredoc {heredoc[2]!r} at offset {offset}")
-                # Balance the heredoc as a single expression so attribute scans
-                # skip its internal newlines while retaining the source offsets.
-                for position in range(offset, heredoc.end()):
-                    emit(text[position], "(" if position == offset else False, False)
-                template(heredoc.end(), match.start(), quoted=False)
-                for position in range(match.start(), match.end()):
-                    emit(text[position], ")" if position == match.end() - 1 else False, False)
-                offset = match.end()
-                continue
-            if ch == '"':
-                emit(ch, not interpolation, True)
-                offset = template(offset + 1, end, quoted=True)
-                emit(text[offset], not interpolation, True)
-            elif interpolation and ch == "}" and depth == 0:
-                return offset
-            else:
-                emit(ch, not interpolation, True)
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
+            continue
+        interpolation, depth, start, limit = frame
+        if offset >= limit:
+            if interpolation:
+                raise ValueError(f"unclosed HCL template expression at offset {start - 2}")
+            stack.pop()
+            continue
+        ch = text[offset]
+        if ch == "#" or text.startswith("//", offset):
+            newline = text.find("\n", offset, limit)
+            comment_end = limit if newline < 0 else newline
+        elif text.startswith("/*", offset):
+            closing = text.find("*/", offset + 2, limit)
+            if closing < 0:
+                raise ValueError(f"unclosed HCL block comment at offset {offset}")
+            comment_end = closing + 2
+        else:
+            comment_end = offset
+        if comment_end != offset:
+            for comment in text[offset:comment_end]:
+                emit("\n" if comment == "\n" else " ", False, False)
+            offset = comment_end
+        elif text.startswith("<<", offset):
+            heredoc = HCL_HEREDOC.match(text, offset, limit)
+            if not heredoc or not hcl_identifier(heredoc[2]):
+                raise ValueError(f"invalid HCL heredoc opener at offset {offset}")
+            closing = re.compile(rf"^[ \t]*{re.escape(heredoc[2])}[ \t]*\r?$", re.MULTILINE)
+            match = closing.search(text, heredoc.end(), limit)
+            if match is None:
+                raise ValueError(f"unclosed HCL heredoc {heredoc[2]!r} at offset {offset}")
+            # Balance the heredoc as a single expression so attribute scans
+            # skip its internal newlines while retaining the source offsets.
+            for position in range(offset, heredoc.end()):
+                emit(text[position], "(" if position == offset else False, False)
+            offset = heredoc.end()
+            stack.append((False, offset, match.start(), match.span()))
+        elif ch == '"':
+            emit(ch, not interpolation, True)
             offset += 1
-        if interpolation:
-            raise ValueError(f"unclosed HCL template expression at offset {start - 2}")
-        return offset
-
-    scan_code(0, len(text))
+            stack.append((True, offset, limit, None))
+        elif interpolation and ch == "}" and depth == 0:
+            stack.pop()
+            emit("}", False, ")")
+            offset += 1
+        else:
+            emit(ch, not interpolation, True)
+            frame[1] += {"{": 1, "}": -1}.get(ch, 0)
+            offset += 1
     return "".join(code), "".join(blank), "".join(expr)
 
 
@@ -390,28 +406,28 @@ def block_node(kind: str, labels: list[str]) -> str | None:
 
 
 def find_cycle(graph: dict[str, set[str]]) -> list[str] | None:
-    state: dict[str, int] = {}
-    stack: list[str] = []
-
-    def visit(node: str) -> list[str] | None:
-        state[node] = 1
-        stack.append(node)
-        for target in sorted(graph.get(node, ())):
-            if state.get(target) == 1:
-                return stack[stack.index(target):] + [target]
-            if state.get(target) is None:
-                found = visit(target)
-                if found:
-                    return found
-        stack.pop()
-        state[node] = 2
-        return None
-
-    for node in sorted(graph):
-        if state.get(node) is None:
-            found = visit(node)
-            if found:
-                return found
+    """Depth-first search with an explicit stack; returns the first cycle in sorted order."""
+    finished: set[str] = set()
+    for origin in sorted(graph):
+        if origin in finished:
+            continue
+        path = [origin]
+        on_path = {origin}
+        pending = [iter(sorted(graph.get(origin, ())))]
+        while pending:
+            target = next(pending[-1], None)
+            if target is None:
+                node = path.pop()
+                on_path.discard(node)
+                finished.add(node)
+                pending.pop()
+                continue
+            if target in on_path:
+                return path[path.index(target):] + [target]
+            if target not in finished:
+                path.append(target)
+                on_path.add(target)
+                pending.append(iter(sorted(graph.get(target, ()))))
     return None
 
 
@@ -583,162 +599,25 @@ def hcl_address_segment(
     return segment[1], cursor, None
 
 
-def _hcl_type_scalar_kind(hcl_type: str) -> str | None:
-    compact = compact_hcl(hcl_type)
-    if compact == "string":
-        return "string"
-    if compact == "number":
-        return "number_unknown"
-    if compact == "bool":
-        return "bool"
-    if re.match(r"^(?:list|set|tuple)(?:\(|$)", compact):
-        return "collection"
-    if re.match(r"^(?:map|object)(?:\(|$)", compact):
-        return "object"
-    return None
-
-
-def _hcl_unwrap_type_arg(hcl_type: str, constructor: str) -> str | None:
-    compact = compact_hcl(hcl_type)
-    prefix = f"{constructor}("
-    if not compact.startswith(prefix) or not compact.endswith(")"):
-        return None
-    _, blank = blank_hcl(compact)
-    pairs = hcl_delimiters(blank)
-    if pairs.get(len(constructor)) != len(compact) - 1:
-        return None
-    return compact[len(prefix):-1].strip()
-
-
-def _hcl_index_type(
-    hcl_type: str,
-    index_expr: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> str | None:
-    for ctor in ("list", "map"):
-        inner = _hcl_unwrap_type_arg(hcl_type, ctor)
-        if inner is not None:
-            return inner
-    tuple_arg = _hcl_unwrap_type_arg(hcl_type, "tuple")
-    if tuple_arg is not None:
-        elements = hcl_tuple(tuple_arg)
-        if elements is not None:
-            try:
-                idx = _hcl_constant_number(index_expr, local_values, variable_types, seen)
-            except (DecimalException, RecursionError, ValueError, ZeroDivisionError):
-                idx = None
-            if idx is not None and idx.denominator == 1 and 0 <= idx.numerator < len(elements):
-                return elements[idx.numerator]
-        return None
-    obj_arg = _hcl_unwrap_type_arg(hcl_type, "object")
-    if obj_arg is not None:
-        fields = hcl_object(obj_arg)
-        key = hcl_static_string(index_expr)
-        if fields is not None and key is not None:
-            return fields.get(key)
-    return None
-
-
-def _hcl_attr_type(hcl_type: str, attr: str) -> str | None:
-    obj_arg = _hcl_unwrap_type_arg(hcl_type, "object")
-    if obj_arg is not None:
-        fields = hcl_object(obj_arg)
-        if fields is not None:
-            return fields.get(attr)
-    map_arg = _hcl_unwrap_type_arg(hcl_type, "map")
-    if map_arg is not None:
-        return map_arg
-    return None
-
-
-def _hcl_resolve_variable_type(
-    expression: str,
-    variable_types: dict[str, str],
-    local_values: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> str | None:
-    code, blank = blank_hcl(expression.strip())
-    pairs = hcl_delimiters(blank)
-    match = re.match(rf"var\s*\.\s*({HCL_IDENT})", code)
-    if not match:
-        return None
-    current_type = variable_types.get(match[1])
-    if not current_type:
-        return None
-    cursor = match.end()
-    while cursor < len(code):
-        while cursor < len(code) and code[cursor].isspace():
-            cursor += 1
-        if cursor >= len(code):
-            break
-        if code[cursor] == "[" and cursor in pairs:
-            close = pairs[cursor]
-            index_expr = code[cursor + 1:close].strip()
-            current_type = _hcl_index_type(current_type, index_expr, local_values, variable_types, seen)
-            if current_type is None:
-                return None
-            cursor = close + 1
-            continue
-        if code[cursor] == "." and (attr := re.match(rf"\.\s*({HCL_IDENT})", code[cursor:])):
-            current_type = _hcl_attr_type(current_type, attr[1])
-            if current_type is None:
-                return None
-            cursor += attr.end()
-            continue
-        return None
-    return current_type
-
-
-def _hcl_scalar_kind(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> str | None:
-    """Classify one HCL expression into 'string', 'number_int', 'number_unknown', 'number_invalid', 'bool', 'null', 'collection', 'object', or None."""
-    seen = set(seen or ())
-    current = expression.strip()
-    while current:
-        _, blank = blank_hcl(current)
-        pairs = hcl_delimiters(blank)
-        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
-            current = current[1:-1].strip()
-            _, blank = blank_hcl(current)
-            pairs = hcl_delimiters(blank)
-        compact = compact_hcl(current)
-        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
-            if ref[1] in seen or ref[1] not in local_values:
-                return None
-            seen.add(ref[1])
-            current = local_values[ref[1]].strip()
-            continue
-        if variable_types and compact.startswith("var."):
-            resolved_type = _hcl_resolve_variable_type(current, variable_types, local_values, seen)
-            if resolved_type is not None:
-                return _hcl_type_scalar_kind(resolved_type)
-            return None
-        if re.fullmatch(r'"(?:\\.|[^"\\])*"', compact):
-            return "string"
-        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", compact):
-            number = Decimal(compact)
-            return "number_int" if number >= 0 and number == number.to_integral_value() else "number_invalid"
-        if compact in {"true", "false"}:
-            return "bool"
-        if compact == "null":
-            return "null"
-        if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
-            return "collection"
-        if blank.startswith("{") and pairs.get(0) == len(blank) - 1:
-            return "object"
-        return None
-    return None
-
+# --------------------------------------------------------- HCL expression evaluation
+#
+# A small offline model of the HCL/cty semantics the verifier depends on. Source text is
+# lexed into tokens, split by operator precedence over token ranges into a tree, and evaluated
+# post-order. Each stage uses an explicit work stack bounded by HCL_MAX_DEPTH/HCL_MAX_STEPS, so
+# hostile nesting fails closed with HclError and can never raise RecursionError.
+#
+# Types are plain strings for primitives -- "string", "bool", "null", "any" and the numbers
+# "number" (unknown value), "number_int" (a non-negative whole number, i.e. a valid count
+# index) and "number_invalid" (any other number) -- or tuples for structural types:
+# ("list"|"set"|"map", T), ("tuple", (T, ...)) and ("object", ((name, T), ...)).
 
 HCL_NUMBER = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
 CTY_NUMERIC_STRING = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 CTY_NUMBER_BITS = 512
+HCL_MAX_DEPTH = 64
+HCL_MAX_STEPS = 20_000
+HCL_MAX_BINDINGS = 256
+HCL_RANGE_LIMIT = 1024
 
 
 def _round_cty_number(value: Fraction) -> Fraction:
@@ -758,10 +637,13 @@ def _round_cty_number(value: Fraction) -> Fraction:
 
 
 def _parse_cty_number(source: str) -> Fraction:
-    value = Decimal(source)
+    try:
+        value = Decimal(source)
+    except DecimalException as error:
+        raise HclError(f"invalid number {source!r}") from error
     # Bound the integer allocation for extreme decimal exponents.
     if abs(value.as_tuple().exponent) > 1_000_000:
-        raise ValueError("numeric exponent exceeds verifier capacity")
+        raise HclError("numeric exponent exceeds verifier capacity")
     return _round_cty_number(Fraction(value))
 
 
@@ -772,441 +654,883 @@ def _cty_remainder(left: Fraction, right: Fraction) -> Fraction:
     return left - _round_cty_number(right * _round_cty_number(Fraction(quotient)))
 
 
-def _hcl_constant_number(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> Fraction | None:
-    code, blank = blank_hcl(expression.strip())
-    start = len(code) - len(code.lstrip())
-    end = len(code.rstrip())
-    code, blank = code[start:end], blank[start:end]
-    pairs = hcl_delimiters(blank)
-    if blank.startswith("(") and pairs.get(0) == len(blank) - 1:
-        return _hcl_constant_number(code[1:-1], local_values, variable_types, seen)
-    if local_values and (ref := re.fullmatch(rf"local\s*\.\s*({HCL_IDENT})", code)):
-        name = ref[1]
-        if name in local_values and name not in (seen or ()):
-            return _hcl_constant_number(local_values[name], local_values, variable_types, (seen or set()) | {name})
-        return None
-    if re.fullmatch(rf"-?{HCL_NUMBER}", code):
-        return _parse_cty_number(code)
-    string = hcl_static_string(code)
-    if string is not None:
-        if CTY_NUMERIC_STRING.fullmatch(string):
-            return _parse_cty_number(string)
-        raise ValueError("string is not convertible to number")
-    if _hcl_scalar_kind(code, local_values=local_values, variable_types=variable_types, seen=seen) in {
-        "bool", "null", "collection", "object",
-    }:
-        raise ValueError("argument is not convertible to number")
+class HclError(ValueError):
+    """A definite error Terraform would report, or an expression beyond the verifier's bounds."""
 
-    # Skip complete operands so signs in scientific notation and hyphens in
-    # local identifiers aren't mistaken for arithmetic operators.
-    operand = re.compile(rf'(?:local|var)\s*\.\s*{HCL_IDENT}|{HCL_NUMBER}|"(?:\\.|[^"\\])*"|(?:true|false|null)\b')
-    function = re.compile(rf"{HCL_IDENT}\s*\(")
-    additive = multiplicative = None
-    expect_operand = True
-    i = 0
-    while i < len(code):
-        ch = code[i]
-        if ch.isspace():
-            i += 1
-            continue
-        if expect_operand:
-            if ch == "-":
-                i += 1
+
+class HclUnsupported(Exception):
+    """Syntax the verifier does not model; the expression's value is treated as unknown."""
+
+
+@dataclass(frozen=True)
+class HclUnknown:
+    """A value known only by its type."""
+    type: Any = "any"
+
+
+@dataclass(frozen=True)
+class HclSeq:
+    kind: str  # "tuple" | "list" | "set"
+    items: tuple
+
+
+@dataclass(frozen=True)
+class HclObj:
+    kind: str  # "object" | "map"
+    items: tuple  # ((name, value), ...)
+
+
+@dataclass(frozen=True)
+class HclFailure:
+    """A diagnostic carried as a value, so enclosing calls can attach their own context."""
+    message: str
+
+
+class HclToken(NamedTuple):
+    kind: str  # "number" | "string" | "ident" | "op"
+    text: str
+    value: Any
+    newline: bool  # a newline precedes the token (object entries may be newline-separated)
+
+
+class HclNode:
+    __slots__ = ("kind", "value", "children")
+
+    def __init__(self, kind: str, value: Any = None) -> None:
+        self.kind = kind
+        self.value = value
+        self.children: list[HclNode] = []
+
+
+HCL_TOKEN = re.compile(
+    r"(?P<space>[ \t\r]+|#[^\n]*|//[^\n]*|/\*.*?\*/)|(?P<newline>\n)"
+    rf"|(?P<number>{HCL_NUMBER})|(?P<ident>{HCL_IDENT})"
+    r"|(?P<op>\.\.\.|=>|==|!=|<=|>=|&&|\|\||[-+*/%<>!?:=.,()\[\]{}])",
+    re.DOTALL,
+)
+HCL_OPENERS = {"(": ")", "[": "]", "{": "}"}
+HCL_BINARY = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, ">": 4, "<=": 4, ">=": 4,
+              "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
+HCL_NUMBER_TYPES = {"number", "number_int", "number_invalid"}
+HCL_PRIMITIVE_KINDS = {"string", "number_int", "number_unknown", "number_invalid", "bool"}
+
+
+def _hcl_quoted_end(text: str, start: int) -> tuple[int, bool]:
+    """Offset after the string opened at ``start`` and whether it holds template sequences.
+    The context stack holds -1 for literal text and the brace depth of each interpolation."""
+    contexts = [-1]
+    template = False
+    offset = start + 1
+    while contexts:
+        if offset >= len(text):
+            raise HclUnsupported(f"unclosed string at offset {start}")
+        ch = text[offset]
+        if contexts[-1] < 0:
+            if ch == "\\":
+                offset += 2
                 continue
-            if ch in "([{" and i in pairs:
-                i = pairs[i] + 1
-            elif (call := function.match(code, i)) and (close := pairs.get(call.end() - 1)) is not None:
-                # The function result is unknown. Keep scanning the surrounding arithmetic.
-                i = close + 1
-            elif match := operand.match(code, i):
-                i = match.end()
+            if ch == '"':
+                contexts.pop()
+            elif text.startswith(("$${", "%%{"), offset):
+                offset += 3
+                continue
+            elif text.startswith(("${", "%{"), offset):
+                template = True
+                contexts.append(0)
+                offset += 1
+        elif ch == '"':
+            contexts.append(-1)
+        elif ch == "{":
+            contexts[-1] += 1
+        elif ch == "}":
+            if contexts[-1]:
+                contexts[-1] -= 1
             else:
-                return None
+                contexts.pop()
+        if len(contexts) > HCL_MAX_DEPTH:
+            raise HclError("string template nesting exceeds verifier bound")
+        offset += 1
+    return offset, template
+
+
+def hcl_tokens(text: str) -> list[HclToken]:
+    tokens: list[HclToken] = []
+    offset = 0
+    newline = False
+    while offset < len(text):
+        if text[offset] == '"':
+            end, template = _hcl_quoted_end(text, offset)
+            literal = None if template else hcl_static_string(text[offset:end])
+            token = HclToken("string", text[offset:end], HclUnknown("string") if literal is None else literal, newline)
+        elif text.startswith("<<", offset):
+            opener = HCL_HEREDOC.match(text, offset)
+            if not opener or not hcl_identifier(opener[2]):
+                raise HclUnsupported(f"invalid heredoc at offset {offset}")
+            closing = re.compile(rf"^[ \t]*{re.escape(opener[2])}[ \t]*\r?$", re.MULTILINE).search(text, opener.end())
+            if closing is None:
+                raise HclUnsupported(f"unclosed heredoc at offset {offset}")
+            end = closing.end()
+            token = HclToken("string", text[offset:end], HclUnknown("string"), newline)
         else:
-            # Index and attribute traversals belong to the preceding operand.
-            # Their result may be unknown, but later operands can still have definite type errors.
-            if ch == "[" and i in pairs:
-                i = pairs[i] + 1
-                continue
-            if ch == "." and (attribute := re.match(rf"\.\s*(?:{HCL_IDENT}|[0-9]+)", code[i:])):
-                i += attribute.end()
-                continue
-            if ch in "+-":
-                additive = i
-            elif ch in "*/%":
-                multiplicative = i
+            match = HCL_TOKEN.match(text, offset)
+            if match is None:
+                raise HclUnsupported(f"unexpected character {text[offset]!r}")
+            offset = match.end()
+            if match.lastgroup == "newline":
+                newline = True
+            elif match.lastgroup != "space":
+                value = _parse_cty_number(match[0]) if match.lastgroup == "number" else None
+                tokens.append(HclToken(match.lastgroup, match[0], value, newline))
+                newline = False
+            continue
+        tokens.append(token)
+        newline = False
+        offset = end
+    return tokens
+
+
+def _hcl_token_pairs(tokens: list[HclToken]) -> dict[int, int]:
+    """Map each bracket token index to its partner (both directions)."""
+    stack: list[int] = []
+    pairs: dict[int, int] = {}
+    for index, token in enumerate(tokens):
+        if token.kind != "op":
+            continue
+        if token.text in HCL_OPENERS:
+            stack.append(index)
+            if len(stack) > HCL_MAX_DEPTH:
+                raise HclError("expression nesting exceeds verifier bound")
+        elif token.text in ")]}":
+            if not stack or HCL_OPENERS[tokens[stack[-1]].text] != token.text:
+                raise HclUnsupported("unbalanced brackets")
+            opener = stack.pop()
+            pairs[opener] = index
+            pairs[index] = opener
+    if stack:
+        raise HclUnsupported("unbalanced brackets")
+    return pairs
+
+
+class HclParser:
+    """Precedence splitting over token ranges with an explicit, depth-bounded work stack."""
+
+    def __init__(self, text: str) -> None:
+        self.tokens = hcl_tokens(text)
+        self.pairs = _hcl_token_pairs(self.tokens)
+
+    def is_op(self, index: int, *texts: str) -> bool:
+        token = self.tokens[index]
+        return token.kind == "op" and token.text in texts
+
+    def parse(self) -> HclNode:
+        root = HclNode("root")
+        root.children = [HclNode("pending")]
+        work: list[tuple[int, int, HclNode, int, int]] = [(0, len(self.tokens), root, 0, 0)]
+        nodes = 0
+        while work:
+            start, end, parent, slot, depth = work.pop()
+            nodes += 1
+            if depth > HCL_MAX_DEPTH or nodes > HCL_MAX_STEPS:
+                raise HclError("expression nesting exceeds verifier bound")
+            node, ranges = self.split(start, end)
+            parent.children[slot] = node
+            node.children = [HclNode("pending")] * len(ranges)
+            for index, item in enumerate(ranges):
+                if isinstance(item, HclNode):
+                    node.children[index] = item
+                else:
+                    work.append((*item, node, index, depth + 1))
+        return root.children[0]
+
+    def items(self, start: int, end: int, *, newline_separated: bool = False) -> list[tuple[int, int]]:
+        """Top-level comma (and optionally newline) separated ranges; a trailing comma is allowed."""
+        ranges = []
+        item = offset = start
+        while offset < end:
+            if newline_separated and self.tokens[offset].newline and offset > item:
+                ranges.append((item, offset))
+                item = offset
+            if self.is_op(offset, ","):
+                if offset == item:
+                    raise HclUnsupported("empty list item")
+                ranges.append((item, offset))
+                item = offset + 1
+            offset = self.pairs[offset] + 1 if self.is_op(offset, *HCL_OPENERS) else offset + 1
+        if item < end:
+            ranges.append((item, end))
+        return ranges
+
+    def split(self, start: int, end: int) -> tuple[HclNode, list]:
+        if start >= end:
+            raise HclUnsupported("empty expression")
+        tokens = self.tokens
+        question = split = None
+        operand = False
+        offset = start
+        while offset < end and question is None:
+            token = tokens[offset]
+            if token.kind != "op":
+                if operand:
+                    raise HclUnsupported(f"missing operator before {token.text!r}")
+                operand = True
+            elif token.text in HCL_OPENERS:
+                offset = self.pairs[offset]
+                operand = True
+            elif token.text == "." and operand and offset + 1 < end:
+                offset += 1  # the attribute name, legacy index or splat belongs to the operand
+            elif operand and token.text == "?":
+                question = offset
+            elif operand and token.text in HCL_BINARY:
+                if split is None or HCL_BINARY[token.text] <= HCL_BINARY[tokens[split].text]:
+                    split = offset
+                operand = False
+            elif not operand and token.text in {"-", "!"}:
+                pass
             else:
-                return None
-            i += 1
-        expect_operand = not expect_operand
-    if expect_operand:
+                raise HclUnsupported(f"unexpected {token.text!r}")
+            offset += 1
+        if question is not None:
+            colon = self._colon(question + 1, end)
+            return HclNode("cond"), [(start, question), (question + 1, colon), (colon + 1, end)]
+        if split is not None:
+            return HclNode("binary", tokens[split].text), [(start, split), (split + 1, end)]
+        if self.is_op(start, "-", "!"):
+            return HclNode("unary", tokens[start].text), [(start + 1, end)]
+        last = tokens[end - 1]
+        if last.kind == "op" and last.text in ")]}":
+            opener = self.pairs[end - 1]
+            if opener == start:
+                return self.group(start, end)
+            if last.text == "]":
+                if end - opener == 3 and self.is_op(opener + 1, "*"):
+                    return HclNode("splat"), [(start, opener)]
+                return HclNode("index"), [(start, opener), (opener + 1, end - 1)]
+            if last.text == ")" and opener == start + 1 and tokens[start].kind == "ident":
+                expand = opener + 1 < end - 1 and self.is_op(end - 2, "...")
+                arguments = self.items(opener + 1, end - 2 if expand else end - 1)
+                return HclNode("call", (tokens[start].text, expand)), arguments
+            raise HclUnsupported("unsupported postfix expression")
+        if end - start >= 3 and self.is_op(end - 2, "."):
+            if last.kind == "ident":
+                return HclNode("attr", last.text), [(start, end - 2)]
+            if last.kind == "number":
+                return HclNode("index"), [(start, end - 2), HclNode("literal", last.value)]
+            if last.kind == "op" and last.text == "*":
+                return HclNode("splat"), [(start, end - 2)]
+        if end - start == 1:
+            if last.kind in {"number", "string"}:
+                return HclNode("literal", last.value), []
+            if last.kind == "ident":
+                literals = {"true": True, "false": False, "null": None}
+                if last.text in literals:
+                    return HclNode("literal", literals[last.text]), []
+                return HclNode("ref", last.text), []
+        raise HclUnsupported("unsupported expression")
+
+    def _colon(self, start: int, end: int) -> int:
+        nested = 0
+        offset = start
+        while offset < end:
+            if self.is_op(offset, *HCL_OPENERS):
+                offset = self.pairs[offset] + 1
+                continue
+            if self.is_op(offset, "?"):
+                nested += 1
+            elif self.is_op(offset, ":"):
+                if not nested:
+                    return offset
+                nested -= 1
+            offset += 1
+        raise HclUnsupported("conditional without ':'")
+
+    def group(self, start: int, end: int) -> tuple[HclNode, list]:
+        opener = self.tokens[start].text
+        if opener == "(":
+            return HclNode("paren"), [(start + 1, end - 1)]
+        if start + 1 < end - 1 and self.tokens[start + 1].kind == "ident" and self.tokens[start + 1].text == "for":
+            return HclNode("for", "tuple" if opener == "[" else "object"), []
+        if opener == "[":
+            return HclNode("tuple"), self.items(start + 1, end - 1)
+        children: list = []
+        for item_start, item_end in self.items(start + 1, end - 1, newline_separated=True):
+            separator = item_start
+            while separator < item_end and not self.is_op(separator, "=", ":"):
+                separator = self.pairs[separator] + 1 if self.is_op(separator, *HCL_OPENERS) else separator + 1
+            if separator in {item_start, item_end}:
+                raise HclUnsupported("object entry without key")
+            key = self.tokens[item_start]
+            literal_key = separator == item_start + 1 and key.kind == "ident"
+            children.append(HclNode("literal", key.text) if literal_key else (item_start, separator))
+            children.append((separator + 1, item_end))
+        return HclNode("object"), children
+
+
+@lru_cache(maxsize=4096)
+def hcl_parse(text: str) -> HclNode:
+    return HclParser(text).parse()
+
+
+def _hcl_type_of_node(root: HclNode) -> Any:
+    """Convert a parsed type constraint (``list(object({a = bool}))``) into a type."""
+    def components(node: HclNode) -> list[HclNode]:
+        if node.kind != "call" or not node.children:
+            return []
+        name = node.value[0]
+        argument = node.children[0]
+        if name in {"list", "set", "map", "optional"}:
+            return [argument]
+        if name == "tuple" and argument.kind == "tuple":
+            return argument.children
+        if name == "object" and argument.kind == "object":
+            return argument.children[1::2]
+        return []
+
+    def constructor(node: HclNode, arguments: list[Any]) -> Any:
+        if node.kind == "ref":
+            return {"string": "string", "number": "number", "bool": "bool", "list": ("list", "any"),
+                    "set": ("set", "any"), "map": ("map", "any")}.get(node.value, "any")
+        name = node.value[0] if node.kind == "call" and node.children else None
+        if name in {"list", "set", "map"}:
+            return name, arguments[0]
+        if name == "optional":
+            return arguments[0]
+        if name == "tuple" and node.children[0].kind == "tuple":
+            return "tuple", tuple(arguments)
+        if name == "object" and node.children[0].kind == "object":
+            keys = node.children[0].children[0::2]
+            if all(key.kind == "literal" and isinstance(key.value, str) for key in keys):
+                return "object", tuple(sorted(zip((key.value for key in keys), arguments)))
+        return "any"
+
+    results: list[Any] = []
+    stack: list[tuple[HclNode, bool]] = [(root, False)]
+    while stack:
+        node, done = stack.pop()
+        parts = components(node)
+        if not done:
+            stack.append((node, True))
+            stack.extend((part, False) for part in reversed(parts))
+            continue
+        arguments = results[len(results) - len(parts):]
+        del results[len(results) - len(parts):]
+        results.append(constructor(node, arguments))
+    return results[-1]
+
+
+@lru_cache(maxsize=1024)
+def hcl_type(constraint: str) -> Any:
+    try:
+        return _hcl_type_of_node(hcl_parse(constraint))
+    except (HclError, HclUnsupported):
+        return "any"
+
+
+def _hcl_scalar_type(value: Any) -> Any:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, Fraction):
+        return "number_int" if value >= 0 and value.denominator == 1 else "number_invalid"
+    if isinstance(value, str):
+        return "string"
+    if value is None:
+        return "null"
+    if isinstance(value, HclUnknown):
+        return value.type
+    return "any"
+
+
+def hcl_type_of(value: Any) -> Any:
+    """Type of an evaluated value, built post-order with an explicit stack."""
+    types: list[Any] = []
+    pending: list[tuple[Any, bool]] = [(value, False)]
+    while pending:
+        current, children_done = pending.pop()
+        if not isinstance(current, (HclSeq, HclObj)):
+            types.append(_hcl_scalar_type(current))
+            continue
+        items = current.items if isinstance(current, HclSeq) else tuple(item for _, item in current.items)
+        if not children_done:
+            pending.append((current, True))
+            pending.extend((item, False) for item in reversed(items))
+            continue
+        children = tuple(types[len(types) - len(items):])
+        del types[len(types) - len(items):]
+        if isinstance(current, HclSeq):
+            types.append(("tuple", children) if current.kind == "tuple" else (current.kind, _hcl_common_type(children)))
+        else:
+            fields = tuple(sorted(zip((name for name, _ in current.items), children)))
+            types.append(("object", fields) if current.kind == "object"
+                         else ("map", _hcl_common_type(t for _, t in fields)))
+    return types[0]
+
+
+def _hcl_common_type(types) -> Any:
+    unique = set(types)
+    if len(unique) == 1:
+        return unique.pop()
+    return "number" if unique and unique <= HCL_NUMBER_TYPES else "any"
+
+
+def hcl_kind(hcl_type: Any) -> str | None:
+    """Collapse a type into the verifier's scalar kinds."""
+    if isinstance(hcl_type, tuple):
+        return "collection" if hcl_type[0] in {"list", "set", "tuple"} else "object"
+    return {"number": "number_unknown", "any": None}.get(hcl_type, hcl_type)
+
+
+def hcl_index_kind(value: Any) -> str | None:
+    """'count' for a valid count index, 'for_each' for a string key, 'invalid' or None (unknown)."""
+    kind = hcl_kind(hcl_type_of(value))
+    if kind is None:
         return None
-    split = additive if additive is not None else multiplicative
-    if split is None:
-        if code.startswith("-"):
-            value = _hcl_constant_number(code[1:], local_values, variable_types, seen)
-            return -value if value is not None else None
+    return {"string": "for_each", "number_int": "count", "number_unknown": "count"}.get(kind, "invalid")
+
+
+def _hcl_combined_kind(kinds) -> str | None:
+    known = {kind for kind in kinds if kind is not None}
+    return known.pop() if len(known) == 1 else "invalid" if known else None
+
+
+def _hcl_type_name(hcl_type: Any) -> str:
+    if isinstance(hcl_type, tuple):
+        return hcl_type[0]
+    return "number" if hcl_type in HCL_NUMBER_TYPES else hcl_type
+
+
+def _hcl_number(value: Any) -> Fraction | None:
+    """cty number conversion: the number, None when unknown, or HclError."""
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, str):
+        if CTY_NUMERIC_STRING.fullmatch(value):
+            return _parse_cty_number(value)
+        raise HclError("string is not convertible to number")
+    if isinstance(value, HclUnknown) and (value.type in HCL_NUMBER_TYPES or value.type in {"any", "string"}):
         return None
-    left = _hcl_constant_number(code[:split], local_values, variable_types, seen)
-    right = _hcl_constant_number(code[split + 1:], local_values, variable_types, seen)
-    if left is None or right is None:
+    raise HclError("argument is not convertible to number")
+
+
+def _hcl_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value in ("true", "false"):
+        return value == "true"
+    if isinstance(value, HclUnknown) and value.type in {"any", "bool", "string"}:
         return None
-    operation = {"+": add, "-": sub, "*": mul, "/": truediv, "%": _cty_remainder}[code[split]]
-    return _round_cty_number(operation(left, right))
+    raise HclError("argument is not convertible to bool")
+
+
+def _hcl_string(value: Any) -> str | HclUnknown | None:
+    """cty string conversion of a primitive (null stays null)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Fraction):
+        return str(value.numerator) if value.denominator == 1 else format(Decimal(value.numerator) / value.denominator, "f")
+    if isinstance(value, HclUnknown):
+        return HclUnknown("string")
+    return value
+
+
+def _hcl_key(value: Any) -> str | None:
+    """A map key: primitives convert to string; None when the key is unknown."""
+    if isinstance(value, HclUnknown):
+        if hcl_kind(value.type) in HCL_PRIMITIVE_KINDS | {None}:
+            return None
+    elif value is not None and not isinstance(value, (HclSeq, HclObj)):
+        return _hcl_string(value)
+    raise HclError("key must be a string")
+
+
+def _hcl_sequence_index(value: Any, length: int | None) -> int | None:
+    number = _hcl_number(value)
+    if number is None:
+        return None
+    if number.denominator != 1 or number < 0 or (length is not None and number >= length):
+        raise HclError("invalid index")
+    return int(number)
+
+
+def _hcl_index(base: Any, key: Any) -> Any:
+    hcl_type = hcl_type_of(base)
+    if hcl_type == "any":
+        return HclUnknown()
+    if not isinstance(hcl_type, tuple):
+        raise HclError(f"cannot index a {_hcl_type_name(hcl_type)} value")
+    kind = hcl_type[0]
+    if kind == "set":
+        raise HclError("cannot index a set")
+    if kind in {"list", "tuple"}:
+        known = base.items if isinstance(base, HclSeq) else None
+        length = len(known) if known is not None else len(hcl_type[1]) if kind == "tuple" else None
+        index = _hcl_sequence_index(key, length)
+        if index is not None:
+            return known[index] if known is not None else HclUnknown(hcl_type[1][index] if kind == "tuple" else hcl_type[1])
+        return HclUnknown(_hcl_common_type(hcl_type[1]) if kind == "tuple" else hcl_type[1])
+    name = _hcl_key(key)
+    if isinstance(base, HclObj):
+        entries = dict(base.items)
+        if name is None:
+            return HclUnknown(_hcl_common_type(hcl_type_of(item) for item in entries.values()))
+        if name not in entries:
+            raise HclError(f"missing key {name!r}")
+        return entries[name]
+    if kind == "map":
+        return HclUnknown(hcl_type[1])
+    return HclUnknown(dict(hcl_type[1]).get(name, "any") if name is not None else "any")
+
+
+def _hcl_attribute(base: Any, name: str) -> Any:
+    hcl_type = hcl_type_of(base)
+    if hcl_type == "any":
+        return HclUnknown()
+    if isinstance(hcl_type, tuple) and hcl_type[0] in {"map", "object"}:
+        return _hcl_index(base, name)
+    raise HclError(f"unsupported attribute {name!r} on a {_hcl_type_name(hcl_type)} value")
+
+
+def _hcl_unification_failure(kinds: list[str | None], function: str) -> HclFailure | None:
+    """Element kinds without a common cty type (number+bool, primitive+collection, ...)."""
+    present = [kind for kind in kinds if kind != "null"]
+    families = {"primitive" if kind in HCL_PRIMITIVE_KINDS else kind for kind in present if kind is not None}
+    number_and_bool = ("bool" in present and any(kind and kind.startswith("number") for kind in present)
+                       and "string" not in present and None not in present)
+    if len(families) > 1 or number_and_bool:
+        return HclFailure(f"invalid heterogeneous {function}(...) collection")
+    return None
+
+
+def _hcl_convert_sequence(value: Any, target: str, function: str) -> Any:
+    """tolist/toset conversion: unify element types, converting primitives to string when mixed."""
+    hcl_type = hcl_type_of(value)
+    if hcl_type == "any":
+        return HclUnknown((target, "any"))
+    if not isinstance(hcl_type, tuple) or hcl_type[0] not in {"list", "set", "tuple"}:
+        return HclFailure(f"invalid {function}(...) argument: {_hcl_type_name(hcl_type)} is not a sequence")
+    element_types = list(hcl_type[1]) if hcl_type[0] == "tuple" else [hcl_type[1]]
+    kinds = [hcl_kind(element) for element in element_types]
+    if failure := _hcl_unification_failure(kinds, function):
+        return failure
+    as_strings = "string" in kinds and all(kind in HCL_PRIMITIVE_KINDS or kind == "null" for kind in kinds)
+    if isinstance(value, HclSeq):
+        items = tuple(_hcl_string(item) for item in value.items) if as_strings else value.items
+        return HclSeq(target, items)
+    return HclUnknown((target, "string" if as_strings else _hcl_common_type(element_types)))
+
+
+def _hcl_range(arguments: list[Any]) -> Any:
+    """Terraform range(...) following go-cty stdlib.RangeFunc. Generated values are summarised
+    by their element type: number_int when every value is a valid count index."""
+    def invalid(reason: str) -> HclFailure:
+        return HclFailure(f"invalid range(...) call: {reason}")
+
+    if not 1 <= len(arguments) <= 3:
+        return invalid("requires 1 to 3 arguments")
+    numbers: list[Fraction | None] = []
+    for argument in arguments:
+        if argument == HclUnknown("string"):
+            return invalid("numeric string cannot be verified")
+        try:
+            if isinstance(argument, HclFailure):
+                raise HclError(argument.message)
+            numbers.append(_hcl_number(argument))
+        except HclError:
+            return invalid("cannot evaluate numeric argument")
+    if len(numbers) == 3:
+        start, limit, step = numbers
+        if step is None:
+            return invalid("explicit step cannot be verified")
+    else:
+        start, limit = (Fraction(0), numbers[0]) if len(numbers) == 1 else numbers
+        step = None if start is None or limit is None else Fraction(1 if limit >= start else -1)
+    if step == 0:
+        return invalid("step cannot be zero")
+    if start is not None and limit is not None and step is not None:
+        if (step > 0 and limit < start) or (step < 0 and limit > start):
+            return invalid("step direction cannot reach limit")
+        generated: list[Fraction] = []
+        current = start
+        while (step > 0 and current < limit) or (step < 0 and current > limit):
+            if len(generated) >= HCL_RANGE_LIMIT:
+                return invalid(f"exceeds Terraform {HCL_RANGE_LIMIT}-element limit")
+            generated.append(current)
+            current = _round_cty_number(current + step)
+        valid = all(item >= 0 and item.denominator == 1 for item in generated)
+    else:
+        valid = not (start is not None and (start < 0 or start.denominator != 1)
+                     or step is not None and step.denominator != 1)
+    return HclUnknown(("list", "number_int" if valid else "number_invalid"))
+
+
+def _hcl_call(name: str, expand: bool, arguments: list[Any]) -> Any:
+    if expand:
+        return HclFailure("invalid range(...) call: expanded arguments cannot be verified") if name == "range" else HclUnknown()
+    if name == "range":
+        return _hcl_range(arguments)
+    if name in {"tolist", "toset", "distinct"} and len(arguments) == 1:
+        return _hcl_convert_sequence(arguments[0], "set" if name == "toset" else "list", name)
+    if name == "keys" and len(arguments) == 1:
+        if isinstance(arguments[0], HclObj):
+            return HclSeq("list", tuple(sorted(key for key, _ in arguments[0].items)))
+        return HclUnknown(("list", "string"))
+    if name == "values" and len(arguments) == 1 and isinstance(arguments[0], HclObj):
+        return HclSeq("tuple", tuple(item for _, item in sorted(arguments[0].items)))
+    if name == "reverse" and len(arguments) == 1 and isinstance(arguments[0], HclSeq):
+        return HclSeq("tuple" if arguments[0].kind == "tuple" else "list", arguments[0].items[::-1])
+    if name == "length":
+        return HclUnknown("number_int")
+    if name in {"keys", "sort", "compact"}:
+        return HclUnknown(("list", "string"))
+    if name in {"concat", "flatten", "values", "reverse"}:
+        return HclUnknown(("list", "any"))
+    if name in {"tomap", "merge", "zipmap"}:
+        return HclUnknown(("map", "any"))
+    return HclUnknown()
+
+
+def _hcl_operation(node: HclNode, arguments: list[Any]) -> Any:
+    kind = node.kind
+    if kind == "call" and node.value[0] == "range" and not node.value[1]:
+        return _hcl_range(arguments)
+    if failure := next((argument for argument in arguments if isinstance(argument, HclFailure)), None):
+        return failure
+    try:
+        if kind == "paren":
+            return arguments[0]
+        if kind == "tuple":
+            return HclSeq("tuple", tuple(arguments))
+        if kind == "object":
+            keys = [_hcl_key(key) for key in arguments[0::2]]
+            if None in keys:
+                return HclUnknown(("map", "any"))
+            return HclObj("object", tuple(dict(zip(keys, arguments[1::2])).items()))
+        if kind == "for":
+            return HclUnknown(("list", "any") if node.value == "tuple" else ("map", "any"))
+        if kind == "splat":
+            return HclUnknown(("list", "any"))
+        if kind == "attr":
+            return _hcl_attribute(arguments[0], node.value)
+        if kind == "index":
+            return _hcl_index(*arguments)
+        if kind == "call":
+            return _hcl_call(*node.value, arguments)
+        if kind == "cond":
+            condition = _hcl_bool(arguments[0])
+            if condition is None:
+                return HclUnknown(_hcl_common_type(hcl_type_of(argument) for argument in arguments[1:]))
+            return arguments[1] if condition else arguments[2]
+        if kind == "unary":
+            if node.value == "!":
+                operand = _hcl_bool(arguments[0])
+                return HclUnknown("bool") if operand is None else not operand
+            number = _hcl_number(arguments[0])
+            return HclUnknown("number") if number is None else -number
+        operator = node.value
+        left, right = arguments
+        if operator in {"&&", "||"}:
+            a, b = _hcl_bool(left), _hcl_bool(right)
+            if a is None or b is None:
+                return HclUnknown("bool")
+            return (a and b) if operator == "&&" else (a or b)
+        if operator in {"==", "!="}:
+            scalars = (str, Fraction, bool, type(None))
+            if not isinstance(left, scalars) or not isinstance(right, scalars):
+                return HclUnknown("bool")
+            equal = type(left) is type(right) and left == right
+            return equal if operator == "==" else not equal
+        a, b = _hcl_number(left), _hcl_number(right)
+        if a is None or b is None:
+            return HclUnknown("bool" if operator in {"<", ">", "<=", ">="} else "number")
+        if operator in {"<", ">", "<=", ">="}:
+            return {"<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[operator]
+        if operator == "/" and not b:
+            raise HclError("division by zero")
+        result = {"+": add, "-": sub, "*": mul, "/": truediv, "%": _cty_remainder}[operator](a, b)
+        return _round_cty_number(result)
+    except HclError as error:
+        return HclFailure(str(error))
+
+
+class HclEvaluator:
+    """Evaluate expressions of one module: locals resolve lazily (cycles are unknown),
+    variables are unknown values of their declared type, and ``each.key``/``each.value``
+    are taken from ``iterators``."""
+
+    def __init__(
+        self,
+        local_values: dict[str, str] | None = None,
+        variable_types: dict[str, str] | None = None,
+        iterators: dict[str, Any] | None = None,
+    ) -> None:
+        self.local_values = local_values or {}
+        self.variable_types = variable_types or {}
+        self.iterators = iterators or {}
+        self.locals: dict[str, Any] = {}
+
+    def evaluate(self, expression: str) -> Any:
+        """The value, an HclFailure, or HclUnknown when the syntax is not modelled.
+        Raises HclError when an expression exceeds the verifier's bounds."""
+        try:
+            return self.evaluate_tree(hcl_parse(expression.strip()))
+        except HclUnsupported:
+            return HclUnknown()
+
+    def _root_attribute(self, root: str, name: str) -> Any:
+        if root == "var":
+            constraint = self.variable_types.get(name)
+            return HclUnknown(hcl_type(constraint) if constraint is not None else "any")
+        if root == "each":
+            return self.iterators.get(name, HclUnknown())
+        if root == "count" and name == "index":
+            return HclUnknown("number_int")
+        return HclUnknown()
+
+    def evaluate_tree(self, root: HclNode) -> Any:
+        values: list[Any] = []
+        stack: list[tuple[Any, bool]] = [(root, False)]
+        resolving: list[str] = []
+        steps = 0
+        while stack:
+            node, done = stack.pop()
+            steps += 1
+            if steps > HCL_MAX_STEPS:
+                raise HclError("expression evaluation exceeds verifier bound")
+            if isinstance(node, str):  # a local's value is complete
+                self.locals[node] = values[-1]
+                resolving.pop()
+                continue
+            if done:
+                count = len(node.children)
+                arguments = values[len(values) - count:]
+                del values[len(values) - count:]
+                values.append(_hcl_operation(node, arguments))
+                continue
+            if node.kind == "literal":
+                values.append(node.value)
+            elif node.kind == "ref":
+                values.append(HclUnknown())
+            elif node.kind == "attr" and node.children[0].kind == "ref" and node.children[0].value == "local":
+                name = node.value
+                if name in self.locals:
+                    values.append(self.locals[name])
+                elif name in resolving or name not in self.local_values:
+                    values.append(HclUnknown())
+                else:
+                    if len(resolving) >= HCL_MAX_DEPTH:
+                        raise HclError("local value chain exceeds verifier bound")
+                    try:
+                        tree = hcl_parse(self.local_values[name].strip())
+                    except HclUnsupported:
+                        values.append(HclUnknown())
+                        continue
+                    resolving.append(name)
+                    stack.append((name, True))
+                    stack.append((tree, False))
+            elif node.kind == "attr" and node.children[0].kind == "ref" and node.children[0].value in {"var", "each", "count"}:
+                values.append(self._root_attribute(node.children[0].value, node.value))
+            else:
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(node.children))
+        return values[-1]
 
 
 def _range_analysis(
     arg_str: str,
     local_values: dict[str, str] | None = None,
     variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> tuple[str | None, str | None]:
-    """Analyze Terraform range(...) matching go-cty stdlib.RangeFunc semantics.
-
-    Returns (element_kind, collection_error):
-    - collection_error is non-None for invalid range calls (wrong arg count, non-numeric args,
-      zero step, wrong-sign step, or >1024 elements) regardless of whether each.key or each.value is used.
-    - element_kind is 'count' when all generated numbers are non-negative integers, 'invalid' otherwise.
-    """
-    args = hcl_tuple(f"[{arg_str}]")
-    if args is None or not args or len(args) > 3:
-        return ("invalid", "invalid range(...) call: requires 1 to 3 arguments")
-    parsed: list[Fraction | None] = []
-    for item in args:
-        try:
-            number = _hcl_constant_number(item, local_values, variable_types, seen)
-        except (DecimalException, RecursionError, ValueError, ZeroDivisionError):
-            return ("invalid", "invalid range(...) call: cannot evaluate numeric argument")
-        if number is None and _hcl_scalar_kind(item, local_values, variable_types, seen) == "string":
-            return ("invalid", "invalid range(...) call: numeric string cannot be verified")
-        parsed.append(number)
-    if len(parsed) == 1:
-        start = Fraction(0)
-        limit = parsed[0]
-        step = Fraction(1 if limit >= 0 else -1) if limit is not None else None
-    elif len(parsed) == 2:
-        start, limit = parsed
-        step = Fraction(1 if limit >= start else -1) if start is not None and limit is not None else None
-    else:
-        start, limit, step = parsed
-        if step is None:
-            return ("invalid", "invalid range(...) call: explicit step cannot be verified")
-    if step is not None and step == 0:
-        return ("invalid", "invalid range(...) call: step cannot be zero")
-    if start is not None and limit is not None and step is not None:
-        if (step > 0 and limit < start) or (step < 0 and limit > start):
-            return ("invalid", "invalid range(...) call: step direction cannot reach limit")
-        generated: list[Fraction] = []
-        cur = start
-        while (step > 0 and cur < limit) or (step < 0 and cur > limit):
-            if len(generated) >= 1024:
-                return ("invalid", "invalid range(...) call: exceeds Terraform 1024-element limit")
-            generated.append(cur)
-            cur = _round_cty_number(cur + step)
-        if not generated:
-            return ("count", None)
-        if all(val >= 0 and val.denominator == 1 for val in generated):
-            return ("count", None)
-        return ("invalid", None)
-    if start is not None and (start < 0 or start.denominator != 1):
-        return ("invalid", None)
-    if step is not None and step.denominator != 1:
-        return ("invalid", None)
-    return ("count", None)
+) -> tuple[str, str | None]:
+    """(element kind, collection error) of ``range(arg_str)``: 'count' when every generated
+    number is a valid count index, otherwise 'invalid'."""
+    try:
+        value = HclEvaluator(local_values, variable_types).evaluate(f"range({arg_str})")
+    except HclError as error:
+        return "invalid", f"invalid range(...) call: {error}"
+    if isinstance(value, HclFailure):
+        return "invalid", value.message
+    return ("count" if value == HclUnknown(("list", "number_int")) else "invalid"), None
 
 
-def _tuple_value_kind(
-    elements: list[str],
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> str | None:
-    """Classify each.value when iterating over a literal HCL tuple/list."""
-    if not elements:
+HclBinding = tuple[Any, Any]
+
+
+def _hcl_bindings(value: Any) -> list[HclBinding] | None:
+    """The (each.key, each.value) pairs a for_each value iterates; values of unknown collections
+    are represented by their element types. None when the collection itself is unknown."""
+    hcl_type = hcl_type_of(value)
+    if isinstance(value, HclSeq):
+        if value.kind == "set":
+            pairs = [(item, item) for item in value.items]
+        else:
+            pairs = [(Fraction(index), item) for index, item in enumerate(value.items)]
+    elif isinstance(value, HclObj):
+        pairs = list(value.items)
+    elif hcl_type == "any":
         return None
-    kinds = [_hcl_scalar_kind(item, local_values, variable_types, seen) for item in elements]
-    if any(kind in {"number_invalid", "bool", "null", "collection", "object"} for kind in kinds):
-        return "invalid"
-    has_string = any(kind == "string" for kind in kinds)
-    has_number = any(kind in {"number_int", "number_unknown"} for kind in kinds)
-    if has_string and has_number:
-        return "invalid"
-    if has_string:
-        return "for_each"
-    if has_number:
-        return "count"
-    return None
+    else:
+        kind, element = hcl_type
+        if kind == "tuple":
+            pairs = [(Fraction(index), HclUnknown(item)) for index, item in enumerate(element)]
+        elif kind == "object":
+            pairs = [(name, HclUnknown(item)) for name, item in element]
+        else:
+            key = {"list": HclUnknown("number_int"), "map": HclUnknown("string")}.get(kind, HclUnknown(element))
+            pairs = [(key, HclUnknown(element))]
+    if not pairs:
+        key_type = "string" if hcl_type[0] in {"map", "object"} else "any" if hcl_type[0] == "set" else "number_int"
+        pairs = [(HclUnknown(key_type), HclUnknown())]
+    unique = list(dict.fromkeys(((hcl_type_of(k), k, hcl_type_of(v), v) for k, v in pairs)))
+    if len(unique) > HCL_MAX_BINDINGS:
+        unique = list(dict.fromkeys((key_type, HclUnknown(key_type), value_type, HclUnknown(value_type))
+                                    for key_type, _, value_type, _ in unique))
+    return [(key, item) for _, key, _, item in unique]
 
 
-def _collection_element_analysis(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-    *,
-    fn_name: str = "toset",
-) -> tuple[str | None, str | None]:
-    """Return (element index kind, collection error) for toset(expression) / tolist(expression)."""
-    seen = set(seen or ())
-    current = expression.strip()
-    while current:
-        _, blank = blank_hcl(current)
-        pairs = hcl_delimiters(blank)
-        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
-            current = current[1:-1].strip()
-            _, blank = blank_hcl(current)
-            pairs = hcl_delimiters(blank)
-        compact = compact_hcl(current)
-        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
-            if ref[1] in seen or ref[1] not in local_values:
-                return (None, None)
-            seen.add(ref[1])
-            current = local_values[ref[1]].strip()
-            continue
-        if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
-            var_type = compact_hcl(variable_types.get(var_ref[1], ""))
-            if var_type in {"list(number)", "set(number)"}:
-                return ("count", None)
-            if var_type in {"list(string)", "set(string)"}:
-                return ("for_each", None)
-            if var_type in {"list(bool)", "set(bool)"} or re.match(
-                r"^(?:list|set)\((?:list|set|tuple|map|object)(?:\(|$)", var_type
-            ):
-                return ("invalid", None)
-            if var_type.startswith("tuple(") and var_type.endswith(")"):
-                elem_types = hcl_tuple(var_type[6:-1])
-                if elem_types:
-                    has_primitive = any(elem in {"string", "number", "bool"} for elem in elem_types)
-                    has_collection = any(re.match(r"^(?:list|set|tuple)(?:\(|$)", elem) for elem in elem_types)
-                    has_object = any(re.match(r"^(?:map|object)(?:\(|$)", elem) for elem in elem_types)
-                    if sum((has_primitive, has_collection, has_object)) > 1:
-                        return ("invalid", f"invalid heterogeneous {fn_name}(...) collection")
-                    if has_collection or has_object:
-                        return ("invalid", None)
-                    if all(elem == "number" for elem in elem_types):
-                        return ("count", None)
-                    if any(elem == "string" for elem in elem_types) and all(
-                        elem in {"string", "number", "bool"} for elem in elem_types
-                    ):
-                        return ("for_each", None)
-                    if any(elem == "number" for elem in elem_types) and any(elem == "bool" for elem in elem_types):
-                        return ("invalid", f"invalid heterogeneous {fn_name}(...) collection")
-                    if all(elem == "bool" for elem in elem_types):
-                        return ("invalid", None)
-            return (None, None)
-        elements = hcl_tuple(current)
-        if elements is not None:
-            if not elements:
-                return (None, None)
-            kinds = [_hcl_scalar_kind(item, local_values, variable_types, seen) for item in elements]
-            non_null = [kind for kind in kinds if kind != "null"]
-            has_primitive = any(kind in {"string", "number_int", "number_unknown", "number_invalid", "bool"} for kind in non_null)
-            has_collection = any(kind == "collection" for kind in non_null)
-            has_object = any(kind == "object" for kind in non_null)
-            if sum((has_primitive, has_collection, has_object)) > 1:
-                return ("invalid", f"invalid heterogeneous {fn_name}(...) collection")
-            has_number = any(kind in {"number_int", "number_unknown", "number_invalid"} for kind in non_null)
-            has_bool = any(kind == "bool" for kind in non_null)
-            has_string = any(kind == "string" for kind in non_null)
-            if has_number and has_bool and not has_string and not any(kind is None for kind in non_null):
-                return ("invalid", f"invalid heterogeneous {fn_name}(...) collection")
-            if any(kind in {"object", "collection", "null"} for kind in kinds):
-                return ("invalid", None)
-            if any(kind is None for kind in kinds):
-                return (None, None)
-            if has_string:
-                if all(kind in {"string", "number_int", "number_unknown", "number_invalid", "bool"} for kind in kinds):
-                    return ("for_each", None)
-                return ("invalid", f"invalid heterogeneous {fn_name}(...) collection")
-            if all(kind in {"number_int", "number_unknown"} for kind in kinds):
-                return ("count", None)
-            if all(kind in {"number_int", "number_unknown", "number_invalid", "bool"} for kind in kinds):
-                return ("invalid", None)
-            return (None, None)
-        call = re.match(rf"({HCL_IDENT})\s*\(", blank)
-        if call and pairs.get(call.end() - 1) == len(blank) - 1:
-            arg = current[call.end():-1].strip()
-            if call[1] == "range":
-                return _range_analysis(arg, local_values, variable_types, seen)
-            if call[1] in {"keys", "compact", "sort"}:
-                return ("for_each", None)
-            if call[1] in {"tolist", "toset", "distinct", "reverse"}:
-                current = arg
-                continue
-        return (None, None)
-    return (None, None)
-
-
-def _toset_element_key_kind(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-    seen: set[str] | None = None,
-) -> str | None:
-    """Classify the element type of toset(expression) into 'count' (number), 'for_each' (string), 'invalid', or None."""
-    return _collection_element_analysis(expression, local_values, variable_types, seen, fn_name="toset")[0]
-
-
-def import_for_each_analysis(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-) -> tuple[str | None, str | None, str | None]:
-    """Return (each.key kind, each.value kind, collection error) for an import for_each expression.
-
-    For sets (toset(...) or set(T)), Terraform defines each.key == each.value so both carry the same
-    element kind ('count', 'for_each', 'invalid', or None).
-    """
-    seen: set[str] = set()
-    current = expression.strip()
-    while current:
-        _, blank = blank_hcl(current)
-        pairs = hcl_delimiters(blank)
-        while blank.startswith("(") and pairs.get(0) == len(blank) - 1:
-            current = current[1:-1].strip()
-            _, blank = blank_hcl(current)
-            pairs = hcl_delimiters(blank)
-        compact = compact_hcl(current)
-        if local_values and (ref := re.fullmatch(rf"local\.({HCL_IDENT})", compact)):
-            if ref[1] in seen or ref[1] not in local_values:
-                return (None, None, None)
-            seen.add(ref[1])
-            current = local_values[ref[1]].strip()
-            continue
-        if variable_types and (var_ref := re.fullmatch(rf"var\.({HCL_IDENT})", compact)):
-            var_type = compact_hcl(variable_types.get(var_ref[1], ""))
-            if var_type in {"string", "number", "bool"}:
-                return (None, None, f"must be a collection, not {var_type}")
-            if var_type == "list(string)":
-                return ("count", "for_each", None)
-            if var_type == "list(number)":
-                return ("count", "count", None)
-            if var_type == "list(bool)" or re.match(r"^list\((?:list|set|tuple|map|object)(?:\(|$)", var_type):
-                return ("count", "invalid", None)
-            if var_type.startswith("tuple(") and var_type.endswith(")"):
-                elem_types = hcl_tuple(var_type[6:-1])
-                if elem_types:
-                    if all(elem == "string" for elem in elem_types):
-                        return ("count", "for_each", None)
-                    if all(elem == "number" for elem in elem_types):
-                        return ("count", "count", None)
-                    if any(
-                        elem == "bool" or re.match(r"^(?:list|set|tuple|map|object)(?:\(|$)", elem)
-                        for elem in elem_types
-                    ) or (any(elem == "string" for elem in elem_types) and any(elem == "number" for elem in elem_types)):
-                        return ("count", "invalid", None)
-                return ("count", None, None)
-            if re.match(r"^(?:list|tuple)\(", var_type) or var_type in {"list", "tuple"}:
-                return ("count", None, None)
-            if var_type == "map(string)":
-                return ("for_each", "for_each", None)
-            if var_type == "map(number)":
-                return ("for_each", "count", None)
-            if var_type == "map(bool)" or re.match(r"^map\((?:list|set|tuple|map|object)(?:\(|$)", var_type):
-                return ("for_each", "invalid", None)
-            if re.match(r"^(?:map|object)\(", var_type) or var_type in {"map", "object"}:
-                return ("for_each", None, None)
-            if var_type == "set(number)":
-                return ("count", "count", None)
-            if var_type == "set(string)":
-                return ("for_each", "for_each", None)
-            if var_type == "set(bool)" or re.match(r"^set\((?:list|set|tuple|map|object)(?:\(|$)", var_type):
-                return ("invalid", "invalid", None)
-            return (None, None, None)
-        if (
-            re.fullmatch(r'"(?:\\.|[^"\\])*"', compact)
-            or re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", compact)
-            or compact in {"true", "false", "null"}
-        ):
-            return (None, None, f"must be a collection, got scalar {compact}")
-        if blank.startswith("[") and pairs.get(0) == len(blank) - 1:
-            elements = hcl_tuple(current) or []
-            return ("count", _tuple_value_kind(elements, local_values, variable_types, seen), None)
-        if blank.startswith("{") and pairs.get(0) == len(blank) - 1:
-            return ("for_each", None, None)
-        call = re.match(rf"({HCL_IDENT})\s*\(", blank)
-        if call and pairs.get(call.end() - 1) == len(blank) - 1:
-            arg = current[call.end():-1].strip()
-            if call[1] == "range":
-                elem_kind, collection_error = _range_analysis(arg, local_values, variable_types, seen)
-                return ("count", elem_kind, collection_error)
-            if call[1] == "keys":
-                return ("count", "for_each", None)
-            if call[1] == "tolist":
-                elem_kind, collection_error = _collection_element_analysis(
-                    arg, local_values, variable_types, seen, fn_name="tolist",
-                )
-                return ("count", elem_kind, collection_error)
-            if call[1] in {"concat", "flatten", "values"}:
-                return ("count", None, None)
-            if call[1] == "toset":
-                elem_kind, collection_error = _collection_element_analysis(
-                    arg, local_values, variable_types, seen, fn_name="toset",
-                )
-                return (elem_kind, elem_kind, collection_error)
-            if call[1] in {"tomap", "merge", "zipmap"}:
-                return ("for_each", None, None)
-        return (None, None, None)
-    return (None, None, None)
-
-
-def import_for_each_kinds(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-) -> tuple[str | None, str | None]:
-    """Return (each.key kind, each.value kind) for an import for_each expression."""
-    each_key_kind, each_value_kind, _ = import_for_each_analysis(expression, local_values, variable_types)
-    return (each_key_kind, each_value_kind)
-
-
-def import_for_each_key_kind(
-    expression: str,
-    local_values: dict[str, str] | None = None,
-    variable_types: dict[str, str] | None = None,
-) -> str | None:
-    """Return 'count' for list/tuple/numeric-set import for_each, 'for_each' for map/string-set, 'invalid' for unusable keys, or None if unknown."""
-    return import_for_each_kinds(expression, local_values, variable_types)[0]
+def import_iteration(
+    expression: str, local_values: dict[str, str] | None = None, variable_types: dict[str, str] | None = None,
+) -> tuple[list[HclBinding] | None, str | None]:
+    """Iteration bindings of an import ``for_each`` and the collection error, if any."""
+    try:
+        value = HclEvaluator(local_values, variable_types).evaluate(expression)
+    except HclError as error:
+        return None, str(error)
+    if isinstance(value, HclFailure):
+        return None, value.message
+    hcl_type = hcl_type_of(value)
+    if hcl_type != "any" and not isinstance(hcl_type, tuple):
+        return None, f"must be a collection, not {_hcl_type_name(hcl_type)}"
+    return _hcl_bindings(value), None
 
 
 def import_index_kind(
     expression: str,
-    *,
-    each_key_kind: str | None = "for_each",
-    each_value_kind: str | None = None,
+    bindings: list[HclBinding] | None = None,
+    local_values: dict[str, str] | None = None,
+    variable_types: dict[str, str] | None = None,
 ) -> str | None:
-    """Classify indices whose type is visible without evaluating Terraform."""
-    value = compact_hcl(expression)
-    _, blank = blank_hcl(value)
-    if re.fullmatch(r'"(?:\\.|[^"\\])*"', value):
-        return "for_each"
-    if value == "each.key":
-        return each_key_kind
-    if value == "each.value":
-        return each_value_kind
-    if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
-        number = Decimal(value)
-        return "count" if number >= 0 and number == number.to_integral_value() else "invalid"
-    if value in {"", "true", "false", "null"}:
+    """Classify an instance index over every for_each iteration: 'count', 'for_each',
+    'invalid' (wrong or inconsistent type, or an evaluation error) or None (unknown)."""
+    if not expression.strip():
         return "invalid"
-    if blank.startswith(("(", "[", "{")) and hcl_delimiters(blank).get(0) == len(blank) - 1:
-        return (
-            import_index_kind(value[1:-1], each_key_kind=each_key_kind, each_value_kind=each_value_kind)
-            if blank[0] == "(" else "invalid"
-        )
-    return None
+    try:
+        tree = hcl_parse(expression.strip())
+    except HclUnsupported:
+        return None
+    except HclError:
+        return "invalid"
+    kinds = []
+    for key, item in bindings or [(HclUnknown(), HclUnknown())]:
+        try:
+            value = HclEvaluator(local_values, variable_types, {"key": key, "value": item}).evaluate_tree(tree)
+        except HclError:
+            return "invalid"
+        if isinstance(value, HclFailure):
+            return "invalid"
+        kinds.append(hcl_index_kind(value))
+    return _hcl_combined_kind(kinds)
 
 
 def terraform_import_target(
     code: str, blank: str, start: int, end: int, pairs: dict[int, int],
-    directory: Path, modules: dict[Path, TerraformModule], *,
-    each_key_kind: str | None = "for_each",
-    each_value_kind: str | None = None,
+    directory: Path, modules: dict[Path, TerraformModule], index_kind: Callable[[str], str | None],
 ) -> str | None:
     """Resolve the declaration and compare its repetition mode with the instance index."""
     cursor = start
@@ -1223,6 +1547,15 @@ def terraform_import_target(
     if blank[cursor:end].strip():
         return "import.to is not a resource address"
     address = ".".join(name for name, _ in segments)
+
+    def repetition_failure(subject: str, repetition: str | None, index: str | None) -> str | None:
+        if repetition is None:
+            return None if index is None else f"import.to singleton {subject} must omit its instance index"
+        expected = "an integer index" if repetition == "count" else "a string key"
+        if index is None or index_kind(index) not in {None, repetition}:
+            return f"import.to {repetition} {subject} requires {expected}"
+        return None
+
     while len(segments) >= 4 and segments[0][0] == "module":
         name, mod_index = segments[1]
         source, mod_keys = modules[directory].modules.get(name, (None, []))
@@ -1230,33 +1563,17 @@ def terraform_import_target(
         if child_dir not in modules:
             return f"import.to cannot resolve module.{name} in {address}"
         mod_repetition = next((key for key in mod_keys if key in {"count", "for_each"}), None)
-        if mod_repetition is None:
-            if mod_index is not None:
-                return f"import.to singleton module module.{name} in {address} must omit its instance index"
-        else:
-            expected = "an integer index" if mod_repetition == "count" else "a string key"
-            if mod_index is None or import_index_kind(
-                mod_index, each_key_kind=each_key_kind, each_value_kind=each_value_kind,
-            ) not in {None, mod_repetition}:
-                return f"import.to {mod_repetition} module module.{name} in {address} requires {expected}"
+        if failure := repetition_failure(f"module module.{name} in {address}", mod_repetition, mod_index):
+            return failure
         directory = child_dir
         segments = segments[2:]
     if len(segments) != 2 or segments[0][0] in HCL_RESERVED_ROOTS:
         return "import.to is not a resource address"
     resources = modules[directory].resources
     resource = f"{segments[0][0]}.{segments[1][0]}"
-    index = segments[1][1]
     if resource not in resources:
         return f"import.to references undeclared resource {address}"
-    repetition = resources[resource]
-    if repetition is None:
-        return f"import.to singleton resource {address} must omit its instance index" if index is not None else None
-    expected = "an integer index" if repetition == "count" else "a string key"
-    if index is None or import_index_kind(
-        index, each_key_kind=each_key_kind, each_value_kind=each_value_kind,
-    ) not in {None, repetition}:
-        return f"import.to {repetition} resource {address} requires {expected}"
-    return None
+    return repetition_failure(f"resource {address}", resources[resource], segments[1][1])
 
 
 def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str]:
@@ -1320,20 +1637,23 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                 if block_kind == "import":
                     attributes = hcl_attribute_spans(blank[start_body:end_body])
                     for_each_span = next(((lo, hi) for key, lo, hi in attributes if key == "for_each"), None)
-                    each_key_kind, each_value_kind, for_each_error = (
-                        import_for_each_analysis(
+                    bindings, for_each_error = (
+                        import_iteration(
                             code[start_body + for_each_span[0]:start_body + for_each_span[1]],
                             module.local_values,
                             module.variable_types,
                         )
-                        if for_each_span is not None else (None, None, None)
+                        if for_each_span is not None else (None, None)
                     )
+
+                    def index_kind(index: str, bindings=bindings) -> str | None:
+                        return import_index_kind(index, bindings, module.local_values, module.variable_types)
+
                     if for_each_span is not None:
                         if for_each_error:
                             failures.append(
                                 f"terraform: {where(path, expr, start_body + for_each_span[0])} import.for_each {for_each_error}"
                             )
-                            each_key_kind, each_value_kind = (None, None)
                         spans = [(start_body + lo, start_body + hi) for key, lo, hi in attributes if key in {"to", "id"}]
                         import_each_scopes.extend(spans)
                         scopes.extend((lo, hi, {"each"}) for lo, hi in spans)
@@ -1343,8 +1663,7 @@ def terraform_reference_failures(files: dict[Path, str], root: Path) -> list[str
                             target_start = start + len(expr[start:end]) - len(expr[start:end].lstrip())
                             import_targets.add(target_start)
                             error = terraform_import_target(
-                                code, blank, start, end, address_pairs, directory, modules,
-                                each_key_kind=each_key_kind, each_value_kind=each_value_kind,
+                                code, blank, start, end, address_pairs, directory, modules, index_kind,
                             )
                             if error:
                                 failures.append(f"terraform: {where(path, expr, start)} {error}")
@@ -1597,22 +1916,32 @@ def _iam_policy_statements(body: str) -> list[dict[str, str]]:
     return [stmt for stmt in statements if stmt is not None] if all(statements) else []
 
 
-def _kms_grant_is_scoped(actions: set[str], condition: dict[str, str]) -> bool:
-    if not any(fnmatchcase("kms:creategrant", action.lower()) for action in actions):
-        return True
-    bool_condition = hcl_object(condition.get("Bool", ""), arbitrary_keys=True) or {}
-    return compact_hcl(bool_condition.get("kms:GrantIsForAWSResource", "")) in {'"true"', "true"}
+def _iam_scalar(expression: str) -> str:
+    """A policy value normalised for comparison: static strings and booleans by value,
+    anything computed (templates, references) by its whitespace-free spelling."""
+    compact = compact_hcl(expression)
+    static = hcl_static_string(compact)
+    return static if static is not None else compact
 
 
-EBS_KEY_USE_ACTIONS = {
+def _iam_condition(stmt: dict[str, str]) -> dict[str, dict[str, str]] | None:
+    """Condition operators and their keys, None when absent or not a literal object."""
+    if "Condition" not in stmt:
+        return None
+    operators = hcl_object(stmt["Condition"]) or {}
+    return {operator: {key: _iam_scalar(value) for key, value in (hcl_object(entries, arbitrary_keys=True) or {}).items()}
+            for operator, entries in operators.items()}
+
+
+EBS_KEY_USE_ACTIONS = frozenset({
     "kms:Encrypt", "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey",
-}
-EBS_CSI_GRANT_ACTIONS = {"kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"}
-EBS_KEY_USE_OPERATIONS = {
+})
+EBS_CSI_GRANT_ACTIONS = frozenset({"kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"})
+EBS_KEY_USE_OPERATIONS = frozenset({
     "kms:Encrypt", "kms:Decrypt", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:DescribeKey",
     "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext",
     "kms:GenerateDataKeyPair", "kms:GenerateDataKeyPairWithoutPlaintext",
-}
+})
 KMS_ACCOUNT_DELEGATION = {
     "Sid": '"EnableRootAccountPermissions"',
     "Effect": '"Allow"',
@@ -1620,9 +1949,69 @@ KMS_ACCOUNT_DELEGATION = {
     "Action": '"kms:*"',
     "Resource": '"*"',
 }
+AUTOSCALING_SERVICE_ROLE = (
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/"
+    "autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling"
+)
+GRANT_FOR_AWS_RESOURCE = {"Bool": {"kms:GrantIsForAWSResource": "true"}}
+IAM_ALLOW_KEYS = {"Sid", "Effect", "Principal", "Action", "Resource", "Condition"}
 
 
-def _kms_deny_can_block(stmt: dict[str, str], required: set[str]) -> bool:
+@dataclass(frozen=True)
+class KmsAllowRule:
+    """One reviewed Allow statement shape. Statement actions must be a subset of ``actions``
+    and, across the policy, the matching statements must grant all of them."""
+    actions: frozenset[str]
+    resource: str
+    condition: dict[str, dict[str, str]] | None = None  # None: the statement has no Condition
+    principal: str | None = None  # None: identity policy, the statement has no Principal
+
+
+@dataclass(frozen=True)
+class KmsPolicyProfile:
+    """Exact allowlist for a key or identity policy. ``rules`` None accepts any Allow whose
+    kms:CreateGrant is scoped to AWS resources; ``delegations`` None does not special-case
+    the account delegation statement."""
+    rules: tuple[KmsAllowRule, ...] | None = None
+    protected: frozenset[str] = frozenset()
+    delegations: int | None = None
+    forbidden_principal: str | None = None
+    unconditional: bool = False
+
+
+NODE_EBS_KMS_PROFILE = KmsPolicyProfile(
+    rules=tuple(
+        KmsAllowRule(actions, '*', {"ArnEquals": {"aws:PrincipalArn": f'"{AUTOSCALING_SERVICE_ROLE}"'}, **extra}, "*")
+        for actions, extra in ((EBS_KEY_USE_ACTIONS, {}), (frozenset({"kms:CreateGrant"}), GRANT_FOR_AWS_RESOURCE))
+    ),
+    protected=EBS_KEY_USE_OPERATIONS | {"kms:CreateGrant"},
+    delegations=1,
+    # Naming the service-linked role as principal breaks key creation before the role exists.
+    forbidden_principal=AUTOSCALING_SERVICE_ROLE,
+    unconditional=True,
+)
+PV_EBS_KMS_PROFILE = KmsPolicyProfile(
+    rules=(), protected=EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS, delegations=1, unconditional=True,
+)
+EBS_CSI_IAM_KMS_PROFILE = KmsPolicyProfile(
+    rules=(
+        KmsAllowRule(EBS_KEY_USE_ACTIONS, "aws_kms_key.pv_ebs.arn"),
+        KmsAllowRule(EBS_CSI_GRANT_ACTIONS, "aws_kms_key.pv_ebs.arn", GRANT_FOR_AWS_RESOURCE),
+    ),
+    protected=EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS,
+    delegations=0,
+    unconditional=True,
+)
+IAM_GRANT_SCOPE_PROFILE = KmsPolicyProfile()
+
+
+def _kms_grant_is_scoped(actions: set[str], condition: dict[str, dict[str, str]] | None) -> bool:
+    if not any(fnmatchcase("kms:creategrant", action.lower()) for action in actions):
+        return True
+    return (condition or {}).get("Bool", {}).get("kms:GrantIsForAWSResource") == "true"
+
+
+def _kms_deny_can_block(stmt: dict[str, str], required: frozenset[str]) -> bool:
     # A conditional deny can still override an allow. Only accept denies whose
     # action scope proves they cannot affect any required operation.
     field = "NotAction" if "NotAction" in stmt else "Action"
@@ -1636,87 +2025,180 @@ def _kms_deny_can_block(stmt: dict[str, str], required: set[str]) -> bool:
     )
 
 
-def node_ebs_kms_policy_valid(kms_body: str) -> bool:
-    role = 'arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/autoscaling.amazonaws.com/AWSServiceRoleForAutoScaling'
-    if f'AWS="{role}"' in compact_hcl(kms_body):
+def kms_policy_valid(body: str, profile: KmsPolicyProfile) -> bool:
+    """Evaluate a ``jsonencode`` key or identity policy (the ``policy`` attribute of ``body``)
+    against one profile: no Deny may block a protected operation, every Allow must match a
+    reviewed rule (or, without rules, scope kms:CreateGrant), and each rule is fully granted."""
+    if profile.unconditional and {"count", "for_each"} & dict(hcl_attributes(body)).keys():
         return False
-    statements = _iam_policy_statements(kms_body)
-    key_use: set[str] = set()
-    has_create_grant = False
-    required_operations = EBS_KEY_USE_OPERATIONS | {"kms:CreateGrant"}
-    role_condition = f'{{"aws:PrincipalArn"="{role}"}}'
-    grant_condition = '{"kms:GrantIsForAWSResource"="true"}'
-    for stmt in statements:
-        effect = hcl_static_string(stmt.get("Effect", ""))
-        if effect == "Deny":
-            if _kms_deny_can_block(stmt, required_operations):
-                return False
-            continue
-        if {key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION:
-            continue
-        actions = _hcl_action_set(stmt.get("Action", ""))
-        if (effect != "Allow" or not actions or "NotAction" in stmt
-                or hcl_static_string(stmt.get("Principal", "")) != "*"
-                or hcl_static_string(stmt.get("Resource", "")) != "*"):
-            return False
-        condition = hcl_object(stmt.get("Condition", "")) or {}
-        if compact_hcl(condition.get("ArnEquals", "")) != role_condition:
-            return False
-        if set(condition) == {"ArnEquals"} and actions <= EBS_KEY_USE_ACTIONS:
-            key_use.update(actions)
-        elif (set(condition) == {"ArnEquals", "Bool"} and actions == {"kms:CreateGrant"}
-              and compact_hcl(condition["Bool"]) == grant_condition):
-            has_create_grant = True
-        else:
-            return False
-    delegations = sum({key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION
-                      for stmt in statements)
-    return delegations == 1 and key_use == EBS_KEY_USE_ACTIONS and has_create_grant
-
-
-def pv_ebs_kms_policy_valid(kms_body: str) -> bool:
-    statements = _iam_policy_statements(kms_body)
-    delegations = 0
-    for stmt in statements:
-        if {key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION:
-            delegations += 1
-        elif (hcl_static_string(stmt.get("Effect", "")) != "Deny"
-              or _kms_deny_can_block(stmt, EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS)):
-            return False
-    return delegations == 1
-
-
-def _iam_kms_grants_valid(body: str, *, required_key: str | None = None) -> bool:
     statements = _iam_policy_statements(body)
     if not statements:
         return False
-    key_use: set[str] = set()
-    grant_actions: set[str] = set()
+    granted: list[set[str]] = [set() for _ in profile.rules or ()]
+    delegations = 0
     for stmt in statements:
+        principals = compact_hcl(stmt.get("Principal", "") + stmt.get("NotPrincipal", ""))
+        if profile.forbidden_principal and profile.forbidden_principal in principals:
+            return False
         effect = hcl_static_string(stmt.get("Effect", ""))
         if effect == "Deny":
-            if required_key and _kms_deny_can_block(stmt, EBS_KEY_USE_OPERATIONS | EBS_CSI_GRANT_ACTIONS):
+            if profile.protected and _kms_deny_can_block(stmt, profile.protected):
                 return False
             continue
+        if profile.delegations is not None and {key: compact_hcl(value) for key, value in stmt.items()} == KMS_ACCOUNT_DELEGATION:
+            delegations += 1
+            continue
         actions = _hcl_action_set(stmt.get("Action", ""))
-        condition = hcl_object(stmt.get("Condition", "")) or {}
+        condition = _iam_condition(stmt)
         if effect != "Allow" or not actions or "NotAction" in stmt or not _kms_grant_is_scoped(actions, condition):
             return False
-        if required_key:
-            if compact_hcl(stmt.get("Resource", "")) != required_key:
-                return False
-            if "Condition" not in stmt:
-                if not (actions <= EBS_KEY_USE_ACTIONS):
-                    return False
-                key_use.update(actions)
-            elif (set(condition) == {"Bool"} and (hcl_object(condition["Bool"], arbitrary_keys=True) or {}).keys()
-                  == {"kms:GrantIsForAWSResource"} and _kms_grant_is_scoped({"kms:CreateGrant"}, condition)):
-                if not (actions <= EBS_CSI_GRANT_ACTIONS):
-                    return False
-                grant_actions.update(actions)
-            else:
-                return False
-    return required_key is None or (key_use == EBS_KEY_USE_ACTIONS and grant_actions == EBS_CSI_GRANT_ACTIONS)
+        if profile.rules is None:
+            continue
+        principal = _iam_scalar(stmt["Principal"]) if "Principal" in stmt else None
+        match = next((index for index, rule in enumerate(profile.rules)
+                      if set(stmt) <= IAM_ALLOW_KEYS and actions <= rule.actions and principal == rule.principal
+                      and _iam_scalar(stmt.get("Resource", "")) == rule.resource and condition == rule.condition), None)
+        if match is None:
+            return False
+        granted[match] |= actions
+    return ((profile.delegations is None or delegations == profile.delegations)
+            and all(actions == rule.actions for rule, actions in zip(profile.rules or (), granted)))
+
+
+@dataclass(frozen=True)
+class PinnedRole:
+    description: str
+    attachments: tuple[tuple[str, str], ...]  # (reviewed attachment resource, managed policy path)
+
+    @property
+    def arns(self) -> set[str]:
+        return {f"arn:aws:iam::aws:policy/{policy}" for _, policy in self.attachments}
+
+    @property
+    def allowed(self) -> str:
+        return ", ".join(policy.rsplit("/", 1)[-1] for _, policy in self.attachments)
+
+
+PINNED_IAM_ROLES = {
+    "ebs_csi": PinnedRole("EBS CSI role", (("ebs_csi", "service-role/AmazonEBSCSIDriverPolicy"),)),
+    "cluster": PinnedRole("EKS cluster role", (("cluster_policy", "AmazonEKSClusterPolicy"),
+                                               ("pod_resource_controller", "AmazonEKSVPCResourceController"))),
+    "nodes": PinnedRole("EKS node role", (("node_worker", "AmazonEKSWorkerNodePolicy"), ("node_cni", "AmazonEKS_CNI_Policy"),
+                                          ("node_ecr_readonly", "AmazonEC2ContainerRegistryReadOnly"))),
+}
+# Managed-policy attachment resource types and the attribute naming their target role(s).
+IAM_ATTACHMENT_ROLE_FIELDS = {
+    "aws_iam_role_policy_attachment": "role",
+    "aws_iam_policy_attachment": "roles",
+    "aws_iam_role_policy_attachments_exclusive": "role_name",
+}
+
+
+@dataclass(frozen=True)
+class IamAttachment:
+    """One managed-policy binding, normalised across the attachment resource types."""
+    location: str  # "<file> <resource name>"
+    roles: frozenset[str]  # pinned roles it targets
+    arns: frozenset[str] | None  # attached ARNs; None when not statically known
+    exclusive: bool
+    unconditional: bool
+
+
+def iam_role_failures(files: dict[Path, str], root: Path) -> list[str]:
+    """Collect every IAM role binding (managed policy attachments, exclusive attachment sets,
+    role-level managed_policy_arns, inline and standalone policies) across all modules and
+    verify the pinned roles against their reviewed allowlist and KMS grant profiles."""
+    kubernetes_dir = root / "modules/kubernetes"
+    kubernetes = TerraformModule(kubernetes_dir, {
+        path: source for path, source in files.items() if path.parent == kubernetes_dir and path.suffix == ".tf"
+    })
+    reviewed = hcl_blocks(*blank_hcl(files.get(kubernetes_dir / "main.tf", "")))
+    reviewed_csi_kms = named_block(reviewed, "resource", "aws_iam_role_policy", "ebs_csi_kms")
+    role_names = {role: dict(hcl_attributes(named_block(reviewed, "resource", "aws_iam_role", role))).get("name")
+                  for role in PINNED_IAM_ROLES}
+    failures = []
+
+    def target_roles(expression: str, locals_: dict[str, str]) -> set[str]:
+        """Pinned roles an expression can name, by name expression or role reference, through locals."""
+        targets = set()
+        pending, visited = [expression], set()
+        while pending:
+            value = pending.pop()
+            if value in visited:
+                continue
+            visited.add(value)
+            compact = compact_hcl(value)
+            _, _, references = scan_hcl(value)
+            targets.update(role for role, name in role_names.items() if (name and name in compact) or re.search(
+                rf"\baws_iam_role\s*\.\s*{role}\s*\.\s*(?:name|id)\b", references,
+            ))
+            pending.extend(locals_[name] for name in re.findall(rf"\blocal\s*\.\s*({HCL_IDENT})", references)
+                           if name in locals_)
+        return targets
+
+    def static_arns(expression: str, evaluator: HclEvaluator, *, many: bool) -> frozenset[str] | None:
+        try:
+            value = evaluator.evaluate(expression)
+        except HclError:
+            return None
+        if isinstance(value, str) and not many:
+            return frozenset({value})
+        if isinstance(value, HclSeq) and many and all(isinstance(item, str) for item in value.items):
+            return frozenset(value.items)
+        return None
+
+    attachments: list[IamAttachment] = []
+    for path, source in sorted(files.items()):
+        if path.suffix != ".tf":
+            continue
+        in_module = path.parent == kubernetes_dir
+        evaluator = HclEvaluator(kubernetes.local_values, kubernetes.variable_types) if in_module else HclEvaluator()
+        for kind, labels, body in hcl_blocks(*blank_hcl(source)):
+            if kind != "resource" or len(labels) != 2:
+                continue
+            resource_type, name = labels
+            attributes = dict(hcl_attributes(body))
+            location = f"{path.name} {name}"
+            if resource_type in IAM_ATTACHMENT_ROLE_FIELDS:
+                exclusive = resource_type == "aws_iam_role_policy_attachments_exclusive"
+                attachments.append(IamAttachment(
+                    location,
+                    frozenset(target_roles(attributes.get(IAM_ATTACHMENT_ROLE_FIELDS[resource_type], ""),
+                                           kubernetes.local_values if in_module else {})),
+                    static_arns(attributes.get("policy_arns" if exclusive else "policy_arn", ""), evaluator, many=exclusive),
+                    exclusive,
+                    not {"count", "for_each"} & attributes.keys(),
+                ))
+            elif resource_type == "aws_iam_role":
+                if "managed_policy_arns" in attributes:
+                    failures.append(f"terraform: {location} must omit exclusive managed_policy_arns "
+                                    "(including []) and declare reviewed managed policy attachments separately")
+                for block, _, inline in hcl_blocks(*blank_hcl(body)):
+                    if block == "inline_policy" and not kms_policy_valid(inline, IAM_GRANT_SCOPE_PROFILE):
+                        failures.append(f"terraform: {location} inline policy must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+            elif (resource_type in {"aws_iam_role_policy", "aws_iam_policy"} and body != reviewed_csi_kms
+                  and not kms_policy_valid(body, IAM_GRANT_SCOPE_PROFILE)):
+                failures.append(f"terraform: {location} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+
+    if (dict(hcl_attributes(reviewed_csi_kms)).get("role") != "aws_iam_role.ebs_csi.id"
+            or not kms_policy_valid(reviewed_csi_kms, EBS_CSI_IAM_KMS_PROFILE)):
+        failures.append("terraform: EBS CSI role must unconditionally allow only the exact reviewed key use and grant "
+                        "actions on the PV key, with kms:GrantIsForAWSResource=true for grant actions")
+    for role, pinned in PINNED_IAM_ROLES.items():
+        for name, policy in pinned.attachments:
+            if dict(hcl_attributes(named_block(reviewed, "resource", "aws_iam_role_policy_attachment", name))) != {
+                "role": f"aws_iam_role.{role}.name", "policy_arn": f'"arn:aws:iam::aws:policy/{policy}"',
+            }:
+                failures.append(f"terraform: {pinned.description} must unconditionally attach {policy.rsplit('/', 1)[-1]}")
+    for attachment in attachments:
+        for role in sorted(attachment.roles):
+            pinned = PINNED_IAM_ROLES[role]
+            if not attachment.exclusive and not (attachment.arns and attachment.arns <= pinned.arns):
+                failures.append(f"terraform: {attachment.location} may attach only {pinned.allowed} to the {pinned.description}")
+            elif attachment.exclusive and not (attachment.arns and attachment.arns == pinned.arns and attachment.unconditional):
+                failures.append(f"terraform: {attachment.location} exclusive policy_arns must unconditionally match only "
+                                f"{pinned.allowed} for the {pinned.description}")
+    return failures
 
 
 def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
@@ -1804,137 +2286,19 @@ def infrastructure_failures(files: dict[Path, str], root: Path) -> list[str]:
     network_locals = [attr for kind, _, body in network if kind == "locals" for attr in hcl_attributes(body)]
     require(interface_endpoint_policy_is_scoped(network_locals, interface),
             "terraform: interface endpoints must apply the exact scoped service permissions")
-    kms_body = named_block(kubernetes, "resource", "aws_kms_key", "node_ebs")
-    require(node_ebs_kms_policy_valid(kms_body),
+    require(kms_policy_valid(named_block(kubernetes, "resource", "aws_kms_key", "node_ebs"), NODE_EBS_KMS_PROFILE),
             "terraform: node EBS KMS policy must preserve the reviewed account delegation and grant the Auto Scaling role key use and kms:CreateGrant (with kms:GrantIsForAWSResource=true) via ArnEquals")
-    require(pv_ebs_kms_policy_valid(named_block(kubernetes, "resource", "aws_kms_key", "pv_ebs")),
+    require(kms_policy_valid(named_block(kubernetes, "resource", "aws_kms_key", "pv_ebs"), PV_EBS_KMS_PROFILE),
             "terraform: EBS CSI PV KMS key must delegate to the account without denying required key use or grant actions")
-    csi_kms = named_block(kubernetes, "resource", "aws_iam_role_policy", "ebs_csi_kms")
-    csi_kms_attrs = dict(hcl_attributes(csi_kms))
-    require(csi_kms_attrs.get("role") == "aws_iam_role.ebs_csi.id"
-            and not {"count", "for_each"} & csi_kms_attrs.keys()
-            and _iam_kms_grants_valid(csi_kms, required_key="aws_kms_key.pv_ebs.arn"),
-            "terraform: EBS CSI role must unconditionally allow only the exact reviewed key use and grant actions on the PV key, with kms:GrantIsForAWSResource=true for grant actions")
-    managed_policies = {
-        "ebs_csi": ("EBS CSI role", {"ebs_csi": "service-role/AmazonEBSCSIDriverPolicy"}),
-        "cluster": ("EKS cluster role", {"cluster_policy": "AmazonEKSClusterPolicy",
-                                         "pod_resource_controller": "AmazonEKSVPCResourceController"}),
-        "nodes": ("EKS node role", {"node_worker": "AmazonEKSWorkerNodePolicy", "node_cni": "AmazonEKS_CNI_Policy",
-                                    "node_ecr_readonly": "AmazonEC2ContainerRegistryReadOnly"}),
-    }
-    pinned_arns = {}
-    role_names = {}
-    for role, (description, attachments) in managed_policies.items():
-        role_names[role] = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role", role))).get("name")
-        pinned_arns[role] = set()
-        for name, policy in attachments.items():
-            arn = f'"arn:aws:iam::aws:policy/{policy}"'
-            pinned_arns[role].add(arn)
-            attributes = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role_policy_attachment", name)))
-            require(attributes.get("role") == f"aws_iam_role.{role}.name" and attributes.get("policy_arn") == arn
-                    and not {"count", "for_each"} & attributes.keys(),
-                    f"terraform: {description} must unconditionally attach {policy.rsplit('/', 1)[-1]}")
     require(nodes.get("node_role_arn") == "aws_iam_role.nodes.arn", "terraform: EKS must use the pinned node role")
-    kubernetes_dir = root / "modules/kubernetes"
-    kubernetes_module = TerraformModule(kubernetes_dir, {
-        path: source for path, source in files.items() if path.parent == kubernetes_dir and path.suffix == ".tf"
-    })
-
-    def attachment_roles(expression: str, locals_: dict[str, str]) -> set[str]:
-        targets = set()
-        pending = [expression]
-        visited = set()
-        while pending:
-            value = pending.pop()
-            if value in visited:
-                continue
-            visited.add(value)
-            compact = compact_hcl(value)
-            _, _, references = scan_hcl(value)
-            targets.update(role for role, name in role_names.items() if (name and name in compact) or re.search(
-                rf"\baws_iam_role\s*\.\s*{role}\s*\.\s*(?:name|id)\b", references,
-            ))
-            pending.extend(locals_[name] for name in re.findall(rf"\blocal\s*\.\s*({HCL_IDENT})", references)
-                           if name in locals_)
-        return targets
-
-    def resolve_static_arn_set(expression: str, locals_: dict[str, str], seen: set[str] | None = None) -> set[str] | None:
-        expr = expression.strip()
-        seen = set(seen or ())
-        while locals_ and (ref := re.fullmatch(rf"local\s*\.\s*({HCL_IDENT})", expr)):
-            if ref[1] in seen or ref[1] not in locals_:
-                return None
-            seen.add(ref[1])
-            expr = locals_[ref[1]].strip()
-        if as_set := re.fullmatch(r"toset\s*\((.*)\)", expr, re.DOTALL):
-            expr = as_set[1].strip()
-        items = hcl_tuple(expr)
-        if items is None:
-            return None
-        arns: set[str] = set()
-        for item in items:
-            resolved = hcl_static_string(item)
-            if resolved is None:
-                return None
-            arns.add(f'"{resolved}"')
-        return arns
-
-    for path, source in files.items():
-        if path.suffix != ".tf":
-            continue
-        for kind, labels, body in hcl_blocks(*blank_hcl(source)):
-            if kind != "resource" or len(labels) != 2:
-                continue
-            resource_type, resource_name = labels
-            if resource_type in {
-                "aws_iam_role_policy_attachment",
-                "aws_iam_policy_attachment",
-                "aws_iam_role_policy_attachments_exclusive",
-            }:
-                attributes = dict(hcl_attributes(body))
-                role_field = (
-                    "roles" if resource_type == "aws_iam_policy_attachment"
-                    else "role_name" if resource_type == "aws_iam_role_policy_attachments_exclusive"
-                    else "role"
-                )
-                locals_ = kubernetes_module.local_values if path.parent == kubernetes_dir else {}
-                for role in sorted(attachment_roles(attributes.get(role_field, ""), locals_)):
-                    description, attachments = managed_policies[role]
-                    allowed = ", ".join(policy.rsplit("/", 1)[-1] for policy in attachments.values())
-                    if resource_type == "aws_iam_role_policy_attachments_exclusive":
-                        exclusive_arns = resolve_static_arn_set(attributes.get("policy_arns", ""), locals_)
-                        require(
-                            exclusive_arns is not None
-                            and bool(exclusive_arns)
-                            and exclusive_arns == pinned_arns[role]
-                            and not {"count", "for_each"} & attributes.keys(),
-                            f"terraform: {path.name} {resource_name} exclusive policy_arns must unconditionally match only {allowed} for the {description}",
-                        )
-                    else:
-                        require(attributes.get("policy_arn") in pinned_arns[role],
-                                f"terraform: {path.name} {resource_name} may attach only {allowed} to the {description}")
-            if resource_type in {"aws_iam_role_policy", "aws_iam_policy"} and body != csi_kms:
-                require(_iam_kms_grants_valid(body),
-                        f"terraform: {path.name} {resource_name} must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
-            if resource_type == "aws_iam_role":
-                require("managed_policy_arns" not in dict(hcl_attributes(body)),
-                        f"terraform: {path.name} {resource_name} must omit exclusive managed_policy_arns "
-                        "(including []) and declare reviewed managed policy attachments separately")
-                for block, _, inline in hcl_blocks(*blank_hcl(body)):
-                    if block == "inline_policy":
-                        require(_iam_kms_grants_valid(inline),
-                                f"terraform: {path.name} {resource_name} inline policy must scope kms:CreateGrant with kms:GrantIsForAWSResource=true")
+    failures.extend(iam_role_failures(files, root))
     config = hcl_blocks(*blank_hcl(named_block(blocks("versions.tf"), "terraform")))
     require(any(kind == "backend" and labels == ["s3"] and not body.strip() for kind, labels, body in config),
             "terraform: require a partial S3 backend")
 
     _, addon_env = addon_configuration(kubernetes)
-    pod_rc = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_iam_role_policy_attachment", "pod_resource_controller")))
     eks_cluster_attrs = dict(hcl_attributes(named_block(kubernetes, "resource", "aws_eks_cluster", "this")))
     require(addon_env.get("ENABLE_POD_ENI") == '"true"' and addon_env.get("POD_SECURITY_GROUP_ENFORCING_MODE") == '"standard"'
-            and pod_rc.get("policy_arn") == '"arn:aws:iam::aws:policy/AmazonEKSVPCResourceController"'
-            and pod_rc.get("role") == "aws_iam_role.cluster.name"
-            and not {"count", "for_each"} & pod_rc.keys()
             and eks_cluster_attrs.get("role_arn") == "aws_iam_role.cluster.arn",
             "terraform: VPC CNI must attach witness pod security groups while enforcing NetworkPolicies (AmazonEKSVPCResourceController must be attached to the EKS cluster role)")
     transport = dict(hcl_attributes(named_block(
@@ -2155,10 +2519,14 @@ def cross_module_witness_rule_failures(files: dict[Path, str], root: Path) -> li
                 return None
             cur_scope, cur_expr = binding
 
-    def visit(directory: Path, scope: ModuleScope, parents: frozenset[Path]) -> None:
+    # Parents are processed before their calls; children are pushed in reverse to keep source order.
+    pending_calls: list[tuple[Path, ModuleScope, frozenset[Path]]] = [(root, (), frozenset())]
+    while pending_calls:
+        directory, scope, parents = pending_calls.pop()
         if directory in parents or directory not in modules:
-            return
+            continue
         instances[scope] = directory
+        calls: list[tuple[Path, ModuleScope, frozenset[Path]]] = []
         for kind, labels, body in modules[directory]:
             attributes = dict(hcl_attributes(body))
             if kind == "locals":
@@ -2206,55 +2574,66 @@ def cross_module_witness_rule_failures(files: dict[Path, str], root: Path) -> li
                         expressions[child_scope, f"var.{argument}"] = (
                             module_each_argument(value, key, item, scope, item_scope) if key is not None else (scope, value)
                         )
-                visit((directory / source).resolve(), child_scope, parents | {directory})
-
-    visit(root, (), frozenset())
+                calls.append(((directory / source).resolve(), child_scope, parents | {directory}))
+        pending_calls.extend(reversed(calls))
 
     def identity(
         scope: ModuleScope, value: str, *,
-        seen: frozenset[tuple[ModuleScope, str, int | str | None]] = frozenset(), projection: int | str | None = None,
+        seen: frozenset[tuple[ModuleScope, str, int | str | None]] = frozenset(), depth: int = 0,
     ) -> bool | None:
-        """True for witness, False for a known different group, None if unproven."""
-        key = (scope, compact_hcl(value), projection)
-        if key in seen:
-            return None
-        seen = seen | {key}
-        if isinstance(projection, int) and (elements := hcl_tuple(value)) is not None:
-            return identity(scope, elements[projection], seen=seen) if projection < len(elements) else None
-        if isinstance(projection, str) and (entries := hcl_object(value, arbitrary_keys=True)) is not None:
-            return identity(scope, entries[projection], seen=seen) if projection in entries else None
-
-        value = key[1]
-        if projection is None and (scope, value) in groups:
-            return groups[scope, value]
-        if projection is None and (constraints := lookups.get((scope, value))) is not None:
-            resolved = set()
-            for alternatives in constraints:
-                identities = {identity(scope, group, seen=seen) for group in alternatives}
-                if len(identities) == 1:
-                    resolved.update(identities - {None})
-            return resolved.pop() if len(resolved) == 1 else None
-        if value.startswith("module."):
-            _, blank = blank_hcl(value)
-            child = hcl_address_segment(value, blank, len("module."), len(blank), hcl_delimiters(blank), allow_index=True)
-            output = re.fullmatch(rf"\.({HCL_IDENT})", value[child[1]:]) if child else None
-            if not child or not output:
+        """True for witness, False for a known different group, None if unproven. Reference
+        chains are followed iteratively; only lookup alternatives nest, bounded by HCL_MAX_DEPTH."""
+        projection: int | str | None = None
+        while True:
+            key = (scope, compact_hcl(value), projection)
+            if key in seen or len(seen) > HCL_MAX_STEPS:
                 return None
-            name, _, index = child
-            instance = hcl_static_string(index) if index is not None else None
-            if (index is not None and instance is None) or instance not in module_keys.get((scope, name), ()):
+            seen = seen | {key}
+            if isinstance(projection, int) and (elements := hcl_tuple(value)) is not None:
+                if projection >= len(elements):
+                    return None
+                value, projection = elements[projection], None
+                continue
+            if isinstance(projection, str) and (entries := hcl_object(value, arbitrary_keys=True)) is not None:
+                if projection not in entries:
+                    return None
+                value, projection = entries[projection], None
+                continue
+            value = key[1]
+            if projection is None and (scope, value) in groups:
+                return groups[scope, value]
+            if projection is None and (constraints := lookups.get((scope, value))) is not None:
+                if depth >= HCL_MAX_DEPTH:
+                    return None
+                resolved = set()
+                for alternatives in constraints:
+                    identities = {identity(scope, group, seen=seen, depth=depth + 1) for group in alternatives}
+                    if len(identities) == 1:
+                        resolved.update(identities - {None})
+                return resolved.pop() if len(resolved) == 1 else None
+            if value.startswith("module."):
+                _, blank = blank_hcl(value)
+                child = hcl_address_segment(value, blank, len("module."), len(blank), hcl_delimiters(blank), allow_index=True)
+                output = re.fullmatch(rf"\.({HCL_IDENT})", value[child[1]:]) if child else None
+                if not child or not output:
+                    return None
+                name, _, index = child
+                instance = hcl_static_string(index) if index is not None else None
+                if (index is not None and instance is None) or instance not in module_keys.get((scope, name), ()):
+                    return None
+                scope = (*scope, (name, instance))
+                value = f"output.{output[1]}"
+            elif indexed := re.fullmatch(rf'((?:var|local)\.{HCL_IDENT})\[([0-9]+|"(?:\\.|[^"\\])*")\]', value):
+                if projection is not None:
+                    return None
+                value = indexed[1]
+                projection = int(indexed[2]) if indexed[2].isdecimal() else hcl_static_string(indexed[2])
+                if projection is None:
+                    return None
+            binding = expressions.get((scope, value))
+            if binding is None:
                 return None
-            scope = (*scope, (name, instance))
-            value = f"output.{output[1]}"
-        elif indexed := re.fullmatch(rf'((?:var|local)\.{HCL_IDENT})\[([0-9]+|"(?:\\.|[^"\\])*")\]', value):
-            if projection is not None:
-                return None
-            value = indexed[1]
-            projection = int(indexed[2]) if indexed[2].isdecimal() else hcl_static_string(indexed[2])
-            if projection is None:
-                return None
-        binding = expressions.get((scope, value))
-        return identity(*binding, seen=seen, projection=projection) if binding else None
+            scope, value = binding
 
     failures = []
     ingress_rules = [body for kind, labels, body in modules.get(network, [])
@@ -3053,84 +3432,109 @@ def load_yaml_documents(path: Path) -> list[Any]:
         return [doc for doc in yaml.load_all(handle, Loader=UniqueKeyLoader) if doc is not None]  # noqa: S506
 
 
-def _rule_ports(rule: dict) -> tuple[set[tuple[str, int]], list[str]]:
-    expanded: set[tuple[str, int]] = set()
-    errors: list[str] = []
+NETWORK_POLICY_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
+
+
+def _native_port(value: Any) -> bool:
+    # Numeric ports must be native YAML integers, never quoted strings, booleans or other scalars.
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
+
+
+@dataclass(frozen=True)
+class PortEntry:
+    """One port entry of a rule as Kubernetes would match it."""
+    protocol: str
+    start: int
+    end: int
+    strict: bool  # an explicit native-integer port (or resolved named port) the verifier accepts
+
+
+@dataclass(frozen=True)
+class RulePorts:
+    """The ``ports`` of one NetworkPolicy rule, normalised once for every check.
+
+    ``all_ports`` follows the API: omitted ``ports`` or ``ports: []`` match every port.
+    ``entries`` is what Kubernetes would match; ``errors`` lists everything the verifier rejects
+    (non-list ports, scalar entries, non-canonical protocols, quoted, boolean, out-of-range or
+    portless entries, invalid endPort ranges and unresolved named ports)."""
+    all_ports: bool
+    malformed: bool
+    entries: tuple[PortEntry, ...]
+    errors: tuple[str, ...]
+
+    def numbers(self) -> set[tuple[str, int]]:
+        """Expanded explicit (protocol, port) pairs; portless and rejected entries are excluded."""
+        return {(entry.protocol, number) for entry in self.entries if entry.strict
+                for number in range(entry.start, entry.end + 1)}
+
+    def permits(self, protocol: str, port: int) -> bool:
+        if self.all_ports:
+            return True
+        return not self.malformed and any(
+            entry.protocol == protocol and entry.start <= port <= entry.end for entry in self.entries
+        )
+
+
+def rule_ports(rule: dict, named_ports: Mapping[str, int] | None = None) -> RulePorts:
+    """Normalise a rule's ``ports``; ``named_ports`` resolves lower-case container port names."""
     ports = rule.get("ports")
-    if ports is not None and not isinstance(ports, list):
-        return expanded, [f"has malformed ports {ports!r}"]
-    for entry in ports or []:
+    if ports is None or ports == []:
+        return RulePorts(True, False, (), ())
+    if not isinstance(ports, list):
+        return RulePorts(False, True, (), (f"has malformed ports {ports!r}",))
+    named = named_ports or {}
+    entries: list[PortEntry] = []
+    errors: list[str] = []
+    for entry in ports:
         if not isinstance(entry, dict):
             errors.append(f"has malformed port entry {entry!r}")
             continue
-        protocol = str(entry.get("protocol", "TCP"))
-        raw_port = entry.get("port")
-        if not (isinstance(raw_port, int) and not isinstance(raw_port, bool) and 1 <= raw_port <= 65535):
-            errors.append(f"has invalid port {raw_port!r}")
+        protocol = "TCP" if entry.get("protocol") is None else entry["protocol"]
+        if not isinstance(protocol, str) or protocol not in NETWORK_POLICY_PROTOCOLS:
+            errors.append(f"has invalid protocol {protocol!r}")
             continue
-        raw_end = entry.get("endPort")
-        if raw_end is None:
-            end_port = raw_port
+        port, end = entry.get("port"), entry.get("endPort")
+        if port is None or port == "":
+            # A portless entry admits every port of the protocol; the verifier demands explicit ports.
+            entries.append(PortEntry(protocol, 1, 65535, False))
+            errors.append(f"has invalid port {port!r}")
+        elif isinstance(port, str) and port.lower() in named:
+            resolved = named[port.lower()]
+            entries.append(PortEntry(protocol, resolved, resolved, end is None))
+            if end is not None:
+                errors.append(f"has invalid endPort {end!r} for named port {port!r}")
+        elif not _native_port(port):
+            errors.append(f"has invalid port {port!r}")
+        elif end is None:
+            entries.append(PortEntry(protocol, port, port, True))
+        elif _native_port(end) and port <= end:
+            entries.append(PortEntry(protocol, port, end, True))
         else:
-            if not (isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_port <= raw_end <= 65535):
-                errors.append(f"has invalid endPort {raw_end!r} for port {raw_port}")
-                continue
-            end_port = raw_end
-        for number in range(raw_port, end_port + 1):
-            expanded.add((protocol, number))
-    return expanded, errors
+            errors.append(f"has invalid endPort {end!r} for port {port}")
+    return RulePorts(False, any(not isinstance(entry, dict) for entry in ports), tuple(entries), tuple(errors))
+
+
+def _rule_ports(rule: dict) -> tuple[set[tuple[str, int]], list[str]]:
+    normalized = rule_ports(rule)
+    return normalized.numbers(), list(normalized.errors)
 
 
 def _ports(rule: dict) -> set[tuple[str, int]]:
-    return _rule_ports(rule)[0]
+    return rule_ports(rule).numbers()
 
 
 def permits_tcp_port(rule: dict, port: int, *, named_ports: frozenset[str] = frozenset()) -> bool:
-    ports = rule.get("ports")
-    # Per Kubernetes NetworkPolicy API, omitting `ports` or setting `ports: []` matches all ports.
-    if ports is None or ports == []:
-        return True
-    if not isinstance(ports, list):
-        return False
-    # Reject non-dict scalar entries in `ports` even alongside valid dict entries.
-    if any(not isinstance(item, dict) for item in ports):
-        return False
-    for item in ports:
-        proto = item.get("protocol")
-        if proto is not None and str(proto).upper() != "TCP":
-            continue
-        raw_port = item.get("port")
-        if raw_port is None or raw_port == "":
-            return True
-        if isinstance(raw_port, bool):
-            continue
-        if isinstance(raw_port, int):
-            if not (1 <= raw_port <= 65535):
-                continue
-            start = raw_port
-        elif isinstance(raw_port, str):
-            # In Kubernetes NetworkPolicy, numeric ports must be native YAML integers, never quoted strings.
-            if raw_port.lower() in named_ports:
-                return True
-            continue
-        else:
-            continue
-        raw_end = item.get("endPort")
-        if raw_end is None:
-            end = start
-        elif isinstance(raw_end, bool):
-            continue
-        elif isinstance(raw_end, int):
-            if not (1 <= raw_end <= 65535):
-                continue
-            end = raw_end
-        else:
-            continue
-        if end < start:
-            continue
-        if start <= port <= end:
-            return True
-    return False
+    """Whether Kubernetes would admit TCP ``port`` through ``rule`` (``named_ports`` name that port)."""
+    return rule_ports(rule, {name.lower(): port for name in named_ports}).permits("TCP", port)
+
+
+def policy_types(spec: dict) -> set[str]:
+    """Effective policyTypes per the NetworkPolicy API: omitted or empty policyTypes means Ingress,
+    plus Egress when the policy has a non-empty egress section."""
+    declared = spec.get("policyTypes")
+    if declared:
+        return {item for item in declared if isinstance(item, str)} if isinstance(declared, list) else set()
+    return {"Ingress", "Egress"} if spec.get("egress") else {"Ingress"}
 
 
 def permits_external_https(rule: dict) -> bool:
@@ -3561,7 +3965,7 @@ def platform_policy_failures(
         required_dns_in_ports = {
             port
             for doc in coredns_covering
-            if "Ingress" in (doc["spec"].get("policyTypes") or [])
+            if "Ingress" in policy_types(doc["spec"])
             for rule in doc["spec"].get("ingress") or []
             if any(_is_all_pods_all_namespaces_peer(peer) for peer in _peers(rule, "from"))
             for port in _ports(rule)
@@ -3569,7 +3973,7 @@ def platform_policy_failures(
         all_dns_in_ports = {
             port
             for doc in coredns_overlapping
-            if "Ingress" in (doc["spec"].get("policyTypes") or [])
+            if "Ingress" in policy_types(doc["spec"])
             for rule in doc["spec"].get("ingress") or []
             if any(_is_all_pods_all_namespaces_peer(peer) for peer in _peers(rule, "from"))
             for port in _ports(rule)
@@ -3591,7 +3995,7 @@ def platform_policy_failures(
                 required_dns_out_ports = {
                     port
                     for doc in coredns_covering
-                    if "Egress" in (doc["spec"].get("policyTypes") or [])
+                    if "Egress" in policy_types(doc["spec"])
                     for rule in doc["spec"].get("egress") or []
                     if _rule_covers_cidr(rule, "to", target)
                     for port in _ports(rule)
@@ -3599,7 +4003,7 @@ def platform_policy_failures(
                 all_dns_out_ports = {
                     port
                     for doc in coredns_overlapping
-                    if "Egress" in (doc["spec"].get("policyTypes") or [])
+                    if "Egress" in policy_types(doc["spec"])
                     for rule in doc["spec"].get("egress") or []
                     if _rule_covers_cidr(rule, "to", target)
                     for port in _ports(rule)
@@ -3633,13 +4037,13 @@ def platform_policy_failures(
         app_covering = [
             doc for (ns, _), doc in policies.items()
             if ns == "kube-system"
-            and "Egress" in (doc["spec"].get("policyTypes") or [])
+            and "Egress" in policy_types(doc["spec"])
             and selector_subsumes_labels(doc["spec"].get("podSelector"), driver_labels)
         ]
         app_overlapping = [
             doc for (ns, _), doc in policies.items()
             if ns == "kube-system"
-            and "Egress" in (doc["spec"].get("policyTypes") or [])
+            and "Egress" in policy_types(doc["spec"])
             and pod_selectors_overlap(driver_selector, doc["spec"].get("podSelector"))
         ]
         ebs_dns_required_ports = {
@@ -3739,7 +4143,7 @@ def platform_policy_failures(
         all_workload_ports = set()
         for (ns, _), doc in policies.items():
             spec = doc["spec"]
-            if (ns != source_namespace or not labels or "Egress" not in (spec.get("policyTypes") or [])
+            if (ns != source_namespace or not labels or "Egress" not in policy_types(spec)
                     or not pod_selectors_overlap(spec.get("podSelector"), {"matchLabels": labels})):
                 continue
             for rule in spec.get("egress") or []:
@@ -3756,7 +4160,7 @@ def platform_policy_failures(
             )
     for key, labels in PLATFORM_API_POLICIES.items():
         spec = policies.get(key, {}).get("spec") or {}
-        if spec.get("podSelector") != {"matchLabels": labels} or "Egress" not in spec.get("policyTypes", []):
+        if spec.get("podSelector") != {"matchLabels": labels} or "Egress" not in policy_types(spec):
             failures.append(f"platform policies: {key} has no Kubernetes API policy for {labels}")
         # Full peer equality rules out a permissive extra selector and an ipBlock except clause.
         api_rules = [rule for rule in spec.get("egress") or [] if _rule_ports(rule) == ({("TCP", 443)}, [])]
@@ -3780,7 +4184,7 @@ def platform_policy_failures(
         if labels is None:
             return
         selector = {"matchLabels": labels}
-        if spec.get("podSelector") != selector or direction.capitalize() not in (spec.get("policyTypes") or []):
+        if spec.get("podSelector") != selector or direction.capitalize() not in policy_types(spec):
             failures.append(f"platform policies: {key} {direction} TCP {port} must select {labels}")
         for policy_key, doc in policies.items():
             other = doc["spec"]
@@ -3837,7 +4241,7 @@ def platform_policy_failures(
         matching_egress_policies = [
             doc for (ns, _), doc in policies.items()
             if ns == key[0]
-            and "Egress" in (doc["spec"].get("policyTypes") or [])
+            and "Egress" in policy_types(doc["spec"])
             and selector_matches_labels(doc["spec"].get("podSelector"), labels)
         ]
         dns_egress_ports = {
@@ -4642,17 +5046,6 @@ def _valid_secret_subpath(sub_path: Any) -> bool:
     )
 
 
-def _effective_policy_types(spec: dict) -> set[str]:
-    """Per Kubernetes NetworkPolicy API, omitted/empty policyTypes defaults to Ingress plus Egress when egress is nonempty."""
-    declared = spec.get("policyTypes")
-    if declared:
-        return set(declared)
-    types = {"Ingress"}
-    if spec.get("egress"):
-        types.add("Egress")
-    return types
-
-
 def _configured_ingress_paths(exposure: dict) -> list[str]:
     paths = exposure.get("paths")
     if paths is not None:
@@ -5291,47 +5684,34 @@ def _ingress_peer_strictly_scoped(
     return True
 
 
+def _container_named_ports(container: dict) -> dict[str, int]:
+    return {
+        entry["name"].lower(): entry["containerPort"]
+        for entry in container.get("ports") or []
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]
+        and _native_port(entry.get("containerPort"))
+    }
+
+
 def _resolved_ingress_rule_ports(rule: dict, container: dict) -> tuple[set[tuple[str, int]], list[str]]:
     ports = rule.get("ports")
     if not isinstance(ports, list) or not ports:
         return set(), ["omits explicit ports"]
-    named_map = {
-        str(entry["name"]).lower(): entry["containerPort"]
-        for entry in (container.get("ports") or [])
-        if isinstance(entry, dict) and entry.get("name")
-        and isinstance(entry.get("containerPort"), int) and not isinstance(entry.get("containerPort"), bool)
-    }
-    expanded: set[tuple[str, int]] = set()
-    errors: list[str] = []
-    for entry in ports:
-        if not isinstance(entry, dict):
-            errors.append(f"has malformed port entry {entry!r}")
-            continue
-        protocol = str(entry.get("protocol", "TCP")).upper()
-        raw_port = entry.get("port")
-        if isinstance(raw_port, str) and raw_port.lower() in named_map and entry.get("endPort") is None:
-            expanded.add((protocol, named_map[raw_port.lower()]))
-            continue
-        if not (isinstance(raw_port, int) and not isinstance(raw_port, bool) and 1 <= raw_port <= 65535):
-            errors.append(f"has invalid port {raw_port!r}")
-            continue
-        raw_end = entry.get("endPort")
-        if raw_end is None:
-            end_port = raw_port
-        elif isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_port <= raw_end <= 65535:
-            end_port = raw_end
-        else:
-            errors.append(f"has invalid endPort {raw_end!r}")
-            continue
-        for num in range(raw_port, end_port + 1):
-            expanded.add((protocol, num))
-    return expanded, errors
+    normalized = rule_ports(rule, _container_named_ports(container))
+    return normalized.numbers(), list(normalized.errors)
 
 
-def _declared_ingress_failures(
-    config: dict, values: dict, name: str, release: str, namespace: str,
-    policies: list[dict], container: dict, source_pods: dict[str, tuple[str, dict]],
-) -> list[str]:
+class IngressCaller(NamedTuple):
+    """A declared source that may reach a workload: who, from where, and on which TCP port."""
+    name: str
+    namespace: str
+    labels: dict
+    port: int
+
+
+def _declared_ingress_callers(
+    config: dict, values: dict, release: str, namespace: str, source_pods: dict[str, tuple[str, dict]],
+) -> list[IngressCaller]:
     netpol = values["global"]["networkPolicy"]
     callers = []
     for caller in config.get("allowedIngressServices") or []:
@@ -5340,49 +5720,52 @@ def _declared_ingress_failures(
             "app.kubernetes.io/instance": release,
             "app.kubernetes.io/component": caller,
         }
-        source_namespace, labels = source_pods.get(caller, (namespace, declared_labels))
-        callers.append((caller, source_namespace, labels, config["port"]))
+        callers.append(IngressCaller(caller, *source_pods.get(caller, (namespace, declared_labels)), config["port"]))
     if (config.get("ingress") or {}).get("exposed"):
-        callers.append(("ingress controller", netpol["ingressControllerNamespace"],
-                        netpol["ingressControllerPodSelector"], config["port"]))
+        callers.append(IngressCaller("ingress controller", netpol["ingressControllerNamespace"],
+                                     netpol["ingressControllerPodSelector"], config["port"]))
     if netpol.get("monitoringNamespace") and config.get("metricsPort") is not None:
-        callers.append(("Prometheus", netpol["monitoringNamespace"], netpol["monitoringPodSelector"], config["metricsPort"]))
+        callers.append(IngressCaller("Prometheus", netpol["monitoringNamespace"], netpol["monitoringPodSelector"],
+                                     config["metricsPort"]))
+    return callers
+
+
+def _declared_ingress_failures(
+    config: dict, values: dict, name: str, release: str, namespace: str,
+    policies: list[dict], container: dict, source_pods: dict[str, tuple[str, dict]],
+) -> list[str]:
+    """Reachability (every declared caller is admitted) and least privilege (every admitted
+    peer and port belongs to a strictly scoped declared caller) for one workload's ingress."""
+    callers = _declared_ingress_callers(config, values, release, namespace, source_pods)
+    named_ports = _container_named_ports(container)
+    rules = [rule for policy in policies if "Ingress" in policy_types(policy.get("spec") or {})
+             for rule in policy["spec"].get("ingress") or []]
     failures = []
-    ingress_policies = [
-        policy for policy in policies if "Ingress" in _effective_policy_types(policy.get("spec") or {})
-    ]
-    for caller, source_namespace, labels, port in callers:
-        named_ports = frozenset(entry["name"] for entry in container.get("ports") or []
-                                if entry.get("name") and entry.get("containerPort") == port)
+    for caller in callers:
+        caller_port_names = frozenset(port_name for port_name, number in named_ports.items() if number == caller.port)
         if not any(
-            permits_tcp_port(rule, port, named_ports=named_ports)
-            and any(_ingress_peer_admits(peer, namespace, source_namespace, labels) for peer in _peers(rule, "from"))
-            for policy in ingress_policies
-            for rule in policy["spec"].get("ingress") or []
+            permits_tcp_port(rule, caller.port, named_ports=caller_port_names)
+            and any(_ingress_peer_admits(peer, namespace, caller.namespace, caller.labels) for peer in _peers(rule, "from"))
+            for rule in rules
         ):
-            failures.append(f"{name}: rendered NetworkPolicy must admit {caller} ingress on TCP {port}")
-    for policy in ingress_policies:
-        for rule in policy["spec"].get("ingress") or []:
-            from_peers = rule.get("from")
-            if not isinstance(from_peers, list) or not from_peers:
-                failures.append(f"{name}: rendered NetworkPolicy ingress rule must restrict sources explicitly (empty or missing from)")
-                continue
-            rule_ports, port_errors = _resolved_ingress_rule_ports(rule, container)
-            if port_errors or not rule_ports:
-                failures.append(f"{name}: rendered NetworkPolicy ingress rule has invalid ports ({port_errors})")
-                continue
-            for peer in from_peers:
-                authorized = all(
-                    proto == "TCP" and any(
-                        port == allowed_port and _ingress_peer_strictly_scoped(peer, namespace, src_ns, src_labels)
-                        for _, src_ns, src_labels, allowed_port in callers
-                    )
-                    for proto, port in rule_ports
+            failures.append(f"{name}: rendered NetworkPolicy must admit {caller.name} ingress on TCP {caller.port}")
+    for rule in rules:
+        from_peers = rule.get("from")
+        if not isinstance(from_peers, list) or not from_peers:
+            failures.append(f"{name}: rendered NetworkPolicy ingress rule must restrict sources explicitly (empty or missing from)")
+            continue
+        admitted, port_errors = _resolved_ingress_rule_ports(rule, container)
+        if port_errors or not admitted:
+            failures.append(f"{name}: rendered NetworkPolicy ingress rule has invalid ports ({port_errors})")
+            continue
+        for peer in from_peers:
+            if not all(protocol == "TCP" and any(
+                port == caller.port and _ingress_peer_strictly_scoped(peer, namespace, caller.namespace, caller.labels)
+                for caller in callers
+            ) for protocol, port in admitted):
+                failures.append(
+                    f"{name}: rendered NetworkPolicy admits undeclared or overly broad ingress peer {peer!r} on ports {sorted(admitted)}"
                 )
-                if not authorized:
-                    failures.append(
-                        f"{name}: rendered NetworkPolicy admits undeclared or overly broad ingress peer {peer!r} on ports {sorted(rule_ports)}"
-                    )
     return failures
 
 
@@ -5426,7 +5809,7 @@ def _trust_reader_rendered_failures(pod: dict, container: dict, policies: list[d
             )
     dns_peer = _namespaced_pod_peer(netpol.get("dnsNamespace", ""), netpol.get("dnsPodSelector") or {})
     egress_policies = [
-        policy for policy in policies if "Egress" in _effective_policy_types(policy.get("spec") or {})
+        policy for policy in policies if "Egress" in policy_types(policy.get("spec") or {})
     ]
     dns_ports = set()
     invalid_rule = False
@@ -6008,7 +6391,7 @@ def rendered_deployment_failures(
             rendered_args = container.get("args") or []
             if not (isinstance(rendered_args, list) and "--serve-static=true" in rendered_args and "--tls=true" in rendered_args):
                 failures.append("operator-portal: rendered container args must include --serve-static=true and --tls=true")
-            rules = [rule for policy in selected_policies if "Egress" in _effective_policy_types(policy.get("spec") or {})
+            rules = [rule for policy in selected_policies if "Egress" in policy_types(policy.get("spec") or {})
                      for rule in policy["spec"].get("egress") or []]
             if not _has_operator_keycloak_egress(rules):
                 failures.append("operator-portal: rendered NetworkPolicy needs Keycloak HTTPS egress on TCP 8443")

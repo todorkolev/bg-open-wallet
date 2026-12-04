@@ -1047,10 +1047,10 @@ private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence
             finally { Files.delete(path); Files.move(backup, path) }
         }
 
-        obstructSnapshot { store.commit(jti, now.plusSeconds(5)) }
+        obstructSnapshot { store.commit(jti) }
         check(store.findByGrant(jti)?.phase == BatchPhase.ASSOCIATED && store.findByGrant(jti)?.committedAt == null)
         check(AttestationStateStore(path).findByGrant(jti)?.phase == BatchPhase.ASSOCIATED)
-        store.commit(jti, now.plusSeconds(5))
+        store.commit(jti)
         check(AttestationStateStore(path).findByGrant(jti)?.committedAt == now)
 
         obstructSnapshot { store.markReplayed(jti) }
@@ -1221,20 +1221,30 @@ private fun testRound22AstraConvergenceGuards() {
         try {
             val clock = MutableClock(initial)
             val teardown = initial.plusSeconds(10)
-            val store = AttestationStateStore(dir.resolve("state.jcs"), clock)
+            val store = AttestationStateStore(dir.resolve("state.jcs"), clock, teardown)
             clock.advance(Duration.ofSeconds(10))
             val failure = runCatching {
-                store.createNonce(NonceState(randomB64(32, SecureRandom()), initial, initial.plusSeconds(300)), teardown)
+                store.createNonce(NonceState(randomB64(32, SecureRandom()), initial, initial.plusSeconds(300)))
             }.exceptionOrNull() as? ProtocolFailure
             check(failure?.reason == FailureReason.TERMINAL_GONE && store.nonceCount() == 0)
             // Even with clock before teardown, once purgeAtTeardown() ran, createNonce refuses!
             val earlierClock = MutableClock(initial)
-            val store2 = AttestationStateStore(dir.resolve("state2.jcs"), earlierClock)
+            val store2 = AttestationStateStore(dir.resolve("state2.jcs"), earlierClock, teardown)
             store2.purgeAtTeardown()
             val afterPurge = runCatching {
-                store2.createNonce(NonceState(randomB64(32, SecureRandom()), initial, initial.plusSeconds(300)), teardown)
+                store2.createNonce(NonceState(randomB64(32, SecureRandom()), initial, initial.plusSeconds(300)))
             }.exceptionOrNull() as? ProtocolFailure
             check(afterPurge?.reason == FailureReason.TERMINAL_GONE && store2.nonceCount() == 0)
+            // Every other admission and settlement write is refused by the same post-lock guard after erasure.
+            for (write in listOf<() -> Unit>(
+                { store2.reserveDpop("jkt", "jti", initial.plusSeconds(60), initial) },
+                { store2.releaseUnusedNonce("absent") },
+                { store2.beginAllocation(AllocationIntent("grant", "d".repeat(64), "assoc", initial.plusSeconds(60))) },
+            )) {
+                val refused = runCatching(write).exceptionOrNull() as? ProtocolFailure
+                check(refused == null || refused.reason == FailureReason.TERMINAL_GONE)
+            }
+            check(store2.dpopReplayCount() == 0 && store2.allocationIntent("grant") == null)
         } finally {
             dir.toFile().deleteRecursively()
         }
@@ -1503,7 +1513,7 @@ private fun testDeliveredAndUnclaimedSweep() {
         val rows = fixture.service.state().sortedBy(BatchRecord::generationId)
         check(retired == 1) {
             "Retired $retired generations at ${fixture.clock.instant()}: " + rows.joinToString { row ->
-                "${row.generationId} ${row.phase} tracked=${row.deliveryTracked} delivered=${row.deliveredAt} " +
+                "${row.generationId} ${row.phase} delivery=${row.delivery} delivered=${row.deliveredAt} " +
                     "deadline=${row.recoveryDeadline()} retired=${row.retiredAt}"
             }
         }
@@ -1565,11 +1575,10 @@ private fun testAttestationTeardownDuringCover() {
         check(request.nonce !in rawJson && familyJkt !in rawJson && accessTokenJti !in rawJson && grantJti !in rawJson)
         fixture.restart()
         check(fixture.service.retireDueGenerations() == 0)
-        val erased = fixture.service.state().single()
-        check(erased.deliveredAt == null && erased.deliveryInitiatedAt == null)
-        check(erased.credentials.isEmpty() && erased.response.bytes().isEmpty() && erased.teardownErased)
-        check(erased.nonce.isEmpty() && erased.dpopJkt.isEmpty() && erased.accessTokenJti.isEmpty() &&
-            erased.grantJti.isEmpty() && erased.retirementReceipt.isEmpty() && erased.association.references.isEmpty())
+        check(fixture.service.state().isEmpty())
+        val erased = fixture.service.teardownTombstones().single()
+        check(erased.delivery == Delivery.NotStarted && erased.retirementReceiptDigest == null)
+        check(erased.bindingDigest.length == 64 && erased.requestDigest.length == 64 && erased.statusEvidenceDigest?.length == 64)
     }
 
     Fixture("sweep-at-teardown", initial = initial, plannedTeardown = initial.plusSeconds(3)).use { fixture ->
@@ -1609,7 +1618,7 @@ private fun testDispatchSurvivesFailureAfterFlush() {
         check(persisted["delivery_initiated_at"].isIntegralNumber && !persisted.has("delivered_at"))
         fixture.restart()
         val inFlight = fixture.service.state().single()
-        check(inFlight.deliveryInitiatedAt != null && inFlight.deliveryConfirmedAt == null && inFlight.credentials.size == 30)
+        check(inFlight.delivery is Delivery.InFlight && inFlight.credentials.size == 30)
         fixture.clock.advance(Duration.between(fixture.clock.instant(), inFlight.recoveryDeadline()))
         check(fixture.service.retireDueGenerations() == 1 && fixture.status.retired.size == 1)
         val retired = fixture.service.state().single()
@@ -1631,7 +1640,7 @@ private fun testDispatchSurvivesFailureAfterFlush() {
         check(persisted["delivery_initiated_at"].isIntegralNumber && persisted["delivered_at"].isIntegralNumber)
         fixture.restart()
         val dispatched = fixture.service.state().single()
-        check(dispatched.deliveryInitiatedAt != null && dispatched.deliveryConfirmedAt != null && dispatched.credentials.size == 30)
+        check((dispatched.delivery as? Delivery.Confirmed)?.initiatedAt != null && dispatched.credentials.size == 30)
         fixture.clock.advance(Duration.between(fixture.clock.instant(), dispatched.recoveryDeadline()))
         check(fixture.service.retireDueGenerations() == 0 && fixture.status.retired.isEmpty())
         val row = fixture.service.state().single()
@@ -1684,7 +1693,7 @@ private fun testJournalClockAndStagingSweep() = Fixture("journal-deadline").use 
     try {
         check(locked.await(2, TimeUnit.SECONDS))
         val waiting = CompletableFuture.supplyAsync {
-            runCatching { peer.commit(expiredGrant.grantJti, fixture.mdoc.teardown) }.exceptionOrNull()
+            runCatching { peer.commit(expiredGrant.grantJti) }.exceptionOrNull()
         }
         fixture.clock.advance(Duration.between(fixture.clock.instant(), expiredGrant.grantExpiresAt))
         release.countDown()
@@ -2689,7 +2698,7 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         obstruct { store.associate(template.grantJti, "e".repeat(64), "NONE") }
         check(store.findByGrant(template.grantJti)?.phase == BatchPhase.PREPARED && store.findByGrant(template.grantJti)?.statusEvidenceDigest == null)
         store.associate(template.grantJti, "e".repeat(64), "NONE")
-        store.commit(template.grantJti, now.plusSeconds(5))
+        store.commit(template.grantJti)
 
         // 5. cutover
         obstruct { store.cutover(template.generationId, now.plusSeconds(10)) }
@@ -2703,12 +2712,22 @@ private fun testStateStorePersistAtomicityAllMutations() = Fixture("state-atomic
         store.markRetired(template.generationId, now.plusSeconds(130))
         check(store.findByGrant(template.grantJti)?.retiredAt == now.plusSeconds(130))
 
-        // 7. terminalizeInvalidNonce
-        obstruct { store.terminalizeInvalidNonce("family-1", "epoch-fail-1", "never-allocated") }
+        // 7. recordInvalidNonceCleanup and each resumable cleanup step
+        val cleanup = EpochTerminalizationCommand(
+            CanonicalAttestationProfile.profileId, fixture.runId, "epoch-fail-1", "access-jti", "never-allocated",
+            "w".repeat(64), "k".repeat(64),
+        )
+        obstruct { store.recordInvalidNonceCleanup("family-1", cleanup, now) }
         store.requireFirstInvalidNonce("family-1", "epoch-fail-1") // must NOT have mutated invalidNonceEpochs
-        store.terminalizeInvalidNonce("family-1", "epoch-fail-1", "never-allocated")
+        val pending = store.recordInvalidNonceCleanup("family-1", cleanup, now)
+        check(pending.pendingSteps == CleanupStep.entries)
         val second = runCatching { store.requireFirstInvalidNonce("family-1", "epoch-fail-1") }.exceptionOrNull()
         check((second as? ProtocolFailure)?.reason == FailureReason.SECOND_INVALID_NONCE)
+        obstruct { store.markInvalidNonceCleanupStep("family-1", "epoch-fail-1", CleanupStep.PID) }
+        check(store.findInvalidNonceEpoch("family-1", "epoch-fail-1")?.cleaned.isNullOrEmpty())
+        store.markInvalidNonceCleanupStep("family-1", "epoch-fail-1", CleanupStep.PID)
+        val resumed = AttestationStateStore(path, clock).findInvalidNonceEpoch("family-1", "epoch-fail-1")
+        check(resumed?.pendingSteps == listOf(CleanupStep.WALLET) && !resumed.complete)
     } finally {
         deleteTree(dir)
     }

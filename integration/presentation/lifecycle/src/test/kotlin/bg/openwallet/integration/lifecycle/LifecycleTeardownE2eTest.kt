@@ -9,6 +9,7 @@ import bg.openwallet.integration.truststatus.TrustStatusCandidate
 import bg.openwallet.integration.truststatus.candidate
 import bg.openwallet.integration.truststatus.statusPairFixture
 import bg.openwallet.integration.truststatus.statusRequest
+import bg.openwallet.integration.truststatus.strictFinalStatusSource
 import bg.openwallet.integration.truststatus.trustedSeed
 import bg.openwallet.infra.keys.Approval
 import bg.openwallet.infra.keys.FinalJwsDigestTemplate
@@ -46,7 +47,6 @@ import bg.openwallet.statusservice.TestAuthority as StatusAuthority
 import bg.openwallet.statusservice.TestSigner as StatusSigner
 import bg.openwallet.statusservice.TombstoneCoverage
 import bg.openwallet.trustpublication.ExactBytes as TrustBytes
-import bg.openwallet.trustpublication.FinalStatusPublicationSource
 import bg.openwallet.trustpublication.RefusalCode as TrustRefusalCode
 import bg.openwallet.trustpublication.TestEnvironment
 import bg.openwallet.trustpublication.TrustRefusal
@@ -168,7 +168,7 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val fetchedStatus = reader.statusObjects()
     val fetchedSnapshot = reader.pidSnapshot()
     checkThat(fetchedStatus == tombstone.statusObjects && fetchedSnapshot == tombstone.finalPidSnapshot, "every status byte durable and fetchable before trust head CAS")
-    seed.environment.bindFinalStatusSource(finalStatusSource(finalFixture.lists, finalFixture.uris, reader))
+    seed.environment.bindFinalStatusSource(strictFinalStatusSource(finalFixture.lists, finalFixture.uris, reader))
     val finalStatusRows = finalFixture.lists.map { list ->
         val uri = finalFixture.uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, sha256(fetchedStatus.getValue(uri).bytes()))
@@ -512,7 +512,7 @@ private fun postTeardownRoutingAndHorizon(postgres: EmbeddedPostgres) {
     val finalTime = trust.anchors.finalizeAtTeardown()
     val tombstone = fixture.service.createFinal(TEARDOWN, fixture.uris, fixture.coverages)
     val durableReader = R2dbcFinalPublicationReader(PROFILE_ID, routingRun, database.database)
-    trust.bindFinalStatusSource(finalStatusSource(fixture.lists, fixture.uris, durableReader))
+    trust.bindFinalStatusSource(strictFinalStatusSource(fixture.lists, fixture.uris, durableReader))
     val routingStatusRows = fixture.lists.map { list ->
         val uri = fixture.uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, sha256(tombstone.statusObjects.getValue(uri).bytes()))
@@ -705,18 +705,6 @@ private fun evidenceGeneratorVerifier(postgres: EmbeddedPostgres) {
     }
     println("PASS AC6_INVENTORY_AND_FOUR_EVIDENCE_TOOLING")
     println("PROOF AC#6 attack=reordered-inventory+state-mutation+archive-byte-change+short-retention+content-overwrite+unknown-member+outcome-FAIL+missing-required red=ORDER_OR_CARDINALITY+FIXED_GONE_MISMATCH+CONTENT_ADDRESS_MISMATCH+RETENTION_INVALID+SCHEMA_INVALID schemas=static+gone+purge+archive closed=true jcs=true retention_days=180")
-}
-
-private fun finalStatusSource(
-    lists: List<StatusList>,
-    uris: Map<String, String>,
-    reader: R2dbcFinalPublicationReader,
-): FinalStatusPublicationSource = object : FinalStatusPublicationSource {
-    override fun expectedLists(): Map<String, String> = lists.associate { uris.getValue(it.id) to it.type.name }
-    override fun fetchList(uri: String, digest: String): ByteArray? =
-        reader.statusObjects()[uri]?.bytes()?.takeIf { sha256(it) == digest }
-    override fun fetchPidSnapshot(digest: String): ByteArray? =
-        runCatching { reader.pidSnapshot().bytes() }.getOrNull()?.takeIf { sha256(it) == digest }
 }
 
 private fun finalFixture(

@@ -2044,7 +2044,7 @@ class LiveCredentialIssuanceTest {
     }
 
     @Test
-    fun extendedIssuancePreservesExactAdvertisedCredentialIssuerInProofAud() = runBlocking {
+    fun extendedIssuanceKeepsExactAdvertisedCredentialIssuerInProofAud() = runBlocking {
         Services(explicitPidPort = true, explicitExtendedPort = true, extendedHost = "issuer.bg-open-wallet.bg").use { services ->
             // Discovering without :443 must reject metadata advertising :443 (OpenID4VCI §12.2.4 exact match).
             val mismatchedWallet = Wallet(services, productionAuthorizer = true, explicitExtendedIssuer = URI(services.extendedIssuer))
@@ -3930,7 +3930,7 @@ class LiveCredentialIssuanceTest {
     }
 
     @Test
-    fun round22Finding10_ambiguousWiaKaRetryPreservesKeysProcessIdAndExact64KiBBody() = runBlocking {
+    fun round22Finding10_ambiguousWiaKaRetryKeepsKeysProcessIdAndExact64KiBBody() = runBlocking {
         Services().use { services ->
             val wallet = Wallet(services, productionAuthorizer = true)
             val auth = requireNotNull(wallet.liveAuthorization)
@@ -4270,15 +4270,15 @@ class LiveCredentialIssuanceTest {
                 "cache-control" to "no-store",
                 "pragma" to "no-cache",
             )
-            bg.openwallet.wallet.net.verifyCoverResponseHeaders("/oauth/token", 200, tokenOrder, tokenMap, 32_768)
+            bg.openwallet.wallet.net.PoaCoverProfile.verifyResponseHeaders("/oauth/token", 200, tokenOrder, tokenMap, 32_768)
             assertTrue(
                 runCatching {
-                    bg.openwallet.wallet.net.verifyCoverResponseHeaders("/oauth/token", 200, tokenOrder.dropLast(1), tokenMap - "pragma", 32_768)
+                    bg.openwallet.wallet.net.PoaCoverProfile.verifyResponseHeaders("/oauth/token", 200, tokenOrder.dropLast(1), tokenMap - "pragma", 32_768)
                 }.isFailure,
             )
             assertTrue(
                 runCatching {
-                    bg.openwallet.wallet.net.verifyCoverResponseHeaders("/oauth/token", 200, tokenOrder.reversed(), tokenMap, 32_768)
+                    bg.openwallet.wallet.net.PoaCoverProfile.verifyResponseHeaders("/oauth/token", 200, tokenOrder.reversed(), tokenMap, 32_768)
                 }.isFailure,
             )
 
@@ -4289,11 +4289,17 @@ class LiveCredentialIssuanceTest {
             val receipts = auth.terminalNonEnrolledReceipts()
             assertEquals(1, receipts.size)
             val receipt = receipts.single()
-            assertEquals(setOf("binding_sha256", "outcome", "expires_at"), receipt.keys)
-            assertEquals("NON_ENROLLED", receipt["outcome"])
-            assertEquals(LivePidPairActivation.sha256Hex(binding), receipt["binding_sha256"])
-            assertEquals(teardown.epochSecond.toString(), receipt["expires_at"])
-            assertFalse("Raw PID issuance ID must not be stored in NON_ENROLLED receipt", receipt.values.any { it.contains(issuance) })
+            val row = receipt.toRow()
+            assertEquals(setOf("binding_sha256", "outcome", "expires_at"), row.keys)
+            assertEquals("NON_ENROLLED", receipt.outcome)
+            assertEquals(LivePidPairActivation.sha256Hex(binding), receipt.bindingSha256)
+            assertEquals(teardown.epochSecond.toString(), row["expires_at"])
+            assertFalse("Raw PID issuance ID must not be stored in NON_ENROLLED receipt", row.values.any { it.contains(issuance) })
+            // A pending receipt is a reserved row: recovering pending PID keys must not treat it as a key alias.
+            val destroyed = mutableListOf<String>()
+            PidOAuthJournal(wallet.oauthStorage).sweep { destroyed += it }
+            assertTrue("Receipt rows must not be swept as key aliases: $destroyed", destroyed.none { it.startsWith("receipt:") })
+            assertEquals(1, auth.terminalNonEnrolledReceipts().size)
             // Once clock passes expires_at, receipt is pruned.
             wallet.clock.current = teardown.plusSeconds(1)
             assertTrue(auth.terminalNonEnrolledReceipts().isEmpty())

@@ -1,6 +1,8 @@
 package bg.openwallet.integration.truststatus
 
 import bg.openwallet.statusservice.ExactBytes as StatusBytes
+import bg.openwallet.infra.keys.FrozenFinalListLayout
+import bg.openwallet.statusservice.IndexState
 import bg.openwallet.statusservice.InMemoryPublishedObjectStore
 import bg.openwallet.statusservice.InMemorySnapshotPersistence
 import bg.openwallet.statusservice.PairSnapshotChain
@@ -11,6 +13,7 @@ import bg.openwallet.statusservice.PrivateOperationSeal
 import bg.openwallet.statusservice.PidSnapshotConsumer
 import bg.openwallet.statusservice.PublishedStatusList
 import bg.openwallet.statusservice.R2dbcFinalPublicationReader
+import bg.openwallet.statusservice.STATUS_ENTRY_COUNT
 import bg.openwallet.statusservice.SnapshotPersistence
 import bg.openwallet.statusservice.SnapshotListRow
 import bg.openwallet.statusservice.StatusHttpHandler
@@ -24,6 +27,7 @@ import bg.openwallet.statusservice.TestSigner as StatusSigner
 import bg.openwallet.statusservice.UpstreamState
 import bg.openwallet.statusservice.UpstreamStatusReader
 import bg.openwallet.trustpublication.ChainRecovery
+import bg.openwallet.trustpublication.FinalStatusPublicationSource
 import bg.openwallet.trustpublication.Jcs as TrustJcs
 import bg.openwallet.trustpublication.ProjectionHead
 import bg.openwallet.trustpublication.RefusalCode as TrustRefusalCode
@@ -232,6 +236,50 @@ internal data class StatusPairFixture(
     val mdocRows: List<SnapshotListRow>,
     val sdRows: List<SnapshotListRow>,
 )
+
+/** The final status profile's fixed count of valid decoys per list. */
+private const val FINAL_VALID_DECOY_COUNT = 3_072
+
+/**
+ * The frozen per-index teardown layout of [this] list: assigned indices plus every fixed decoy at its exact value.
+ * Status-service decoys are all invalid or suspended; the final profile's valid-decoy class publishes as VALID exactly
+ * like an unused allocatable index, so it is drawn from the lowest unused indices and every index is still checked.
+ */
+internal fun StatusList.frozenFinalLayout(): FrozenFinalListLayout {
+    val decoys = decoySnapshot().entries.groupBy({ it.value }, { it.key }).mapValues { it.value.toSet() }
+    val indices = 0 until STATUS_ENTRY_COUNT
+    return FrozenFinalListLayout(
+        assignedIndices = indices.filterTo(HashSet()) { stateAt(it) == IndexState.ASSIGNED },
+        decoyValidIndices = indices.asSequence().filter { stateAt(it) == IndexState.UNUSED_ALLOCATABLE }
+            .take(FINAL_VALID_DECOY_COUNT).toSet(),
+        decoyInvalidIndices = decoys[1].orEmpty(),
+        decoySuspendedIndices = decoys[2].orEmpty(),
+    )
+}
+
+/**
+ * A durable final-status source that requires every list's frozen per-index layout, so teardown verification checks
+ * each assigned, decoy and unused index exactly instead of falling back to aggregate counts.
+ *
+ * The prior PID snapshot head stays unsupplied: the shared trust test bootstrap pins a placeholder
+ * `STATUS_PID_PAIR_SNAPSHOT` genesis digest, which no real sequence-0 status head can match.
+ */
+internal fun strictFinalStatusSource(
+    lists: List<StatusList>,
+    uris: Map<String, String>,
+    reader: R2dbcFinalPublicationReader,
+): FinalStatusPublicationSource {
+    val layouts = lists.associate { uris.getValue(it.id) to it.frozenFinalLayout() }
+    return object : FinalStatusPublicationSource {
+        override val requirePerIndexLayout = true
+        override fun expectedLists(): Map<String, String> = lists.associate { uris.getValue(it.id) to it.type.name }
+        override fun fetchList(uri: String, digest: String): ByteArray? =
+            reader.statusObjects()[uri]?.bytes()?.takeIf { digest(it) == digest }
+        override fun fetchPidSnapshot(digest: String): ByteArray? =
+            runCatching { reader.pidSnapshot().bytes() }.getOrNull()?.takeIf { digest(it) == digest }
+        override fun expectedListLayout(uri: String): FrozenFinalListLayout? = layouts[uri]
+    }
+}
 
 internal fun statusPairFixture(
     clock: Clock,

@@ -1,6 +1,11 @@
 package bg.openwallet.trustpublication
 
+import java.time.Clock
 import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/** Chain timestamps are canonical UTC seconds: every boundary compares the clock's current second. */
+internal fun Clock.nowSecond(): Instant = instant().truncatedTo(ChronoUnit.SECONDS)
 
 enum class RetrievalRestriction { CREDENTIALS, COOKIES, QUERY, FRAGMENT, REDIRECT, BUSINESS_IDENTIFIER }
 

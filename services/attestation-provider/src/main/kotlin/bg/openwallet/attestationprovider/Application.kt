@@ -262,7 +262,10 @@ internal class AttestationApplication private constructor(
                 configuration.grantSigner, configuration.accessTokenSigner, configuration.walletAuthority,
                 configuration.statusEvidenceKey, configuration.pidTerminalizationKey, configuration.walletTerminalizationKey,
                 ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock),
-                AttestationStateStore(configuration.statePath, configuration.clock, maxLiveNoncesPerSource = configuration.maxNoncesPerSource),
+                AttestationStateStore(
+                    configuration.statePath, configuration.clock, configuration.teardown,
+                    maxLiveNoncesPerSource = configuration.maxNoncesPerSource,
+                ),
                 configuration.statusLifecycle, configuration.terminalizer,
                 admittedKaSignerSpkiSha256 = configuration.admittedKaSignerSpkiSha256,
                 upstreamStatusResolver = configuration.upstreamStatusResolver,

@@ -134,8 +134,8 @@ class StatusServiceConfiguration {
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/objects/{digest}.jws"), handler::preparedPidSnapshot)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
         .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/successors-after/{after_sequence}/through/{target_head_sequence}.json"), handler::successorsPage)
-        .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-mdoc") }
-        .andRoute(GET("/pid-sd-jwt/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, "pid-sd-jwt") }
+        .andRoute(GET("/pid-mdoc/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, PidStatusLane.MDOC) }
+        .andRoute(GET("/pid-sd-jwt/v1/{run_id}/{list_id}")) { handler.pidStatusList(it, PidStatusLane.SD_JWT) }
         .andRoute(GET("/wia/v1/{run_id}/{list_id}")) { handler.walletStatusList(it, StatusListType.WIA_CLIENT_STATUS) }
         .andRoute(GET("/ka/v1/{run_id}/{list_id}")) { handler.walletStatusList(it, StatusListType.KA_KEY_STORAGE_STATUS) }
 

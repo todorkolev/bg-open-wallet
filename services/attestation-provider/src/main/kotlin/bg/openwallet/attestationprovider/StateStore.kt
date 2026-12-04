@@ -135,6 +135,36 @@ internal sealed interface BeginAllocationResult {
     data class ExistingBatch(val record: BatchRecord) : BeginAllocationResult
 }
 
+/**
+ * Dispatch lifecycle of a committed batch response. Only a [Confirmed] END_STREAM flush (or a confirmed cutover)
+ * protects a tracked batch from invalidation once its recovery horizon expires; [Untracked] marks rows committed by a
+ * replica that predates dispatch tracking and is never treated as unclaimed.
+ */
+internal sealed interface Delivery {
+    val initiatedAt: Instant? get() = null
+    val confirmedAt: Instant? get() = null
+
+    data class Untracked(override val confirmedAt: Instant? = null) : Delivery
+    data object NotStarted : Delivery
+    data class InFlight(override val initiatedAt: Instant) : Delivery
+    data class Confirmed(override val initiatedAt: Instant?, override val confirmedAt: Instant) : Delivery
+
+    /** Whether this delivery state alone keeps the batch from being invalidated as unclaimed. */
+    val protectsBatch: Boolean get() = this is Untracked || this is Confirmed
+
+    fun begin(at: Instant): Delivery = if (initiatedAt == null && confirmedAt == null) InFlight(at) else this
+    fun confirm(at: Instant): Delivery = if (this is InFlight) Confirmed(initiatedAt, at) else this
+
+    companion object {
+        fun decode(tracked: Boolean, initiatedAt: Instant?, confirmedAt: Instant?): Delivery = when {
+            !tracked -> Untracked(confirmedAt)
+            confirmedAt != null -> Confirmed(initiatedAt, confirmedAt)
+            initiatedAt != null -> InFlight(initiatedAt)
+            else -> NotStarted
+        }
+    }
+}
+
 internal data class BatchRecord(
     val bindingDigest: String,
     val requestDigest: String,
@@ -152,25 +182,68 @@ internal data class BatchRecord(
     val association: StatusAssociation,
     val generationId: Long,
     val credentials: List<ExactBytes>,
-    var response: ExactBytes,
-    var phase: BatchPhase,
-    var statusEvidenceDigest: String? = null,
-    var retirementReceipt: String = "NONE",
-    var committedAt: Instant? = null,
-    var replayed: Boolean = false,
-    var cutoverAt: Instant? = null,
-    var retiredAt: Instant? = null,
+    val response: ExactBytes,
+    val phase: BatchPhase,
+    val statusEvidenceDigest: String? = null,
+    val retirementReceipt: String = "NONE",
+    val committedAt: Instant? = null,
+    val replayed: Boolean = false,
+    val cutoverAt: Instant? = null,
+    val retiredAt: Instant? = null,
     val priorGenerationId: Long? = null,
-    val deliveredAt: Instant? = null,
-    val deliveryTracked: Boolean = true,
-    val deliveryInitiatedAt: Instant? = null,
-    val teardownErased: Boolean = false,
-    val retirementReceiptDigest: String? = null,
+    val delivery: Delivery = Delivery.NotStarted,
 ) {
-    val deliveryConfirmedAt: Instant? get() = deliveredAt
+    val deliveredAt: Instant? get() = delivery.confirmedAt
+    val deliveryInitiatedAt: Instant? get() = delivery.initiatedAt
+
     fun copySafe(): BatchRecord = copy(credentials = credentials.map { ExactBytes(it.bytes()) }, response = ExactBytes(response.bytes()),
         association = association.copy(references = association.references.toList()))
+
+    /** Exhausts the replay allowance and drops raw credential/response bytes; older readers decode the empty body. */
+    fun withoutRawMaterial(): BatchRecord = copy(replayed = true, credentials = emptyList(), response = ExactBytes(ByteArray(0)))
+
+    /** The digest-only residue kept after planned teardown. */
+    fun toTeardownTombstone(): TeardownTombstone = TeardownTombstone(
+        profileId = association.profileId,
+        runId = association.runId,
+        generationId = generationId,
+        phase = phase,
+        bindingDigest = bindingDigest,
+        requestDigest = requestDigest,
+        statusEvidenceDigest = statusEvidenceDigest,
+        committedAt = committedAt,
+        cutoverAt = cutoverAt,
+        retiredAt = retiredAt,
+        priorGenerationId = priorGenerationId,
+        delivery = delivery,
+        retirementReceiptDigest = retirementReceipt.takeIf { it.isNotEmpty() && it != "NONE" }
+            ?.let { sha256Hex(it.toByteArray(java.nio.charset.StandardCharsets.US_ASCII)) },
+    )
 }
+
+/**
+ * What survives a batch after planned teardown. The type structurally carries no grant, access-token, nonce, DPoP
+ * key, epoch, WIA/KA digest, association, status reference, credential, response or raw retirement receipt — only
+ * request/binding/evidence digests and the lifecycle timestamps that audit and generation monotonicity need.
+ */
+internal data class TeardownTombstone(
+    val profileId: String,
+    val runId: String,
+    val generationId: Long,
+    val phase: BatchPhase,
+    val bindingDigest: String,
+    val requestDigest: String,
+    val statusEvidenceDigest: String?,
+    val committedAt: Instant?,
+    val cutoverAt: Instant?,
+    val retiredAt: Instant?,
+    val priorGenerationId: Long?,
+    val delivery: Delivery,
+    val retirementReceiptDigest: String?,
+)
+
+/** Remote invalid-nonce cleanup legs, recorded durably one by one so an interrupted cleanup resumes where it stopped. */
+internal enum class CleanupStep { PID, WALLET }
 
 internal data class InvalidNonceRecord(
     val familyJkt: String,
@@ -179,13 +252,13 @@ internal data class InvalidNonceRecord(
     val accessTokenJti: String,
     val wiaDigest: String,
     val kaDigest: String,
-    val pidCleaned: Boolean = false,
-    val walletCleaned: Boolean = false,
+    val cleaned: Set<CleanupStep> = emptySet(),
     val isSecond: Boolean = false,
     val recordedAt: Instant? = null,
 ) {
     val key: String get() = "$familyJkt:$epochId"
-    val complete: Boolean get() = pidCleaned && walletCleaned
+    val complete: Boolean get() = cleaned.containsAll(CleanupStep.entries)
+    val pendingSteps: List<CleanupStep> get() = CleanupStep.entries.filterNot(cleaned::contains)
     fun matchesCommand(command: EpochTerminalizationCommand): Boolean =
         epochId == command.epochId && grantJti == command.grantJti &&
             accessTokenJti == command.accessTokenJti && wiaDigest == command.wiaDigest &&
@@ -214,9 +287,26 @@ internal fun BatchRecord.recoveryDeadline(): Instant = minOf(
 
 internal data class RetirementCandidate(val batch: BatchRecord, val unclaimed: Boolean)
 
+/**
+ * How a journal mutation relates to planned teardown. Every mutation runs through [AttestationStateStore.mutate], and
+ * every publish re-applies the same guard after the staged snapshot is durable, so neither a lock wait nor a peer
+ * replica's erasure can let a write slip past teardown.
+ */
+private enum class JournalWrite {
+    /** Admits new linkable material (nonces, replay rows, intents, batches, phase advances): refused once teardown passed. */
+    ADMISSION,
+
+    /** Finalizes or shrinks rows that already exist (retirement, terminalization, receipts): refused only after erasure. */
+    SETTLEMENT,
+
+    /** Only removes material (the teardown purge, expired-nonce sweeps), so it is never refused. */
+    ERASURE,
+}
+
 internal class AttestationStateStore(
     private val path: Path,
     private val clock: Clock = Clock.systemUTC(),
+    private val teardown: Instant = Instant.MAX,
     private val maxLiveNonces: Int = MAX_LIVE_NONCES,
     private val maxDpopReplay: Int = MAX_DPOP_REPLAY,
     private val maxLiveNoncesPerSource: Int = MAX_LIVE_NONCES_PER_SOURCE,
@@ -225,6 +315,7 @@ internal class AttestationStateStore(
     private val lockPath: Path = absolutePath.resolveSibling("${absolutePath.fileName}.lock")
     private val nonces = linkedMapOf<String, NonceState>()
     private val batches = linkedMapOf<String, BatchRecord>()
+    private val tombstones = linkedMapOf<Long, TeardownTombstone>()
     private val allocationIntents = linkedMapOf<String, AllocationIntent>()
     private val dpopReplay = linkedMapOf<String, Instant>()
     private val extendedTokenUses = linkedMapOf<String, Instant>()
@@ -234,14 +325,18 @@ internal class AttestationStateStore(
     private var teardownErased: Boolean = false
     private data class StateVersion(val key: Any, val modifiedAt: FileTime, val size: Long)
     private var loadedVersion: StateVersion? = null
+    private var activeWrite: JournalWrite? = null
     init {
         require(maxLiveNonces in 1..MAX_LIVE_NONCES)
         require(maxDpopReplay in 1..MAX_DPOP_REPLAY)
         require(maxLiveNoncesPerSource in 1..MAX_LIVE_NONCES)
         withLockedState(beforeReload = ::sweepStagingFiles) {
-            if (Files.exists(absolutePath)) {
-                val now = clock.instant()
-                if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persistUnlocked()
+            val now = clock.instant()
+            val live = nonces.filterValues { now.isBefore(it.expiresAt) }
+            if (live.size != nonces.size) guarded(JournalWrite.ERASURE) {
+                persistUnlocked(nonceRows = live.values)
+                nonces.clear()
+                nonces.putAll(live)
             }
         }
     }
@@ -278,11 +373,36 @@ internal class AttestationStateStore(
         }
     }
 
-    @Synchronized fun createNonce(nonce: NonceState, teardown: Instant? = null) = withLockedState {
-        val now = clock.instant()
-        if (teardownErased || (teardown != null && !now.isBefore(teardown))) {
-            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+    /** Locks and reloads the journal, then applies the teardown guard for [write] before running [action]. */
+    private fun <T> mutate(
+        write: JournalWrite = JournalWrite.ADMISSION,
+        reuseLoaded: Boolean = false,
+        beforeReload: () -> Unit = {},
+        action: () -> T,
+    ): T = withLockedState(reuseLoaded, beforeReload) { guarded(write, action) }
+
+    private inline fun <T> guarded(write: JournalWrite, action: () -> T): T {
+        if (write == JournalWrite.ADMISSION) requireJournalOpen(write)
+        activeWrite = write
+        try {
+            return action()
+        } finally {
+            activeWrite = null
         }
+    }
+
+    /** The single post-lock teardown guard, evaluated on entry to an admission and before every publish. */
+    private fun requireJournalOpen(write: JournalWrite) {
+        val refused = when (write) {
+            JournalWrite.ADMISSION -> teardownErased || !clock.instant().isBefore(teardown)
+            JournalWrite.SETTLEMENT -> teardownErased
+            JournalWrite.ERASURE -> false
+        }
+        if (refused) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+    }
+
+    @Synchronized fun createNonce(nonce: NonceState) = mutate {
+        val now = clock.instant()
         val live = nonces.filterTo(linkedMapOf()) { now.isBefore(it.value.expiresAt) }
         if (!now.isBefore(nonce.expiresAt) || nonce.value in live) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         // Only unconsumed, unexpired nonces occupy admission capacity. Consumed (or request-bound) nonces are
@@ -297,19 +417,15 @@ internal class AttestationStateStore(
         if (live.size >= maxLiveNonces * RETAINED_NONCE_FACTOR) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
 
         live[nonce.value] = nonce.copy()
-        persistUnlocked(nonceRows = live.values, beforePublish = {
-            if (teardown != null && !clock.instant().isBefore(teardown)) {
-                throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-            }
-        })
+        persistUnlocked(nonceRows = live.values)
         nonces.clear()
         nonces.putAll(live)
     }
 
     @Synchronized fun nonce(value: String): NonceState? = withLockedState { nonces[value]?.copy() }
 
-    @Synchronized fun releaseUnusedNonce(value: String) = withLockedState {
-        if (nonces[value]?.let { it.requestDigest == null } != true) return@withLockedState
+    @Synchronized fun releaseUnusedNonce(value: String) = mutate(JournalWrite.SETTLEMENT) {
+        if (nonces[value]?.let { it.requestDigest == null } != true) return@mutate
         val staged = LinkedHashMap(nonces).apply { remove(value) }
         persistUnlocked(nonceRows = staged.values)
         nonces.remove(value)
@@ -346,12 +462,12 @@ internal class AttestationStateStore(
         dpopReplay.containsKey("$jkt:$jti")
     }
 
-    @Synchronized fun bindNonce(value: String, requestDigest: String) = withLockedState {
+    @Synchronized fun bindNonce(value: String, requestDigest: String) = mutate {
         val state = nonces[value] ?: throw ProtocolFailure(FailureReason.INVALID_NONCE)
         if (state.purpose != NoncePurpose.POA || clock.instant() >= state.expiresAt) {
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
-        if (state.requestDigest == requestDigest) return@withLockedState
+        if (state.requestDigest == requestDigest) return@mutate
         if (state.requestDigest != null) throw ProtocolFailure(FailureReason.INVALID_NONCE)
         val updated = state.copy(requestDigest = requestDigest)
         val staged = LinkedHashMap(nonces).apply { put(value, updated) }
@@ -359,7 +475,7 @@ internal class AttestationStateStore(
         nonces[value] = updated
     }
 
-    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant, purpose: NoncePurpose) = withLockedState {
+    @Synchronized fun consumeSingleUseNonce(value: String, now: Instant, purpose: NoncePurpose) = mutate {
         requireConsumableNonceUnlocked(value, now, purpose)
         val consumed = nonces.getValue(value).copy(requestDigest = "CONSUMED")
         val staged = LinkedHashMap(nonces).apply { put(value, consumed) }
@@ -367,7 +483,7 @@ internal class AttestationStateStore(
         nonces[value] = consumed
     }
 
-    @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) = withLockedState {
+    @Synchronized fun reserveDpop(jkt: String, jti: String, expiresAt: Instant, now: Instant) = mutate {
         val live = dpopReplay.filterTo(linkedMapOf()) { now.isBefore(it.value) }
         val key = "$jkt:$jti"
         if (live.containsKey(key)) throw ProtocolFailure(FailureReason.REPLAY)
@@ -389,7 +505,7 @@ internal class AttestationStateStore(
     @Synchronized fun consumeExtendedIssuance(
         tokenJti: String, tokenExpiresAt: Instant, dpopJkt: String, dpopJti: String, dpopExpiresAt: Instant,
         nonceValue: String, proofAndStatusDeadline: Instant,
-    ) = withLockedState {
+    ) = mutate {
         val now = clock.instant()
         requireUnreservedDpopUnlocked(dpopJkt, dpopJti, now)
         requireConsumableNonceUnlocked(nonceValue, now, NoncePurpose.EXTENDED)
@@ -421,6 +537,7 @@ internal class AttestationStateStore(
     private fun nextGenerationUnlocked(): Long = maxOf(
         lastGenerationId,
         batches.values.maxOfOrNull(BatchRecord::generationId) ?: 0L,
+        tombstones.keys.maxOrNull() ?: 0L,
         allocationIntents.values.mapNotNull(AllocationIntent::generationId).maxOrNull() ?: 0L,
     ) + 1L
 
@@ -445,7 +562,7 @@ internal class AttestationStateStore(
         }.map(BatchRecord::copySafe)
     }
 
-    @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = withLockedState(reuseLoaded = true) {
+    @Synchronized fun dueRetirements(now: Instant): List<RetirementCandidate> = mutate(JournalWrite.SETTLEMENT, reuseLoaded = true) {
         purgeRawUnlocked { it.phase == BatchPhase.COMMITTED && now >= it.recoveryDeadline() && !isUnclaimed(it) }
         batches.values.mapNotNull { record ->
             if (record.retiredAt != null) return@mapNotNull null
@@ -464,10 +581,9 @@ internal class AttestationStateStore(
     }
 
     private fun isUnclaimed(record: BatchRecord): Boolean {
-        // Only a confirmed END_STREAM delivery (deliveredAt/deliveryConfirmedAt) or confirmed cutover
-        // protects a tracked batch. An in-flight/partial deliveryInitiatedAt without confirmation must
-        // be invalidated once the recovery horizon expires.
-        if (!record.deliveryTracked || record.deliveredAt != null || record.cutoverAt != null) return false
+        // An in-flight/partial delivery without END_STREAM confirmation must be invalidated once the recovery
+        // horizon expires; only a confirmed delivery or confirmed cutover protects the batch.
+        if (record.delivery.protectsBatch || record.cutoverAt != null) return false
         // Confirming a predecessor's drain also confirms its already-committed successor cut over.
         val priorId = record.priorGenerationId ?: return true
         val committedAt = record.committedAt ?: return true
@@ -489,10 +605,10 @@ internal class AttestationStateStore(
         intent: AllocationIntent,
         now: Instant = clock.instant(),
         epochId: String? = null,
-    ): BeginAllocationResult = withLockedState {
+    ): BeginAllocationResult = mutate {
         if (epochId != null) requireEpochOpen(checkNotNull(intent.dpopJkt), epochId)
         batches[intent.grantJti]?.let { existingBatch ->
-            return@withLockedState BeginAllocationResult.ExistingBatch(existingBatch.copySafe())
+            return@mutate BeginAllocationResult.ExistingBatch(existingBatch.copySafe())
         }
         val existing = allocationIntents[intent.grantJti]
         if (existing != null && existing.requestDigest != intent.requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -510,7 +626,7 @@ internal class AttestationStateStore(
             persistUnlocked(allocationIntentRows = staged.values, storedLastGenerationId = nextLastGeneration)
             allocationIntents[copied.grantJti] = copied
             lastGenerationId = nextLastGeneration
-            return@withLockedState BeginAllocationResult.Proceed(copied.copy())
+            return@mutate BeginAllocationResult.Proceed(copied.copy())
         }
         val updatedValidity = if (existing.batchValidUntil == null && existing.associationId == intent.associationId) {
             checkNotNull(intent.batchValidUntil)
@@ -540,7 +656,7 @@ internal class AttestationStateStore(
         requestDigest: String,
         dpopJkt: String,
         now: Instant,
-    ): Pair<AllocationIntent, BatchRecord?> = withLockedState {
+    ): Pair<AllocationIntent, BatchRecord?> = mutate {
         val existing = allocationIntents[grantJti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (existing.requestDigest != requestDigest) throw ProtocolFailure(FailureReason.CONFLICT)
         if (existing.dpopJkt != null && existing.dpopJkt != dpopJkt) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -551,7 +667,7 @@ internal class AttestationStateStore(
                 batches.values.singleOrNull { it.generationId == priorId }?.copySafe()
                     ?: throw ProtocolFailure(FailureReason.CONFLICT)
             }
-            return@withLockedState existing.copy() to prior
+            return@mutate existing.copy() to prior
         }
         val prior = batches.values
             .filter { it.phase == BatchPhase.COMMITTED && it.dpopJkt == dpopJkt && it.generationId < generationId && it.retiredAt == null }
@@ -573,7 +689,7 @@ internal class AttestationStateStore(
 
     @Synchronized fun allocationIntent(jti: String): AllocationIntent? = withLockedState { allocationIntents[jti]?.copy() }
 
-    @Synchronized fun prepare(record: BatchRecord) = withLockedState {
+    @Synchronized fun prepare(record: BatchRecord) = mutate {
         if (batches.containsKey(record.grantJti) || batches.values.any { it.generationId == record.generationId }) {
             throw ProtocolFailure(FailureReason.CONFLICT)
         }
@@ -596,7 +712,7 @@ internal class AttestationStateStore(
         evidenceDigest: String,
         retirementReceipt: String,
         response: ExactBytes? = null,
-    ) = withLockedState {
+    ) = mutate {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.PREPARED && record.phase != BatchPhase.ASSOCIATED) throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.statusEvidenceDigest != null && record.statusEvidenceDigest != evidenceDigest) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -611,11 +727,11 @@ internal class AttestationStateStore(
         batches[jti] = updated
     }
 
-    @Synchronized fun commit(jti: String, teardown: Instant) = withLockedState {
+    @Synchronized fun commit(jti: String) = mutate {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.ASSOCIATED || record.statusEvidenceDigest == null) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
         requireEpochOpen(record.dpopJkt, record.epochId)
-        val deadline = minOf(teardown, record.accessTokenExpiresAt, record.grantExpiresAt, record.nonceExpiresAt, record.proofExpiresAt)
+        val deadline = minOf(record.accessTokenExpiresAt, record.grantExpiresAt, record.nonceExpiresAt, record.proofExpiresAt)
         fun requireCommitTime(): Instant = clock.instant().also {
             if (it >= deadline) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
@@ -631,76 +747,34 @@ internal class AttestationStateStore(
         familyRestartStates.remove(record.dpopJkt)
     }
 
-    @Synchronized fun terminalIfUnclaimed(jti: String, expectedPhase: BatchPhase): Boolean = withLockedState {
-        val record = batches[jti] ?: return@withLockedState false
+    @Synchronized fun terminalIfUnclaimed(jti: String, expectedPhase: BatchPhase): Boolean = mutate(JournalWrite.SETTLEMENT) {
+        val record = batches[jti] ?: return@mutate false
         if (record.phase != expectedPhase || record.retiredAt != null || !isUnclaimed(record)) {
-            return@withLockedState false
+            return@mutate false
         }
-        val purged = record.copy(
-            phase = BatchPhase.TERMINAL,
-            replayed = true,
-            response = ExactBytes(ByteArray(0)),
-            credentials = emptyList(),
-        )
+        val purged = record.withoutRawMaterial().copy(phase = BatchPhase.TERMINAL)
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, purged) }
         persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = purged
         true
     }
 
-    @Synchronized fun markReplayed(jti: String) = withLockedState {
+    @Synchronized fun markReplayed(jti: String) = mutate {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.replayed) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-        val replayed = record.copy(
-            replayed = true,
-            response = ExactBytes(ByteArray(0)),
-            credentials = emptyList(),
-        )
+        val replayed = record.withoutRawMaterial()
         val stagedBatches = LinkedHashMap(batches).apply { put(jti, replayed) }
         persistUnlocked(batchRowsMap = stagedBatches)
         batches[jti] = replayed
     }
 
-    @Synchronized fun purgeAtTeardown() = withLockedState(reuseLoaded = true, beforeReload = ::sweepStagingFiles) {
-        val hasTransient = nonces.isNotEmpty() || dpopReplay.isNotEmpty() || extendedTokenUses.isNotEmpty() ||
-            allocationIntents.isNotEmpty() || invalidNonceEpochs.isNotEmpty() || familyRestartStates.isNotEmpty()
-        val hasUnerasedBatch = batches.values.any { !it.teardownErased }
-        if (!hasTransient && !hasUnerasedBatch && teardownErased) return@withLockedState
-        val erasedBatches = linkedMapOf<String, BatchRecord>()
-        batches.values.forEach { record ->
-            val receiptDigest = record.retirementReceiptDigest ?: record.retirementReceipt
-                .takeIf { it.isNotEmpty() && it != "NONE" }
-                ?.let { sha256Hex(it.toByteArray(java.nio.charset.StandardCharsets.US_ASCII)) }
-            val erased = record.copy(
-                grantJti = "",
-                grantExpiresAt = Instant.EPOCH,
-                accessTokenJti = "",
-                accessTokenExpiresAt = Instant.EPOCH,
-                epochId = "",
-                wiaDigest = "",
-                kaDigest = "",
-                nonce = "",
-                nonceExpiresAt = Instant.EPOCH,
-                proofExpiresAt = Instant.EPOCH,
-                dpopJkt = "",
-                association = StatusAssociation(
-                    record.association.profileId,
-                    record.association.runId,
-                    "",
-                    UpstreamStatus("", 0, Instant.EPOCH),
-                    UpstreamStatus("", 0, Instant.EPOCH),
-                    emptyList(),
-                    Instant.EPOCH,
-                    Instant.EPOCH,
-                ),
-                credentials = emptyList(),
-                response = ExactBytes(ByteArray(0)),
-                retirementReceipt = "",
-                replayed = true,
-                teardownErased = true,
-                retirementReceiptDigest = receiptDigest,
-            )
-            erasedBatches["erased:${record.generationId}"] = erased
+    @Synchronized fun purgeAtTeardown() = mutate(JournalWrite.ERASURE, reuseLoaded = true, beforeReload = ::sweepStagingFiles) {
+        val hasLinkableRows = nonces.isNotEmpty() || dpopReplay.isNotEmpty() || extendedTokenUses.isNotEmpty() ||
+            allocationIntents.isNotEmpty() || invalidNonceEpochs.isNotEmpty() || familyRestartStates.isNotEmpty() ||
+            batches.isNotEmpty()
+        if (!hasLinkableRows && teardownErased) return@mutate
+        val erased = LinkedHashMap(tombstones).apply {
+            batches.values.forEach { put(it.generationId, it.toTeardownTombstone()) }
         }
         persistUnlocked(
             nonceRows = emptyList(),
@@ -708,7 +782,8 @@ internal class AttestationStateStore(
             allocationIntentRows = emptyList(),
             invalidNonceEpochRows = emptyMap(),
             familyRestartRows = emptyMap(),
-            batchRowsMap = erasedBatches,
+            batchRowsMap = emptyMap(),
+            tombstoneRows = erased.values,
             extendedTokenRows = emptyMap(),
             storedTeardownErased = true,
         )
@@ -719,46 +794,42 @@ internal class AttestationStateStore(
         invalidNonceEpochs.clear()
         familyRestartStates.clear()
         batches.clear()
-        batches.putAll(erasedBatches)
+        tombstones.clear()
+        tombstones.putAll(erased)
         teardownErased = true
     }
 
     private fun purgeRawUnlocked(shouldPurge: (BatchRecord) -> Boolean) {
         val updates = batches.filterValues {
             shouldPurge(it) && (it.credentials.isNotEmpty() || !it.response.isEmpty())
-        }.mapValues { (_, record) ->
-            // The replay allowance is exhausted. This flag also lets older readers decode erased bodies.
-            record.copy(replayed = true, credentials = emptyList(), response = ExactBytes(ByteArray(0)))
-        }
+        }.mapValues { (_, record) -> record.withoutRawMaterial() }
         if (updates.isEmpty()) return
         persistUnlocked(batchRowsMap = batches + updates)
         batches.putAll(updates)
     }
 
-    @Synchronized fun beginDelivery(jti: String, requireReleaseOpen: () -> Unit) =
-        withLockedState(reuseLoaded = true) {
-            val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
-            if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
-                throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-            }
+    @Synchronized fun beginDelivery(jti: String, requireReleaseOpen: () -> Unit) = mutate(reuseLoaded = true) {
+        val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        if (record.phase != BatchPhase.COMMITTED || record.retiredAt != null) {
+            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
+        requireReleaseOpen()
+        val begun = record.delivery.begin(clock.instant())
+        if (begun == record.delivery) return@mutate
+        saveDelivery(jti, record.copy(delivery = begun))
+        try {
             requireReleaseOpen()
-            if (record.deliveryInitiatedAt == null && record.deliveredAt == null) {
-                saveDelivery(jti, record.copy(deliveryInitiatedAt = clock.instant(), deliveryTracked = true))
-                try {
-                    requireReleaseOpen()
-                } catch (failure: Exception) {
-                    saveDelivery(jti, record)
-                    throw failure
-                }
-            }
+        } catch (failure: Exception) {
+            saveDelivery(jti, record)
+            throw failure
         }
+    }
 
-    @Synchronized fun confirmDelivery(jti: String) = withLockedState(reuseLoaded = true) {
-        // Reload after streaming so confirmation cannot restore bytes erased by teardown or replay.
-        val current = batches[jti] ?: return@withLockedState
-        if (current.phase == BatchPhase.COMMITTED && current.deliveryInitiatedAt != null && current.deliveredAt == null) {
-            saveDelivery(jti, current.copy(deliveredAt = clock.instant()))
-        }
+    /** Records the END_STREAM flush. Reloads first, so a confirmation cannot restore bytes erased by teardown or replay. */
+    @Synchronized fun confirmDelivery(jti: String) = mutate(JournalWrite.SETTLEMENT, reuseLoaded = true) {
+        val current = batches[jti]?.takeIf { it.phase == BatchPhase.COMMITTED } ?: return@mutate
+        val confirmed = current.delivery.confirm(clock.instant())
+        if (confirmed != current.delivery) saveDelivery(jti, current.copy(delivery = confirmed))
     }
 
     private fun saveDelivery(jti: String, record: BatchRecord) {
@@ -766,7 +837,7 @@ internal class AttestationStateStore(
         batches[jti] = record
     }
 
-    @Synchronized fun cutover(generationId: Long, now: Instant) = withLockedState {
+    @Synchronized fun cutover(generationId: Long, now: Instant) = mutate {
         val record = batches.values.singleOrNull { it.generationId == generationId && it.phase == BatchPhase.COMMITTED }
             ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val existing = record.cutoverAt
@@ -775,7 +846,7 @@ internal class AttestationStateStore(
             // accept the original fractional cutover idempotently without lowering the retirement barrier.
             val ceilingMatch = existing.nano == 0 && now.nano > 0 && ceilEpochSecond(now) == existing.epochSecond
             if (!ceilingMatch) throw ProtocolFailure(FailureReason.CONFLICT)
-            return@withLockedState
+            return@mutate
         }
         val updated = record.copy(cutoverAt = now)
         val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
@@ -783,7 +854,7 @@ internal class AttestationStateStore(
         batches[record.grantJti] = updated
     }
 
-    @Synchronized fun markRetired(generationId: Long, at: Instant) = withLockedState {
+    @Synchronized fun markRetired(generationId: Long, at: Instant) = mutate(JournalWrite.SETTLEMENT) {
         val record = batches.values.singleOrNull { it.generationId == generationId } ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val updated = record.copy(retiredAt = at)
         val stagedBatches = LinkedHashMap(batches).apply { put(record.grantJti, updated) }
@@ -795,6 +866,7 @@ internal class AttestationStateStore(
         batches.values.filter { it.phase == BatchPhase.COMMITTED }.map(BatchRecord::copySafe)
     }
     @Synchronized fun snapshot(): List<BatchRecord> = withLockedState { batches.values.map(BatchRecord::copySafe) }
+    @Synchronized fun teardownTombstones(): List<TeardownTombstone> = withLockedState { tombstones.values.toList() }
     @Synchronized fun nonceCount(): Int = withLockedState { nonces.size }
     @Synchronized fun dpopReplayCount(): Int = withLockedState { dpopReplay.size }
 
@@ -821,22 +893,19 @@ internal class AttestationStateStore(
         if (invalidNonceEpochs.containsKey("$familyJkt:$epochId")) throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
     }
 
+    /** Persists the pending cleanup before any remote call, so a crash or counterpart failure resumes cleanly. */
     @Synchronized fun recordInvalidNonceCleanup(
         familyJkt: String,
         command: EpochTerminalizationCommand,
         now: Instant,
-    ): InvalidNonceRecord = withLockedState {
+    ): InvalidNonceRecord = mutate {
         val key = "$familyJkt:${command.epochId}"
-        val existing = invalidNonceEpochs[key]
-        if (existing != null) {
-            if (!existing.complete && existing.matchesCommand(command)) {
-                return@withLockedState existing
-            }
+        invalidNonceEpochs[key]?.let { existing ->
+            if (!existing.complete && existing.matchesCommand(command)) return@mutate existing
             throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
         }
         if (command.grantJti in batches || command.grantJti in allocationIntents) throw ProtocolFailure(FailureReason.CONFLICT)
         val activeRestart = familyRestartStates[familyJkt]?.takeIf { sameUtcDay(it.firstOccurredAt, now) }
-        val isSecond = activeRestart != null
         val record = InvalidNonceRecord(
             familyJkt = familyJkt,
             epochId = command.epochId,
@@ -844,16 +913,10 @@ internal class AttestationStateStore(
             accessTokenJti = command.accessTokenJti,
             wiaDigest = command.wiaDigest,
             kaDigest = command.kaDigest,
-            pidCleaned = false,
-            walletCleaned = false,
-            isSecond = isSecond,
+            isSecond = activeRestart != null,
             recordedAt = now,
         )
-        val nextRestart = if (activeRestart != null) {
-            activeRestart.copy(exhausted = true)
-        } else {
-            FamilyRestartState(familyJkt, command.epochId, now, exhausted = false)
-        }
+        val nextRestart = activeRestart?.copy(exhausted = true) ?: FamilyRestartState(familyJkt, command.epochId, now)
         val stagedEpochs = LinkedHashMap(invalidNonceEpochs).apply { put(key, record) }
         val stagedRestarts = LinkedHashMap(familyRestartStates).apply { put(familyJkt, nextRestart) }
         persistUnlocked(invalidNonceEpochRows = stagedEpochs, familyRestartRows = stagedRestarts)
@@ -865,47 +928,16 @@ internal class AttestationStateStore(
     @Synchronized fun markInvalidNonceCleanupStep(
         familyJkt: String,
         epochId: String,
-        pidCleaned: Boolean? = null,
-        walletCleaned: Boolean? = null,
-    ): InvalidNonceRecord = withLockedState {
+        step: CleanupStep,
+    ): InvalidNonceRecord = mutate(JournalWrite.SETTLEMENT) {
         val key = "$familyJkt:$epochId"
         val current = invalidNonceEpochs[key] ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        val updated = current.copy(
-            pidCleaned = pidCleaned ?: current.pidCleaned,
-            walletCleaned = walletCleaned ?: current.walletCleaned,
-        )
-        if (updated == current) return@withLockedState current
+        if (step in current.cleaned) return@mutate current
+        val updated = current.copy(cleaned = current.cleaned + step)
         val staged = LinkedHashMap(invalidNonceEpochs).apply { put(key, updated) }
         persistUnlocked(invalidNonceEpochRows = staged)
         invalidNonceEpochs[key] = updated
         updated
-    }
-
-    @Synchronized fun terminalizeInvalidNonce(familyJkt: String, epochId: String, grantJti: String) = withLockedState {
-        requireEpochOpen(familyJkt, epochId)
-        if (grantJti in batches || grantJti in allocationIntents) throw ProtocolFailure(FailureReason.CONFLICT)
-        val now = clock.instant()
-        val key = "$familyJkt:$epochId"
-        val activeRestart = familyRestartStates[familyJkt]?.takeIf { sameUtcDay(it.firstOccurredAt, now) }
-        val record = InvalidNonceRecord(
-            familyJkt = familyJkt,
-            epochId = epochId,
-            grantJti = grantJti,
-            accessTokenJti = "",
-            wiaDigest = "",
-            kaDigest = "",
-            pidCleaned = true,
-            walletCleaned = true,
-            isSecond = activeRestart != null,
-            recordedAt = now,
-        )
-        val nextRestart = activeRestart?.copy(exhausted = true)
-            ?: FamilyRestartState(familyJkt, epochId, now, exhausted = false)
-        val staged = LinkedHashMap(invalidNonceEpochs).apply { put(key, record) }
-        val stagedRestarts = LinkedHashMap(familyRestartStates).apply { put(familyJkt, nextRestart) }
-        persistUnlocked(invalidNonceEpochRows = staged, familyRestartRows = stagedRestarts)
-        invalidNonceEpochs[key] = record
-        familyRestartStates[familyJkt] = nextRestart
     }
 
     private val stagingPrefix get() = ".${absolutePath.fileName}.attestation-"
@@ -934,14 +966,16 @@ internal class AttestationStateStore(
         invalidNonceEpochRows: Map<String, InvalidNonceRecord> = invalidNonceEpochs,
         familyRestartRows: Map<String, FamilyRestartState> = familyRestartStates,
         batchRowsMap: Map<String, BatchRecord> = batches,
+        tombstoneRows: Collection<TeardownTombstone> = tombstones.values,
         extendedTokenRows: Map<String, Instant> = extendedTokenUses,
         storedLastGenerationId: Long = lastGenerationId,
         storedTeardownErased: Boolean = teardownErased,
         beforePublish: () -> Unit = {},
     ) {
+        val write = checkNotNull(activeWrite) { "attestation journal write outside a guarded mutation" }
         val parent = Files.createDirectories(absolutePath.parent)
         val bytes = Jcs.encode(toNode(nonceRows, dpopReplayRows, allocationIntentRows, invalidNonceEpochRows,
-            familyRestartRows, batchRowsMap, extendedTokenRows, storedLastGenerationId, storedTeardownErased))
+            familyRestartRows, batchRowsMap, tombstoneRows, extendedTokenRows, storedLastGenerationId, storedTeardownErased))
         val temporary = Files.createTempFile(parent, stagingPrefix, ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -950,6 +984,7 @@ internal class AttestationStateStore(
                 file.force(true)
             }
             FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
+                requireJournalOpen(write)
                 beforePublish()
                 Files.move(temporary, absolutePath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 directory.force(true)
@@ -962,6 +997,7 @@ internal class AttestationStateStore(
     private fun reloadUnlocked() {
         val loadedNonces = linkedMapOf<String, NonceState>()
         val loadedBatches = linkedMapOf<String, BatchRecord>()
+        val loadedTombstones = linkedMapOf<Long, TeardownTombstone>()
         val loadedAllocationIntents = linkedMapOf<String, AllocationIntent>()
         val loadedDpopReplay = linkedMapOf<String, Instant>()
         val loadedExtendedTokenUses = linkedMapOf<String, Instant>()
@@ -1021,8 +1057,11 @@ internal class AttestationStateStore(
                 val key = row["epoch_id"].asString()
                 val familyJkt = text(row, "family_jkt") ?: key.substringBefore(':')
                 val epochPart = text(row, "epoch") ?: key.substringAfter(':')
-                val pidCleaned = row["pid_cleaned"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: true
-                val walletCleaned = row["wallet_cleaned"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: true
+                // Rows written before resumable cleanup existed were only recorded once both legs completed.
+                val cleaned = buildSet {
+                    if (row["pid_cleaned"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() != false) add(CleanupStep.PID)
+                    if (row["wallet_cleaned"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() != false) add(CleanupStep.WALLET)
+                }
                 val isSecond = row["is_second"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() ?: (row["count"]?.asInt() == 2)
                 loadedInvalidNonceEpochs[key] = InvalidNonceRecord(
                     familyJkt = familyJkt,
@@ -1031,8 +1070,7 @@ internal class AttestationStateStore(
                     accessTokenJti = text(row, "access_token_jti") ?: "",
                     wiaDigest = text(row, "wia_digest") ?: "",
                     kaDigest = text(row, "ka_digest") ?: "",
-                    pidCleaned = pidCleaned,
-                    walletCleaned = walletCleaned,
+                    cleaned = cleaned,
                     isSecond = isSecond,
                     recordedAt = time(row, "recorded_at"),
                 )
@@ -1052,50 +1090,22 @@ internal class AttestationStateStore(
                 val phase = BatchPhase.valueOf(row["phase"].asString())
                 val replayed = row["replayed"].asBoolean()
                 if (row["teardown_erased"]?.takeUnless(JsonNodeNull::isNull)?.asBoolean() == true) {
-                    val generationId = row["generation_id"].asLong()
-                    val association = StatusAssociation(
-                        text(row, "profile_id") ?: CanonicalAttestationProfile.profileId,
-                        text(row, "run_id") ?: "",
-                        "",
-                        UpstreamStatus("", 0, Instant.EPOCH),
-                        UpstreamStatus("", 0, Instant.EPOCH),
-                        emptyList(),
-                        Instant.EPOCH,
-                        Instant.EPOCH,
-                    )
-                    val record = BatchRecord(
+                    val tombstone = TeardownTombstone(
+                        profileId = text(row, "profile_id") ?: CanonicalAttestationProfile.profileId,
+                        runId = text(row, "run_id") ?: "",
+                        generationId = row["generation_id"].asLong(),
+                        phase = phase,
                         bindingDigest = row["binding_digest"].asString(),
                         requestDigest = row["request_digest"].asString(),
-                        grantJti = "",
-                        grantExpiresAt = Instant.EPOCH,
-                        accessTokenJti = "",
-                        accessTokenExpiresAt = Instant.EPOCH,
-                        epochId = "",
-                        wiaDigest = "",
-                        kaDigest = "",
-                        nonce = "",
-                        nonceExpiresAt = Instant.EPOCH,
-                        proofExpiresAt = Instant.EPOCH,
-                        dpopJkt = "",
-                        association = association,
-                        generationId = generationId,
-                        credentials = emptyList(),
-                        response = ExactBytes(ByteArray(0)),
-                        phase = phase,
                         statusEvidenceDigest = text(row, "status_evidence_digest"),
-                        retirementReceipt = "",
                         committedAt = time(row, "committed_at"),
-                        replayed = true,
                         cutoverAt = time(row, "cutover_at"),
                         retiredAt = time(row, "retired_at"),
                         priorGenerationId = row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue(),
-                        deliveredAt = time(row, "delivered_at"),
-                        deliveryTracked = true,
-                        deliveryInitiatedAt = time(row, "delivery_initiated_at"),
-                        teardownErased = true,
+                        delivery = Delivery.decode(true, time(row, "delivery_initiated_at"), time(row, "delivered_at")),
                         retirementReceiptDigest = text(row, "retirement_receipt_digest"),
                     )
-                    loadedBatches["erased:$generationId"] = record
+                    loadedTombstones[tombstone.generationId] = tombstone
                     return@forEach
                 }
                 val associationNode = row["association"]
@@ -1122,16 +1132,18 @@ internal class AttestationStateStore(
                     response, phase,
                     text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
                     replayed, time(row, "cutover_at"), time(row, "retired_at"),
-                    row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue(), time(row, "delivered_at"),
-                    deliveryTracked = phase != BatchPhase.COMMITTED || row.has("delivery_initiated_at"),
-                    deliveryInitiatedAt = time(row, "delivery_initiated_at"),
-                    teardownErased = false,
-                    retirementReceiptDigest = text(row, "retirement_receipt_digest"))
+                    row["prior_generation_id"]?.takeUnless(JsonNodeNull::isNull)?.longValue(),
+                    Delivery.decode(
+                        tracked = phase != BatchPhase.COMMITTED || row.has("delivery_initiated_at"),
+                        initiatedAt = time(row, "delivery_initiated_at"),
+                        confirmedAt = time(row, "delivered_at"),
+                    ))
                 loadedBatches[record.grantJti] = record
             }
         }
         nonces.clear(); nonces.putAll(loadedNonces)
         batches.clear(); batches.putAll(loadedBatches)
+        tombstones.clear(); tombstones.putAll(loadedTombstones)
         allocationIntents.clear(); allocationIntents.putAll(loadedAllocationIntents)
         dpopReplay.clear(); dpopReplay.putAll(loadedDpopReplay)
         extendedTokenUses.clear(); extendedTokenUses.putAll(loadedExtendedTokenUses)
@@ -1141,6 +1153,7 @@ internal class AttestationStateStore(
         lastGenerationId = maxOf(
             loadedLastGenerationId,
             loadedBatches.values.maxOfOrNull(BatchRecord::generationId) ?: 0L,
+            loadedTombstones.keys.maxOrNull() ?: 0L,
             loadedAllocationIntents.values.mapNotNull(AllocationIntent::generationId).maxOrNull() ?: 0L,
         )
     }
@@ -1152,6 +1165,7 @@ internal class AttestationStateStore(
         storedInvalidNonceEpochs: Map<String, InvalidNonceRecord>,
         storedFamilyRestarts: Map<String, FamilyRestartState>,
         storedBatches: Map<String, BatchRecord>,
+        storedTombstones: Collection<TeardownTombstone>,
         storedExtendedTokens: Map<String, Instant>,
         storedLastGenerationId: Long,
         storedTeardownErased: Boolean,
@@ -1208,8 +1222,8 @@ internal class AttestationStateStore(
                     .put("access_token_jti", record.accessTokenJti)
                     .put("wia_digest", record.wiaDigest)
                     .put("ka_digest", record.kaDigest)
-                    .put("pid_cleaned", record.pidCleaned)
-                    .put("wallet_cleaned", record.walletCleaned)
+                    .put("pid_cleaned", CleanupStep.PID in record.cleaned)
+                    .put("wallet_cleaned", CleanupStep.WALLET in record.cleaned)
                     .put("is_second", record.isSecond)
                 record.recordedAt?.let { node.putInstant("recorded_at", it) }
                 rows.add(node)
@@ -1230,29 +1244,6 @@ internal class AttestationStateStore(
         }
         val batchRows = JSON.createArrayNode()
         storedBatches.values.forEach { record ->
-            if (record.teardownErased) {
-                val erasedNode = JSON.createObjectNode()
-                    .put("teardown_erased", true)
-                    .put("profile_id", record.association.profileId)
-                    .put("run_id", record.association.runId)
-                    .put("generation_id", record.generationId)
-                    .put("phase", record.phase.name)
-                    .put("binding_digest", record.bindingDigest)
-                    .put("request_digest", record.requestDigest)
-                    .put("status_evidence_digest", record.statusEvidenceDigest)
-                    .putInstant("committed_at", record.committedAt)
-                    .putCeilingInstant("cutover_at", record.cutoverAt)
-                    .putInstant("retired_at", record.retiredAt)
-                    .put("replayed", true)
-                    .put("response", "")
-                    .set("credentials", JSON.createArrayNode())
-                record.retirementReceiptDigest?.let { erasedNode.put("retirement_receipt_digest", it) }
-                record.priorGenerationId?.let { erasedNode.put("prior_generation_id", it) }
-                if (record.deliveredAt != null) erasedNode.putCeilingInstant("delivered_at", record.deliveredAt)
-                if (record.deliveryInitiatedAt != null) erasedNode.putCeilingInstant("delivery_initiated_at", record.deliveryInitiatedAt)
-                batchRows.add(erasedNode)
-                return@forEach
-            }
             val association = JSON.createObjectNode().put("association_id", record.association.associationId)
                 .put("created_at", record.association.createdAt.epochSecond).put("expires_at", record.association.expiresAt.epochSecond)
                 .put("profile_id", record.association.profileId).put("run_id", record.association.runId)
@@ -1275,16 +1266,50 @@ internal class AttestationStateStore(
                 .put("retirement_receipt", record.retirementReceipt).put("status_evidence_digest", record.statusEvidenceDigest)
                 .put("wia_digest", record.wiaDigest).set("association", association)
                 .set("credentials", JSON.createArrayNode().also { a -> record.credentials.forEach { a.add(B64.encodeToString(it.bytes())) } })
-            // Older sweepers treat an absent confirmation field conservatively during dispatch.
-            if (record.deliveredAt != null || (record.deliveryTracked && record.deliveryInitiatedAt == null)) {
-                batchNode.putCeilingInstant("delivered_at", record.deliveredAt)
-            }
-            if (record.deliveryTracked) batchNode.putCeilingInstant("delivery_initiated_at", record.deliveryInitiatedAt)
+            batchNode.putDelivery(record.delivery)
             record.priorGenerationId?.let { batchNode.put("prior_generation_id", it) }
             batchRows.add(batchNode)
         }
+        storedTombstones.forEach { tombstone ->
+            val node = JSON.createObjectNode()
+                .put("teardown_erased", true)
+                .put("profile_id", tombstone.profileId)
+                .put("run_id", tombstone.runId)
+                .put("generation_id", tombstone.generationId)
+                .put("phase", tombstone.phase.name)
+                .put("binding_digest", tombstone.bindingDigest)
+                .put("request_digest", tombstone.requestDigest)
+                .put("status_evidence_digest", tombstone.statusEvidenceDigest)
+                .putInstant("committed_at", tombstone.committedAt)
+                .putCeilingInstant("cutover_at", tombstone.cutoverAt)
+                .putInstant("retired_at", tombstone.retiredAt)
+                .put("replayed", true)
+                .put("response", "")
+                .set("credentials", JSON.createArrayNode())
+            tombstone.retirementReceiptDigest?.let { node.put("retirement_receipt_digest", it) }
+            tombstone.priorGenerationId?.let { node.put("prior_generation_id", it) }
+            tombstone.delivery.confirmedAt?.let { node.putCeilingInstant("delivered_at", it) }
+            tombstone.delivery.initiatedAt?.let { node.putCeilingInstant("delivery_initiated_at", it) }
+            batchRows.add(node)
+        }
         root.set("batches", batchRows)
         return root
+    }
+
+    /**
+     * Older sweepers treat an absent confirmation field conservatively during dispatch, so a tracked row always carries
+     * `delivery_initiated_at` and carries `delivered_at` unless it is genuinely in flight. Untracked legacy rows keep
+     * their original shape.
+     */
+    private fun ObjectNode.putDelivery(delivery: Delivery): ObjectNode {
+        when (delivery) {
+            is Delivery.Untracked -> delivery.confirmedAt?.let { putCeilingInstant("delivered_at", it) }
+            Delivery.NotStarted -> putNull("delivered_at").putNull("delivery_initiated_at")
+            is Delivery.InFlight -> putCeilingInstant("delivery_initiated_at", delivery.initiatedAt)
+            is Delivery.Confirmed -> putCeilingInstant("delivered_at", delivery.confirmedAt)
+                .putCeilingInstant("delivery_initiated_at", delivery.initiatedAt)
+        }
+        return this
     }
 
     private fun ceilEpochSecond(value: Instant): Long =

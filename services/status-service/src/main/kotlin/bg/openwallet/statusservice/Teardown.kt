@@ -44,15 +44,10 @@ class FinalPidSnapshotBuilder(
             all.any { it.epoch != epoch.sequence || it.issuedAt != at || it.expiresAt != expiresAt }
         ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
         all.forEach { published ->
-            val payload = CompactJwsCodec(signer).verify(
-                published.compact.bytes(), "statuslist+jwt",
-                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
-                statusHeader = true,
-            )
-            if (payload["sub"]?.asString() != published.uri || payload["profile_id"]?.asString() != profileId ||
-                payload["run_id"]?.asString() != runId || payload["pid_status_epoch"]?.asLong() != epoch.sequence ||
-                payload["iat"]?.asLong() != at.epochSecond || payload["exp"]?.asLong() != expiresAt.epochSecond
-            ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+            val payload = signer.verifyPidStatusListJws(published.compact.bytes(), published.uri, profileId, runId, epoch.sequence)
+            if (payload["iat"]?.asLong() != at.epochSecond || payload["exp"]?.asLong() != expiresAt.epochSecond) {
+                throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+            }
         }
         val payload = snapshotPayload(at, expiresAt, epoch,
             mdoc.map { it.uri to sha256Hex(it.compact.bytes()) }, sdJwt.map { it.uri to sha256Hex(it.compact.bytes()) })
@@ -88,9 +83,7 @@ class FinalPidSnapshotBuilder(
     ): PairSnapshotHead {
         val input = template.signingInput(lists.map { sha256Hex(it.compact.bytes()) })
         val compact = assembleCompactJws(input, signature)
-        CompactJwsCodec(signer).verify(compact.bytes(), SNAPSHOT_TYP, setOf(
-            "profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists",
-        ), statusHeader = false)
+        CompactJwsCodec(signer).verify(compact.bytes(), SNAPSHOT_TYP, PID_SNAPSHOT_FIELDS, statusHeader = false)
         return PairSnapshotHead(epoch.sequence, at, expiresAt, epoch.previousDigest, compact)
     }
 
@@ -99,7 +92,7 @@ class FinalPidSnapshotBuilder(
     ) = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
         .put("sequence", epoch.sequence).put("issued_at", at.toString()).put("expires_at", expiresAt.toString())
         .put("previous_digest", epoch.previousDigest)
-        .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
+        .set(PidStatusLane.MDOC.snapshotField, rows(mdoc)).set(PidStatusLane.SD_JWT.snapshotField, rows(sdJwt))
 
     private fun rows(lists: List<Pair<String, String>>) = JSON.createArrayNode().also { array ->
         val sorted = lists.sortedBy { it.first }

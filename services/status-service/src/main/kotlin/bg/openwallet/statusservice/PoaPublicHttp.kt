@@ -439,9 +439,9 @@ internal class PoaPublicHttp(
             receiptRun != inputs.runId || receiptTarget != "INVALID" ||
             receiptIat == null || receiptExp == null || receiptIat > now.epochSecond + 5 ||
             now.epochSecond >= receiptExp || receiptExp != inputs.plannedTeardown.epochSecond ||
-            receiptJti == null || runCatching { decodeB64(receiptJti).size == 16 }.getOrDefault(false).not() ||
-            familyDpopJkt == null || runCatching { decodeB64(familyDpopJkt).size == 32 }.getOrDefault(false).not() ||
-            successorAssocId == null || runCatching { decodeB64(successorAssocId).size == 16 }.getOrDefault(false).not() ||
+            receiptJti == null || !isCanonicalB64Octets(receiptJti, 16) ||
+            familyDpopJkt == null || !isCanonicalB64Octets(familyDpopJkt, 32) ||
+            successorAssocId == null || !isCanonicalB64Octets(successorAssocId, 16) ||
             predecessorGeneration == null || successorGeneration == null ||
             predecessorGeneration <= 0 || successorGeneration <= predecessorGeneration
         ) {
@@ -719,20 +719,11 @@ internal class PoaPublicHttp(
         val expectedAth = B64.encodeToString(sha256(ascii(receipt)))
         if (htm != "POST" || htu != expectedHtu || ath != expectedAth ||
             iat == null || iat < now.epochSecond - 60 || iat > now.epochSecond + 5 ||
-            jti == null || !isCanonicalBase64UrlOctets(jti, 16)
+            jti == null || !isCanonicalB64Octets(jti, 16)
         ) {
             throw WalletRetirementFailure(401, "INVALID_DPOP")
         }
         return sha256Hex(ascii("$thumbprint:$jti")) to Instant.ofEpochSecond(iat + 65)
-    }
-
-    private fun isCanonicalBase64UrlOctets(value: String, expectedOctets: Int): Boolean {
-        val decoded = try {
-            decodeB64(value)
-        } catch (_: Exception) {
-            return false
-        }
-        return decoded.size == expectedOctets && B64.encodeToString(decoded) == value
     }
 
     private fun parseP256Jwk(jwk: ObjectNode): Pair<ECPublicKey, String> {

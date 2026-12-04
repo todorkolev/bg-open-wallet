@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
         session.trustedIacaSource = { trust.iacaRoots() }
         session.documentTrustSource = { trust.poaTrust }
         session.presentationTimeSource = { trust.trustedTime?.now() }
-        val statusChecker = OfflineTokenStatusListChecker({ trust.poaTrust }, trust::currentStatusBundle)
+        val statusChecker = OfflineTokenStatusListChecker({ trust.poaTrust }, bundle = trust::currentStatusBundle)
         session.statusCheckerSource = { statusChecker }
         refreshSetup()
         check(applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP == 0)

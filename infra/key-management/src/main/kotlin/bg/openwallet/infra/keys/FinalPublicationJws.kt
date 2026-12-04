@@ -317,5 +317,4 @@ internal fun requireFinalPidSnapshot(
     return link
 }
 
-private fun JsonObject.text(name: String) = members.getValue(name).stringValue()
 private fun JsonObject.integer(name: String) = members.getValue(name).integerValue()

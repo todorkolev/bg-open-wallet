@@ -2,6 +2,7 @@ package bg.openwallet.integration.truststatus
 
 import bg.openwallet.infra.keys.FinalStatusListDigest
 import bg.openwallet.statusservice.PairSnapshotHead
+import bg.openwallet.statusservice.PidStatusLane
 import bg.openwallet.statusservice.StatusListType
 import bg.openwallet.trustpublication.ProjectionHead
 import bg.openwallet.trustpublication.TrustedTimeState
@@ -120,8 +121,8 @@ class AtomicTrustStatusCache(
             val (mdoc, mdocExpiry) = verifyLists(candidate.pidMdocLists, StatusListType.PID_MDOC, candidate.pidSnapshotHead.sequence, now)
             val (sd, sdExpiry) = verifyLists(candidate.pidSdJwtVcLists, StatusListType.PID_SD_JWT_VC, candidate.pidSnapshotHead.sequence, now)
             if (mdoc.isEmpty() || sd.isEmpty()) reject(CacheRejectionReason.PARTIAL)
-            val expectedMdoc = snapshotRows(pid["pid_mdoc_lists"])
-            val expectedSd = snapshotRows(pid["pid_sd_jwt_vc_lists"])
+            val expectedMdoc = snapshotRows(pid[PidStatusLane.MDOC.snapshotField])
+            val expectedSd = snapshotRows(pid[PidStatusLane.SD_JWT.snapshotField])
             if (expectedMdoc != mdoc.mapValues { sha256(it.value) } || expectedSd != sd.mapValues { sha256(it.value) }) {
                 reject(CacheRejectionReason.PARTIAL)
             }
@@ -222,14 +223,10 @@ class AtomicTrustStatusCache(
         if (lists.any { it.type != expectedType } || lists.map(CandidateStatusList::uri).distinct().size != lists.size) {
             reject(CacheRejectionReason.MIXED_EPOCH)
         }
-        val expectedLane = when (expectedType) {
-            StatusListType.PID_MDOC -> "pid-mdoc"
-            StatusListType.PID_SD_JWT_VC -> "pid-sd-jwt"
-            else -> reject(CacheRejectionReason.INVALID_WIRE)
-        }
+        val expectedLane = PidStatusLane.of(expectedType) ?: reject(CacheRejectionReason.INVALID_WIRE)
         var earliestExpiry: Instant? = null
         val verified = lists.sortedBy(CandidateStatusList::uri).associate { list ->
-            if (!isCanonicalPidLaneUri(expectedLane, runId, list.uri)) reject(CacheRejectionReason.INVALID_WIRE)
+            if (!expectedLane.isCanonicalUri(runId, list.uri)) reject(CacheRejectionReason.INVALID_WIRE)
             val raw = list.compact
             val body = payload(raw)
             requireNamespace(body)
@@ -242,13 +239,6 @@ class AtomicTrustStatusCache(
             list.uri to raw.copyOf()
         }
         return verified to earliestExpiry
-    }
-
-    private fun isCanonicalPidLaneUri(lane: String, runId: String, uri: String): Boolean {
-        val prefix = "https://status.bg-open-wallet.test/$lane/v1/$runId/"
-        if (!uri.startsWith(prefix)) return false
-        val id = uri.substring(prefix.length)
-        return id.matches(CANONICAL_LIST_ID) && id != "." && id != ".."
     }
 
     private fun snapshotRows(node: JsonNode?): Map<String, String> {
@@ -295,7 +285,6 @@ class AtomicTrustStatusCache(
 
     private companion object {
         val JSON = ObjectMapper()
-        val CANONICAL_LIST_ID = Regex("[A-Za-z0-9._~-]+")
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

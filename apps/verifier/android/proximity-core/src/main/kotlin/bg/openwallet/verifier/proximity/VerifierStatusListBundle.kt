@@ -267,22 +267,11 @@ class VerifierStatusListBundle private constructor(
 }
 
 /** Resolves locally provisioned snapshots under the dedicated proof-of-age status trust domain. */
-class OfflineTokenStatusListChecker private constructor(
-    private val trust: () -> PoaVerifierTrust?,
-    private val maxOfflineAge: Duration,
+class OfflineTokenStatusListChecker(
+    private val trust: () -> PoaVerifierTrust? = { null },
+    maxOfflineAge: Duration = StatusListFreshness.MAX_OFFLINE_AGE,
     private val bundle: () -> VerifierStatusListBundle?,
 ) : CredentialStatusChecker {
-    constructor(
-        trust: () -> PoaVerifierTrust? = { null },
-        bundle: () -> VerifierStatusListBundle?,
-    ) : this(trust, Duration.ofHours(24), bundle)
-
-    constructor(
-        trust: () -> PoaVerifierTrust? = { null },
-        bundle: () -> VerifierStatusListBundle?,
-        maxOfflineAge: Duration,
-    ) : this(trust, maxOfflineAge, bundle)
-
     private val verifier = TokenStatusListVerifier(maxCacheLifetime = maxOfflineAge)
 
     override fun status(reference: MsoStatusReference, now: Instant, issuingIaca: X509Certificate): CredentialStatus =

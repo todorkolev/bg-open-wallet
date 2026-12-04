@@ -6,6 +6,7 @@ import bg.openwallet.infra.keys.requireFinalStatusPacking
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -143,11 +144,7 @@ class FileFinalStatusPublicationSource(
         val manifestPath = directory.resolve(manifestFileName)
         val resolved = runCatching { resolveContainedRegularFile(manifestPath, allowContainedSymlink = true) }.getOrNull()
             ?: return null
-        val bytes = runCatching {
-            Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
-                stream.readNBytes(MAX_MANIFEST_BYTES + 1).also { require(it.size in 1..MAX_MANIFEST_BYTES) }
-            }
-        }.getOrNull() ?: return null
+        val bytes = readBoundedNoFollow(resolved, MAX_MANIFEST_BYTES) ?: return null
         return runCatching { parseFinalManifest(bytes, profile, runId, requireFileLocations = true) }.getOrNull()
     }
 
@@ -157,12 +154,7 @@ class FileFinalStatusPublicationSource(
             ?: return null
         val canonicalDir = runCatching { directory.toRealPath() }.getOrNull() ?: return null
         if (!resolved.startsWith(canonicalDir) || resolved == canonicalDir) return null
-        val bytes = runCatching {
-            Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { stream ->
-                stream.readNBytes(profile.chainObjectMaximumBytes + 1)
-                    .also { require(it.size in 1..profile.chainObjectMaximumBytes) }
-            }
-        }.getOrNull() ?: return null
+        val bytes = readBoundedNoFollow(resolved, profile.chainObjectMaximumBytes) ?: return null
         return bytes.takeIf { sha256Hex(it) == expectedDigest }
     }
 }
@@ -249,15 +241,20 @@ class HttpFinalStatusPublicationSource(
             runCatching { response.body().close() }
             return null
         }
-        return runCatching {
-            response.body().use { stream ->
-                stream.readNBytes(maxBytes + 1).also { require(it.size in 1..maxBytes) }
-            }
-        }.getOrNull()
+        return response.body().readBounded(maxBytes)
     }
 }
 
 private const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+
+/** Reads a non-empty body of at most [maxBytes] and closes the stream; anything larger, empty or failing is null. */
+private fun InputStream.readBounded(maxBytes: Int): ByteArray? = runCatching {
+    use { stream -> stream.readNBytes(maxBytes + 1).also { require(it.size in 1..maxBytes) } }
+}.getOrNull()
+
+private fun readBoundedNoFollow(file: Path, maxBytes: Int): ByteArray? = runCatching {
+    Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+}.getOrNull()?.readBounded(maxBytes)
 
 private fun defaultFinalStatusHttpClient(): HttpClient = HttpClient.newBuilder()
     .followRedirects(HttpClient.Redirect.NEVER)

@@ -15,6 +15,7 @@ import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.security.cert.X509Certificate
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
@@ -57,7 +58,33 @@ internal data class PidReplenishmentGrant(
     val keyAlias: String,
 )
 
-/** Pending aliases and refresh grants share one encrypted, atomic journal. */
+/**
+ * A bounded, digest-only record that a PoA family ended NON_ENROLLED. It holds no run or issuance
+ * identifier and is pruned once [expiresAt] passes.
+ */
+internal data class NonEnrolledReceipt(val bindingSha256: String, val outcome: String, val expiresAt: Instant) {
+    fun isExpired(now: Instant) = !now.isBefore(expiresAt)
+
+    fun toRow() = mapOf("binding_sha256" to bindingSha256, "outcome" to outcome, "expires_at" to expiresAt.epochSecond.toString())
+
+    companion object {
+        /** Retention never exceeds one day, nor the planned teardown when that comes first. */
+        val MAX_RETENTION: Duration = Duration.ofDays(1)
+
+        fun boundedExpiry(now: Instant, plannedTeardown: Instant?): Instant =
+            listOfNotNull(now.plus(MAX_RETENTION), plannedTeardown).min()
+
+        fun fromRow(row: Map<String, String>): NonEnrolledReceipt? {
+            val expiresAt = row["expires_at"]?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: return null
+            return NonEnrolledReceipt(row["binding_sha256"] ?: return null, row["outcome"] ?: return null, expiresAt)
+        }
+    }
+}
+
+/**
+ * Pending aliases and refresh grants share one encrypted, atomic journal. Rows are keyed by a
+ * holder-key alias, or by a [ReservedRow] prefix for PoA flows, pending deletions and receipts.
+ */
 internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = { null }) {
     constructor(storage: EncryptedWalletStorage) : this({ storage })
 
@@ -81,7 +108,7 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
     @Synchronized
     fun sweep(destroy: (String) -> Unit) = update { rows ->
         rows.entries.removeIf { (alias, row) ->
-            if (alias.startsWith("poa:") || alias.startsWith("outcome:")) {
+            if (ReservedRow.of(alias) != null) {
                 false
             } else if (row.containsKey("refresh_token")) {
                 row["ordinary_alias"]?.let(destroy)
@@ -115,7 +142,7 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
             ?.let { (alias, row) -> PidReplenishmentGrant(runId, issuanceId, row.getValue("refresh_token"), alias) }
 
     @Synchronized
-    fun poaFlow(issuanceId: String): Map<String, String> = load()["poa:$issuanceId"].orEmpty()
+    fun poaFlow(issuanceId: String): Map<String, String> = load()[ReservedRow.POA_FLOW.key(issuanceId)].orEmpty()
 
     @Synchronized
     fun savePoaFlow(grant: PidReplenishmentGrant, flow: Map<String, String>, rotatedToken: String?) = update { rows ->
@@ -125,7 +152,7 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
             check(family["refresh_token"] == grant.refreshToken)
             rows[grant.keyAlias] = family + ("refresh_token" to rotatedToken)
         }
-        rows["poa:${grant.issuanceTransactionId}"] = flow
+        rows[ReservedRow.POA_FLOW.key(grant.issuanceTransactionId)] = flow
     }
 
     @Synchronized
@@ -136,6 +163,10 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
         rows[prior.keyAlias] = row + ("refresh_token" to refreshToken)
     }
 
+    /**
+     * Removes the family's grant and in-flight PoA flow, journals their holder keys for deletion,
+     * optionally records a [NonEnrolledReceipt], then performs the journaled deletions.
+     */
     @Synchronized
     fun retire(
         runId: String,
@@ -143,37 +174,26 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
         outcome: String?,
         destroy: (String) -> Unit,
         terminalRequestBinding: ByteArray? = null,
-        expiresAt: Instant? = null,
+        plannedTeardown: Instant? = null,
         now: Instant = Instant.now(),
     ) {
         update { rows ->
             pruneExpiredReceipts(rows, now)
-            val entry = rows.entries.singleOrNull { (_, row) -> row["run_id"] == runId && row["issuance_id"] == issuanceId }
-            val epoch = rows.remove("poa:$issuanceId")
-            val aliases = buildList {
-                entry?.let { add(it.key) }
-                addAll(epoch?.get("aliases").orEmpty().split(',').filter(String::isNotEmpty))
-            }
-            entry?.let { rows.remove(it.key) }
-            val deletionKey = "delete:" + LivePidPairActivation.sha256Hex("$runId:$issuanceId".toByteArray(Charsets.UTF_8))
+            val familyBinding = "$runId:$issuanceId".toByteArray(Charsets.UTF_8)
+            val familyAlias = rows.entries.singleOrNull { (_, row) -> row["run_id"] == runId && row["issuance_id"] == issuanceId }?.key
+            val flow = rows.remove(ReservedRow.POA_FLOW.key(issuanceId))
+            familyAlias?.let(rows::remove)
+            val aliases = listOfNotNull(familyAlias) + flow?.let(PoaField::aliases).orEmpty()
             if (aliases.isNotEmpty()) {
-                rows[deletionKey] = mapOf("deletions" to aliases.joinToString(","))
+                rows[ReservedRow.DELETION.key(LivePidPairActivation.sha256Hex(familyBinding))] = mapOf(DELETIONS to aliases.joinToString(","))
             }
             if (outcome != null) {
-                val bindingDigest = LivePidPairActivation.sha256Hex(
-                    terminalRequestBinding ?: "$runId:$issuanceId".toByteArray(Charsets.UTF_8),
+                val receipt = NonEnrolledReceipt(
+                    bindingSha256 = LivePidPairActivation.sha256Hex(terminalRequestBinding ?: familyBinding),
+                    outcome = outcome,
+                    expiresAt = NonEnrolledReceipt.boundedExpiry(now, plannedTeardown),
                 )
-                val boundedExpiry = (expiresAt ?: now.plusSeconds(86_400)).let { exp ->
-                    val maxExp = now.plusSeconds(86_400)
-                    if (exp.isAfter(maxExp)) maxExp else exp
-                }
-                if (now.isBefore(boundedExpiry)) {
-                    rows["receipt:$bindingDigest"] = mapOf(
-                        "binding_sha256" to bindingDigest,
-                        "outcome" to outcome,
-                        "expires_at" to boundedExpiry.epochSecond.toString(),
-                    )
-                }
+                if (!receipt.isExpired(now)) rows[ReservedRow.RECEIPT.key(receipt.bindingSha256)] = receipt.toRow()
             }
         }
         finishRetirements(destroy, now)
@@ -181,58 +201,51 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
 
     @Synchronized
     fun finishRetirements(destroy: (String) -> Unit, now: Instant = Instant.now()) {
-        val current = load()
-        val hasWork = current.any { (key, row) ->
-            (key.startsWith("delete:") || (key.startsWith("outcome:") && "deletions" in row)) ||
-                (key.startsWith("receipt:") && isReceiptExpired(row, now))
+        val hasWork = load().any { (key, row) ->
+            when (ReservedRow.of(key)) {
+                ReservedRow.DELETION -> true
+                ReservedRow.LEGACY_OUTCOME -> DELETIONS in row
+                ReservedRow.RECEIPT -> isExpiredReceipt(row, now)
+                else -> false
+            }
         }
         if (!hasWork) return
         update { rows ->
-            for ((key, row) in rows.toMap()) {
-                if (key.startsWith("delete:") || key.startsWith("outcome:")) {
-                    row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
-                    rows.remove(key)
-                }
+            rows.entries.removeIf { (key, row) ->
+                val kind = ReservedRow.of(key)
+                val deletion = kind == ReservedRow.DELETION || kind == ReservedRow.LEGACY_OUTCOME
+                if (deletion) deletionAliases(row).forEach(destroy)
+                deletion
             }
             pruneExpiredReceipts(rows, now)
         }
     }
 
     @Synchronized
-    fun terminalReceipts(now: Instant = Instant.now()): List<Map<String, String>> {
-        val rows = load()
-        return rows.entries
-            .filter { (key, row) -> key.startsWith("receipt:") && !isReceiptExpired(row, now) }
-            .map { it.value }
-    }
+    fun terminalReceipts(now: Instant = Instant.now()): List<NonEnrolledReceipt> =
+        load().filterKeys { ReservedRow.of(it) == ReservedRow.RECEIPT }.values
+            .mapNotNull(NonEnrolledReceipt::fromRow)
+            .filterNot { it.isExpired(now) }
 
-    private fun isReceiptExpired(row: Map<String, String>, now: Instant): Boolean {
-        val exp = row["expires_at"]?.toLongOrNull()?.let(Instant::ofEpochSecond) ?: return true
-        return !now.isBefore(exp)
-    }
+    private fun isExpiredReceipt(row: Map<String, String>, now: Instant) = NonEnrolledReceipt.fromRow(row)?.isExpired(now) ?: true
 
     private fun pruneExpiredReceipts(rows: MutableMap<String, Map<String, String>>, now: Instant) {
-        val expired = rows.entries
-            .filter { (key, row) -> key.startsWith("receipt:") && isReceiptExpired(row, now) }
-            .map { it.key }
-        expired.forEach(rows::remove)
+        rows.entries.removeIf { (key, row) -> ReservedRow.of(key) == ReservedRow.RECEIPT && isExpiredReceipt(row, now) }
     }
 
     @Synchronized
     fun clear(destroy: (String) -> Unit) = update { rows ->
         for ((alias, row) in rows) {
-            if (alias.startsWith("poa:")) {
-                row["aliases"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
-                continue
+            when (ReservedRow.of(alias)) {
+                ReservedRow.POA_FLOW -> PoaField.aliases(row).forEach(destroy)
+                ReservedRow.LEGACY_OUTCOME, ReservedRow.DELETION -> deletionAliases(row).forEach(destroy)
+                ReservedRow.RECEIPT -> Unit
+                null -> {
+                    destroy(alias)
+                    row["replenishment_alias"]?.let(destroy)
+                    row["ordinary_alias"]?.let(destroy)
+                }
             }
-            if (alias.startsWith("outcome:") || alias.startsWith("delete:")) {
-                row["deletions"]?.split(',')?.filter(String::isNotEmpty)?.forEach(destroy)
-                continue
-            }
-            if (alias.startsWith("receipt:")) continue
-            destroy(alias)
-            row["replenishment_alias"]?.let(destroy)
-            row["ordinary_alias"]?.let(destroy)
         }
         rows.clear()
     }
@@ -257,8 +270,28 @@ internal class PidOAuthJournal(storageFactory: () -> EncryptedWalletStorage? = {
         }
     }
 
+    /** Reserved row-key prefixes; every other row key is a holder-key alias. */
+    private enum class ReservedRow(private val prefix: String) {
+        POA_FLOW("poa:"),
+        DELETION("delete:"),
+        RECEIPT("receipt:"),
+
+        /** Pending deletions journaled by earlier releases; only drained. */
+        LEGACY_OUTCOME("outcome:"),
+        ;
+
+        fun key(suffix: String) = prefix + suffix
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { key.startsWith(it.prefix) }
+        }
+    }
+
     private companion object {
+        const val DELETIONS = "deletions"
         val aad = "bg.openwallet.wallet.pid-oauth.v1".toByteArray(Charsets.US_ASCII)
+
+        fun deletionAliases(row: Map<String, String>) = row[DELETIONS]?.split(',')?.filter(String::isNotEmpty).orEmpty()
     }
 }
 
@@ -663,12 +696,10 @@ internal class LiveWalletCredentialAuthorization(
         terminalRequestBinding: ByteArray? = null,
         plannedTeardown: Instant? = null,
     ) {
-        val now = clock.instant()
-        val expiresAt = plannedTeardown?.let { minOf(now.plusSeconds(86_400), it) } ?: now.plusSeconds(86_400)
-        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy, terminalRequestBinding, expiresAt, now)
+        pidOAuth.retire(runId, issuanceId, outcome, keys::destroy, terminalRequestBinding, plannedTeardown, clock.instant())
     }
 
-    fun terminalNonEnrolledReceipts(): List<Map<String, String>> = pidOAuth.terminalReceipts(clock.instant())
+    fun terminalNonEnrolledReceipts(): List<NonEnrolledReceipt> = pidOAuth.terminalReceipts(clock.instant())
 
     fun rotatePoaRefreshToken(grant: PidReplenishmentGrant, token: String) {
         LiveCredentialWire.canonicalBase64url(token, 32)

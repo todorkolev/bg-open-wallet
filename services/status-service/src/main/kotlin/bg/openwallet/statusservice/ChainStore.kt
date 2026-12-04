@@ -46,7 +46,7 @@ class SignedSnapshotHeadVerifier(
             runCatching {
                 codec.verify(
                     head.compact.bytes(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
-                    setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"),
+                    PID_SNAPSHOT_FIELDS,
                     statusHeader = false,
                 )
             }.getOrNull()

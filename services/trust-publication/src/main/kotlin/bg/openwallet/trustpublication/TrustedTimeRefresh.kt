@@ -191,13 +191,11 @@ class TrustedTimeConsumer(
             val anchorIssued = anchorPayload.instant("issued_at")
             val anchorExpires = anchorPayload.instant("expires_at")
             val signedSequence = anchorPayload["sequence"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
-            val anchorValidity = if (anchorIssued == context.teardown) profile.finalTeardownValidityHours
-                else profile.trustedTime.signedValidityHours
             if (anchorKid != capturedHead.signerKeyVersionId || anchorPayload.text("profile_id") != context.profileId ||
                 anchorPayload.text("run_id") != context.runId || signedSequence != capturedHead.sequence ||
                 anchorIssued != capturedHead.issuedAt || anchorExpires != capturedHead.expiresAt || capturedHead.decisionPayload != null ||
                 anchorIssued < context.runStart || anchorIssued > context.teardown ||
-                anchorExpires != anchorIssued.plus(Duration.ofHours(anchorValidity))
+                anchorExpires != anchorIssued.plus(profile.linkValidity(profile.trustedTime, final = anchorIssued == context.teardown))
             ) reject(RefusalCode.REFRESH_CHAIN_BREAK)
             prior?.seed?.let {
                 if (anchorSequence < it.anchorSequence) reject(RefusalCode.REFRESH_ROLLBACK)

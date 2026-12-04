@@ -22,6 +22,34 @@ class InMemoryPublishedObjectStore : PublishedObjectStore {
     @Synchronized override fun get(digest: String): ExactBytes? = objects[digest]?.let { ExactBytes(it.bytes()) }
 }
 
+/** The exact claim set of a signed PID pair-snapshot head. */
+internal val PID_SNAPSHOT_FIELDS = setOf(
+    "profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest",
+    PidStatusLane.MDOC.snapshotField, PidStatusLane.SD_JWT.snapshotField,
+)
+
+private val PID_STATUS_LIST_FIELDS =
+    setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch")
+
+/**
+ * The one verification of a PID status-list JWS referenced by a pair snapshot, shared by warm publication, final
+ * teardown publication and snapshot consumers: exact signature, header and claim set, bound to the referencing URI,
+ * run namespace and PID status epoch. Any binding mismatch refuses as [RefusalCode.SNAPSHOT_EPOCH_MISMATCH].
+ */
+internal fun ProjectionSigner.verifyPidStatusListJws(
+    compact: ByteArray,
+    uri: String,
+    profileId: String,
+    runId: String,
+    epoch: Long,
+): tools.jackson.databind.node.ObjectNode {
+    val payload = CompactJwsCodec(this).verify(compact, "statuslist+jwt", PID_STATUS_LIST_FIELDS, statusHeader = true)
+    if (payload["sub"]?.asString() != uri || payload["profile_id"]?.asString() != profileId ||
+        payload["run_id"]?.asString() != runId || payload["pid_status_epoch"]?.asLong() != epoch
+    ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+    return payload
+}
+
 class PairSnapshotPublisher(
     private val profileId: String,
     private val runId: String,
@@ -66,14 +94,7 @@ class PairSnapshotPublisher(
             val digest = sha256Hex(bytes)
             val stored = objectStore.get(digest)
             if (stored == null || !stored.bytes().contentEquals(bytes)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
-            val payload = CompactJwsCodec(signer).verify(
-                bytes, "statuslist+jwt",
-                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
-                statusHeader = true,
-            )
-            if (payload["pid_status_epoch"]?.asLong() != sequence || payload["sub"]?.asString() != published.uri ||
-                payload["profile_id"]?.asString() != profileId || payload["run_id"]?.asString() != runId
-            ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+            signer.verifyPidStatusListJws(bytes, published.uri, profileId, runId, sequence)
         }
         val priorHead = chain.currentOrNull()
         val previousDigest = priorHead?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
@@ -86,7 +107,7 @@ class PairSnapshotPublisher(
         val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId).put("sequence", sequence)
             .put("issued_at", issuedAt.toString()).put("expires_at", expiresAt.toString())
             .put("previous_digest", previousDigest)
-            .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
+            .set(PidStatusLane.MDOC.snapshotField, rows(mdoc)).set(PidStatusLane.SD_JWT.snapshotField, rows(sdJwt))
         val compact = CompactJwsCodec(signer).sign(
             payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
         )
@@ -137,7 +158,7 @@ class PidSnapshotConsumer(
         val payload = runCatching {
             CompactJwsCodec(signer).verify(
                 candidate.compact.bytes(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
-                setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"),
+                PID_SNAPSHOT_FIELDS,
                 statusHeader = false,
             )
         }.getOrNull() ?: return false
@@ -147,22 +168,16 @@ class PidSnapshotConsumer(
             payload["profile_id"]?.asString() != profileId || payload["run_id"]?.asString() != runId ||
             payload["sequence"]?.asLong() != candidate.sequence || payload["issued_at"]?.asString() != candidate.issuedAt.toString() ||
             payload["expires_at"]?.asString() != candidate.expiresAt.toString() || payload["previous_digest"]?.asString() != expectedPrior ||
-            snapshotRows(payload["pid_mdoc_lists"]) != mdoc || snapshotRows(payload["pid_sd_jwt_vc_lists"]) != sdJwt
+            snapshotRows(payload[PidStatusLane.MDOC.snapshotField]) != mdoc || snapshotRows(payload[PidStatusLane.SD_JWT.snapshotField]) != sdJwt
         ) return false
         if (mdoc.isEmpty() || sdJwt.isEmpty() || (mdoc + sdJwt).map(SnapshotListRow::uri).distinct().size != mdoc.size + sdJwt.size) return false
-        if (mdoc.any { !isCanonicalPidLaneUri("pid-mdoc", runId, it.uri) } ||
-            sdJwt.any { !isCanonicalPidLaneUri("pid-sd-jwt", runId, it.uri) }
+        if (mdoc.any { !PidStatusLane.MDOC.isCanonicalUri(runId, it.uri) } ||
+            sdJwt.any { !PidStatusLane.SD_JWT.isCanonicalUri(runId, it.uri) }
         ) return false
         if ((mdoc + sdJwt).any { row ->
-                val bytes = objectStore.get(row.compactJwsSha256)?.bytes() ?: return@any true
-                if (sha256Hex(bytes) != row.compactJwsSha256) return@any true
-                val listPayload = runCatching { CompactJwsCodec(signer).verify(
-                    bytes, "statuslist+jwt",
-                    setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
-                    statusHeader = true,
-                ) }.getOrNull() ?: return@any true
-                listPayload["sub"]?.asString() != row.uri || listPayload["profile_id"]?.asString() != profileId ||
-                    listPayload["run_id"]?.asString() != runId || listPayload["pid_status_epoch"]?.asLong() != candidate.sequence
+                val bytes = objectStore.get(row.compactJwsSha256)?.bytes()
+                bytes == null || sha256Hex(bytes) != row.compactJwsSha256 ||
+                    runCatching { signer.verifyPidStatusListJws(bytes, row.uri, profileId, runId, candidate.sequence) }.isFailure
             }
         ) return false
         accepted = candidate.copy(compact = ExactBytes(candidate.compact.bytes()))
@@ -170,17 +185,6 @@ class PidSnapshotConsumer(
     }
 
     @Synchronized fun current(): PairSnapshotHead? = accepted?.copy(compact = ExactBytes(accepted!!.compact.bytes()))
-
-    private fun isCanonicalPidLaneUri(lane: String, runId: String, uri: String): Boolean {
-        val prefix = "https://status.bg-open-wallet.test/$lane/v1/$runId/"
-        if (!uri.startsWith(prefix)) return false
-        val id = uri.substring(prefix.length)
-        return id.matches(CANONICAL_LIST_ID) && id != "." && id != ".."
-    }
-
-    private companion object {
-        val CANONICAL_LIST_ID = Regex("[A-Za-z0-9._~-]+")
-    }
 
     private fun snapshotRows(node: tools.jackson.databind.JsonNode?): List<SnapshotListRow>? {
         if (node == null || !node.isArray) return null

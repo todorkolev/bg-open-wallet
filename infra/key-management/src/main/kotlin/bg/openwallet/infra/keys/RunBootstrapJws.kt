@@ -165,7 +165,6 @@ internal object RunBootstrapJws {
         require(genesis.members.mapValues { it.value.stringValue() } == binding.sequenceZeroDigests)
     }
 
-    private fun JsonObject.text(name: String): String = members.getValue(name).stringValue()
     private fun parseSecond(text: String): Instant {
         require(text.matches(timestamp)) { "timestamp must be UTC seconds" }
         return Instant.parse(text)

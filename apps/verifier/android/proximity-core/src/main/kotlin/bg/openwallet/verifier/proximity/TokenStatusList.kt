@@ -97,6 +97,17 @@ class HttpsStatusListFetcher(
     }
 }
 
+/**
+ * Status-list freshness budgets, kept apart on purpose: the proof-of-age profile asks verifiers to
+ * refresh every [POA_REFRESH_TTL], while an offline verdict may rely on an authenticated snapshot for
+ * at most [MAX_OFFLINE_AGE] (and is then reported as LOW assurance).
+ */
+object StatusListFreshness {
+    val POA_REFRESH_TTL: Duration = Duration.ofSeconds(900)
+    val POA_TOKEN_LIFETIME: Duration = Duration.ofDays(31)
+    val MAX_OFFLINE_AGE: Duration = Duration.ofHours(24)
+}
+
 /** An authenticated status list together with its refresh deadline and offline admissibility bound. */
 class VerifiedStatusList internal constructor(
     val uri: String,
@@ -116,7 +127,7 @@ class VerifiedStatusList internal constructor(
  */
 class TokenStatusListVerifier(
     private val maxClockSkew: Duration = Duration.ofMinutes(5),
-    private val maxCacheLifetime: Duration = Duration.ofHours(24),
+    private val maxCacheLifetime: Duration = StatusListFreshness.MAX_OFFLINE_AGE,
 ) {
     fun verify(token: ByteArray, expectedUri: String, now: Instant, issuingIaca: X509Certificate): VerifiedStatusList = try {
         verifyStrict(token, expectedUri, now, listOf(issuingIaca), null)
@@ -188,8 +199,7 @@ class TokenStatusListVerifier(
             require(payload.string("iss") == poa.statusIssuer && expectedUri.matches(
                 Regex(Regex.escape("${poa.statusIssuer}/poa/v1/${poa.runId}/list-") + "[1-9][0-9]*"),
             ))
-            require(bits == 1L &&
-                ttl == Duration.ofSeconds(900) && exp == iat.plusSeconds(2_678_400))
+            require(bits == 1L && ttl == StatusListFreshness.POA_REFRESH_TTL && exp == iat.plus(StatusListFreshness.POA_TOKEN_LIFETIME))
             poa.requireSigner(PoaVerifierTrust.STATUS_SIGNER, header.string("kid"), signer, iat)
         }
         val lst = statusList.string("lst")

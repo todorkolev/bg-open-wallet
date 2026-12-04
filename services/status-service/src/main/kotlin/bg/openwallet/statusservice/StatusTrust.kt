@@ -103,8 +103,8 @@ internal fun extractHeadListRows(head: PairSnapshotHead): List<Pair<String, Stri
     if (segments.size != 3) return null
     val payload = runCatching { JSON.readTree(decodeB64(segments[1])) }.getOrNull() ?: return null
     val result = mutableListOf<Pair<String, String>>()
-    for (field in listOf("pid_mdoc_lists", "pid_sd_jwt_vc_lists")) {
-        val rows = payload[field] ?: return null
+    for (lane in PidStatusLane.entries) {
+        val rows = payload[lane.snapshotField] ?: return null
         if (!rows.isArray) return null
         for (row in rows) {
             val uri = row["uri"]?.asString() ?: return null

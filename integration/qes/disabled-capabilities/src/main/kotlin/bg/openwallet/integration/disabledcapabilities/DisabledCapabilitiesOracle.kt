@@ -1,12 +1,6 @@
 package bg.openwallet.integration.disabledcapabilities
 
-import com.sun.source.tree.ClassTree
-import com.sun.source.tree.MethodTree
-import com.sun.source.tree.VariableTree
-import com.sun.source.util.JavacTask
-import com.sun.source.util.TreeScanner
 import java.io.StringReader
-import java.net.URI
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,11 +9,6 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.stream.Collectors
-import javax.tools.Diagnostic
-import javax.tools.DiagnosticCollector
-import javax.tools.JavaFileObject
-import javax.tools.SimpleJavaFileObject
-import javax.tools.ToolProvider
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
@@ -29,334 +18,6 @@ class ProofFailure(message: String) : IllegalStateException(message)
 
 internal fun prove(condition: Boolean, message: String) {
     if (!condition) throw ProofFailure(message)
-}
-
-/** The source language whose literal and comment grammar [code] applies. */
-internal enum class SourceLanguage { KOTLIN, JAVA, GROOVY, SWIFT }
-
-internal fun languageOf(fileName: String): SourceLanguage = when {
-    fileName.endsWith(".java") -> SourceLanguage.JAVA
-    fileName.endsWith(".swift") -> SourceLanguage.SWIFT
-    fileName.endsWith(".groovy") || fileName.endsWith(".gradle") -> SourceLanguage.GROOVY
-    else -> SourceLanguage.KOTLIN
-}
-
-/** Mirrors final-review's comment-stripping code(path) helper while preserving string literals. */
-internal fun code(path: Path): String = code(Files.readString(path), languageOf(path.fileName.toString()))
-
-/**
- * Strips comments while preserving string literals, using the literal and
- * comment grammar of [language]:
- *
- * - KOTLIN: nested block comments, `${ }` templates in `"` and `"""`, and
- *   multi-dollar literals (`$$"..."`), where a template opens only after at
- *   least as many `$` as the literal's prefix.
- * - JAVA: unicode escapes are decoded first (as javac does); block comments
- *   do not nest; no templates.
- * - GROOVY: block comments do not nest; single-quoted and triple-single-quoted
- *   strings have no templates, while `"..."`/`"""..."""` carry `${ }` templates.
- * - SWIFT: nested block comments, `\( )` interpolation and `#"..."#` raw
- *   literals (interpolated by `\#( )`).
- *
- * A template or interpolation expression is lexed as nested code with its
- * own bracket depth, so a literal or comment opener inside it can never
- * desynchronise the lexer and swallow real code. With [maskStrings] each
- * literal content character becomes a space (newlines kept), so offsets stay
- * aligned with the unmasked result while code inside templates is kept.
- */
-internal fun code(
-    source: String,
-    language: SourceLanguage = SourceLanguage.KOTLIN,
-    maskStrings: Boolean = false,
-): String {
-    val decoded = if (language == SourceLanguage.JAVA) decodeUnicodeEscapes(source) else source
-    val input = normalizeLineEndings(decoded)
-    val out = StringBuilder(input.length)
-    CommentLexer(input, language, out, maskStrings).lexCode(0, closer = null)
-    return out.toString()
-}
-
-/**
- * Normalises CRLF to LF and refuses any remaining bare carriage return. The
- * lexer ends `//` comments and single-line literals only at `\n`, while
- * javac/kotlinc also end a line at a lone `\r`; a bare `\r` would let real
- * code hide inside what the lexer reads as a comment.
- */
-internal fun normalizeLineEndings(source: String): String {
-    val normalized = source.replace("\r\n", "\n")
-    prove('\r' !in normalized, "SOURCE_BARE_CARRIAGE_RETURN")
-    return normalized
-}
-
-/** Decodes backslash-u escapes (one or more `u`, four hex digits) that are not themselves escaped. */
-internal fun decodeUnicodeEscapes(source: String): String {
-    val out = StringBuilder(source.length)
-    var i = 0
-    val n = source.length
-    while (i < n) {
-        if (source[i] != '\\') {
-            out.append(source[i])
-            i++
-            continue
-        }
-        var k = i
-        while (k < n && source[k] == '\\') k++
-        val backslashes = k - i
-        // Escaped pairs are copied verbatim; only an odd trailing backslash may start an escape.
-        repeat(backslashes - backslashes % 2) { out.append('\\') }
-        i += backslashes - backslashes % 2
-        if (backslashes % 2 == 1) {
-            var j = i + 1
-            while (j < n && source[j] == 'u') j++
-            val hex = if (j > i + 1 && j + 4 <= n) source.substring(j, j + 4) else ""
-            if (hex.length == 4 && hex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-                out.append(hex.toInt(16).toChar())
-                i = j + 4
-            } else {
-                out.append('\\')
-                i++
-            }
-        }
-    }
-    return out.toString()
-}
-
-private class CommentLexer(
-    private val s: String,
-    private val language: SourceLanguage,
-    private val out: StringBuilder,
-    private val maskStrings: Boolean,
-) {
-    private val n = s.length
-    private val nestedComments = language == SourceLanguage.KOTLIN || language == SourceLanguage.SWIFT
-    private val dollarTemplates = language == SourceLanguage.KOTLIN || language == SourceLanguage.GROOVY
-
-    private fun at(i: Int, text: String) = s.startsWith(text, i)
-
-    private fun literal(ch: Char) {
-        out.append(if (maskStrings && ch != '\n') ' ' else ch)
-    }
-
-    /** Lexes code from [start]; with a [closer], returns the index just after the unmatched closer. */
-    fun lexCode(start: Int, closer: Char?): Int {
-        val opener = when (closer) {
-            '}' -> '{'
-            ')' -> '('
-            else -> null
-        }
-        var i = start
-        var depth = 0
-        while (i < n) {
-            val c = s[i]
-            if (language == SourceLanguage.KOTLIN && c == '$') {
-                var run = i
-                while (run < n && s[run] == '$') run++
-                if (run < n && s[run] == '"') {
-                    out.append(s, i, run)
-                    i = lexDoubleQuoted(run, run - i)
-                    continue
-                }
-            }
-            if (language == SourceLanguage.SWIFT && c == '#') {
-                var run = i
-                while (run < n && s[run] == '#') run++
-                if (run < n && s[run] == '"') {
-                    i = lexSwiftRaw(i, run - i)
-                    continue
-                }
-                if (run < n && s[run] == '/') {
-                    i = lexSwiftRegex(i, run - i)
-                    continue
-                }
-            }
-            if (c == '"') {
-                i = lexDoubleQuoted(i, 1)
-                continue
-            }
-            if (c == '\'' && language != SourceLanguage.SWIFT) {
-                i = lexSingleQuoted(i)
-                continue
-            }
-            if (c == '`' && (language == SourceLanguage.KOTLIN || language == SourceLanguage.SWIFT)) {
-                out.append(c)
-                i++
-                while (i < n) {
-                    val ch = s[i]
-                    out.append(ch)
-                    i++
-                    if (ch == '`' || ch == '\n') break
-                }
-                continue
-            }
-            if (at(i, "//")) {
-                i += 2
-                while (i < n && s[i] != '\n') i++
-                continue
-            }
-            if (at(i, "/*")) {
-                out.append(' ')
-                i += 2
-                var commentDepth = 1
-                while (i < n && commentDepth > 0) {
-                    if (nestedComments && at(i, "/*")) {
-                        commentDepth++
-                        i += 2
-                    } else if (at(i, "*/")) {
-                        commentDepth--
-                        i += 2
-                    } else {
-                        if (s[i] == '\n') out.append('\n')
-                        i++
-                    }
-                }
-                continue
-            }
-            if (closer != null) {
-                if (c == opener) {
-                    depth++
-                } else if (c == closer) {
-                    if (depth == 0) {
-                        out.append(c)
-                        return i + 1
-                    }
-                    depth--
-                }
-            }
-            out.append(c)
-            i++
-        }
-        return i
-    }
-
-    /** Lexes `"..."` or `"""..."""` at [start]; [dollars] is the Kotlin multi-dollar prefix length. */
-    private fun lexDoubleQuoted(start: Int, dollars: Int): Int {
-        val triple = at(start, "\"\"\"")
-        val escapes = !(triple && language == SourceLanguage.KOTLIN)
-        var i = start + if (triple) 3 else 1
-        out.append(if (triple) "\"\"\"" else "\"")
-        while (i < n) {
-            val ch = s[i]
-            if (triple && at(i, "\"\"\"")) {
-                var runEnd = i + 3
-                if (language == SourceLanguage.KOTLIN) while (runEnd < n && s[runEnd] == '"') runEnd++
-                for (k in i until runEnd - 3) literal(s[k])
-                out.append("\"\"\"")
-                return runEnd
-            }
-            if (!triple && (ch == '"' || ch == '\n')) {
-                out.append(ch)
-                return i + 1
-            }
-            if (language == SourceLanguage.SWIFT && ch == '\\' && i + 1 < n && s[i + 1] == '(') {
-                out.append("\\(")
-                i = lexCode(i + 2, closer = ')')
-                continue
-            }
-            if (escapes && ch == '\\' && i + 1 < n) {
-                literal(ch)
-                literal(s[i + 1])
-                i += 2
-                continue
-            }
-            if (dollarTemplates && ch == '$') {
-                var run = i
-                while (run < n && s[run] == '$') run++
-                if (run - i >= dollars && run < n && s[run] == '{') {
-                    out.append(s, i, run).append('{')
-                    i = lexCode(run + 1, closer = '}')
-                    continue
-                }
-                for (k in i until run) literal(s[k])
-                i = run
-                continue
-            }
-            literal(ch)
-            i++
-        }
-        return i
-    }
-
-    /** A Kotlin/Java char literal, or a Groovy single- or triple-single-quoted string (no templates). */
-    private fun lexSingleQuoted(start: Int): Int {
-        val triple = language == SourceLanguage.GROOVY && at(start, "'''")
-        val quote = if (triple) "'''" else "'"
-        out.append(quote)
-        var i = start + quote.length
-        while (i < n) {
-            val ch = s[i]
-            if (at(i, quote)) {
-                out.append(quote)
-                return i + quote.length
-            }
-            if (!triple && ch == '\n') {
-                out.append(ch)
-                return i + 1
-            }
-            if (ch == '\\' && i + 1 < n) {
-                literal(ch)
-                literal(s[i + 1])
-                i += 2
-                continue
-            }
-            literal(ch)
-            i++
-        }
-        return i
-    }
-
-    /** A Swift raw literal with [hashes] delimiters, interpolated by a backslash, the hashes and `(`. */
-    private fun lexSwiftRaw(start: Int, hashes: Int): Int {
-        val delimiter = "#".repeat(hashes)
-        var i = start + hashes
-        val triple = at(i, "\"\"\"")
-        val quote = if (triple) "\"\"\"" else "\""
-        out.append(delimiter).append(quote)
-        i += quote.length
-        val terminator = quote + delimiter
-        val interpolation = "\\" + delimiter + "("
-        while (i < n) {
-            if (at(i, terminator)) {
-                out.append(terminator)
-                return i + terminator.length
-            }
-            if (!triple && s[i] == '\n') {
-                out.append('\n')
-                return i + 1
-            }
-            if (at(i, interpolation)) {
-                out.append(interpolation)
-                i = lexCode(i + interpolation.length, closer = ')')
-                continue
-            }
-            literal(s[i])
-            i++
-        }
-        return i
-    }
-
-    /** A Swift extended regex literal `#/.../#` or `##/.../##` (single-line or multi-line). */
-    private fun lexSwiftRegex(start: Int, hashes: Int): Int {
-        val delimiter = "#".repeat(hashes)
-        val opener = "$delimiter/"
-        val terminator = "/$delimiter"
-        out.append(opener)
-        var i = start + opener.length
-        while (i < n) {
-            if (at(i, terminator)) {
-                out.append(terminator)
-                return i + terminator.length
-            }
-            if (s[i] == '\\' && i + 1 < n) {
-                literal(s[i])
-                literal(s[i + 1])
-                i += 2
-                continue
-            }
-            literal(s[i])
-            i++
-        }
-        return i
-    }
 }
 
 /**
@@ -1782,6 +1443,9 @@ internal object DisabledCapabilitiesOracle {
         )
     }
 
+    private val androidTestSourceSet = Regex("(?:testFixtures|androidTest|test)(?:[A-Z].*)?")
+    private val camelCaseHump = Regex("[A-Z]")
+
     fun androidWalletSources(repositoryRoot: Path): Map<String, String> {
         val wallet = repositoryRoot.resolve("apps/android-wallet")
         val merged = linkedMapOf<String, String>()
@@ -1803,14 +1467,13 @@ internal object DisabledCapabilitiesOracle {
         }
 
         scanSourceSet("core", wallet.resolve("src/main"), required = true)
-        val testSourceSet = Regex("(?:testFixtures|androidTest|test)(?:[A-Z].*)?")
         for ((module, sourceRoot, requiredSets) in listOf(
             Triple("wallet-core", wallet.resolve("app/wallet-core/src"), setOf("main", "synthetic")),
             Triple("app", wallet.resolve("app/src"), setOf("main", "production", "synthetic", "syntheticDebug", "syntheticRelease")),
         )) {
-            val sourceSets = requiredSets + childDirectories(sourceRoot).filterNot(testSourceSet::matches)
+            val sourceSets = requiredSets + childDirectories(sourceRoot).filterNot(androidTestSourceSet::matches)
             for (sourceSet in sourceSets.sorted()) {
-                val label = Regex("[A-Z]").replace(sourceSet) { "-${it.value.lowercase()}" }
+                val label = camelCaseHump.replace(sourceSet) { "-${it.value.lowercase()}" }
                 scanSourceSet("$module-$label", sourceRoot.resolve(sourceSet), sourceSet in requiredSets)
             }
         }
@@ -1858,6 +1521,8 @@ internal object DisabledCapabilitiesOracle {
         prove(future.isEmpty(), "FUTURE_DISABLED_DIRECTORY_PRESENT actual=${future.sorted()}")
     }
 
+    private val composeFile = Regex(".*compose.*\\.ya?ml")
+
     fun inspectDisabledAdapterBuildTopology(repositoryRoot: Path) {
         val forbidden = inactiveDisabledAdapterRoots.sorted().map { "adapters/$it" }.flatMap { relative ->
             val adapterRoot = repositoryRoot.resolve(relative)
@@ -1871,7 +1536,7 @@ internal object DisabledCapabilitiesOracle {
                             Files.isSymbolicLink(file) ||
                             lower.startsWith("dockerfile") ||
                             lower.contains("containerfile") ||
-                            Regex(".*compose.*\\.ya?ml").matches(lower) ||
+                            composeFile.matches(lower) ||
                             // Only the root build script is admitted; a nested build or settings
                             // script would be a second, unreviewed build topology.
                             ((lower.endsWith(".gradle") || lower.endsWith(".gradle.kts")) &&
@@ -1888,440 +1553,31 @@ internal object DisabledCapabilitiesOracle {
         }
     }
 
-    private val kotlinDeclarationKeyword = Regex(
-        "\\b(enum\\s+class|data\\s+class|value\\s+class|sealed\\s+class|inner\\s+class|annotation\\s+class|" +
-            "data\\s+object|sealed\\s+interface|fun\\s+interface|class|object|interface|typealias|fun|val|var)\\b",
+    /** The declaration scanner language and the fail-closed parse diagnostic of each inventory language. */
+    private val declarationLanguages = mapOf(
+        "kotlin" to (SourceLanguage.KOTLIN to "ANDROID_KOTLIN_DECLARATION_PARSE_FAILED"),
+        "java" to (SourceLanguage.JAVA to "ANDROID_JAVA_DECLARATION_PARSE_FAILED"),
+        "swift" to (SourceLanguage.SWIFT to "IOS_SWIFT_DECLARATION_PARSE_FAILED"),
     )
 
-    private val swiftDeclarationPattern = Regex(
-        "`[^`\\n]+`|\\b((?:class|static)\\s+func|enum|struct|" +
-            "class(?!\\s+(?:func|var|let|subscript|init|deinit)\\b)|actor|protocol|func|typealias)\\s+|" +
-            "\\b((?:class|static)\\s+(?:let|var)|let|var)(?:\\s+|(?=\\())",
-    )
-
-    // Swift Language Reference, Lexical Structure, identifier-head and identifier-character.
-    // Read code points so supplementary-plane identifiers survive UTF-16 surrogate pairs.
-    private val swiftIdentifierHead = listOf(
-        0x41..0x5A, 0x5F..0x5F, 0x61..0x7A, 0xA8..0xA8, 0xAA..0xAA, 0xAD..0xAD, 0xAF..0xAF,
-        0xB2..0xB5, 0xB7..0xBA, 0xBC..0xBE, 0xC0..0xD6, 0xD8..0xF6, 0xF8..0x2FF,
-        0x370..0x167F, 0x1681..0x180D, 0x180F..0x1DBF, 0x1E00..0x1FFF, 0x200B..0x200D,
-        0x202A..0x202E, 0x203F..0x2040, 0x2054..0x2054, 0x2060..0x20CF, 0x2100..0x218F,
-        0x2460..0x24FF, 0x2776..0x2793, 0x2C00..0x2DFF, 0x2E80..0x2FFF, 0x3004..0x3007,
-        0x3021..0x302F, 0x3031..0x303F, 0x3040..0xD7FF, 0xF900..0xFD3D, 0xFD40..0xFDCF,
-        0xFDF0..0xFE1F, 0xFE30..0xFE44, 0xFE47..0xFFFD,
-    ) + (1..14).map { (it shl 16)..((it shl 16) + 0xFFFD) }
-    private val swiftIdentifierCharacter = swiftIdentifierHead + listOf(
-        0x30..0x39, 0x300..0x36F, 0x1DC0..0x1DFF, 0x20D0..0x20FF, 0xFE20..0xFE2F,
-    )
-
-    private fun readSwiftIdentifier(text: String, start: Int): Pair<String, Int>? {
-        if (start >= text.length) return null
-        if (text[start] == '`') {
-            val raw = readDeclarationIdentifier(text, start) ?: return null
-            return raw.takeUnless { (name, _) -> name.any { it == '\\' || it == '\u0000' || it == '\r' } }
-        }
-        val head = text.codePointAt(start)
-        if (swiftIdentifierHead.none { head in it }) return null
-        var end = start + Character.charCount(head)
-        while (end < text.length) {
-            val next = text.codePointAt(end)
-            if (swiftIdentifierCharacter.none { next in it }) break
-            end += Character.charCount(next)
-        }
-        return text.substring(start, end) to end
+    private fun declarations(sources: Map<String, String>, language: String): List<Declaration> {
+        val (sourceLanguage, parseFailure) = declarationLanguages[language]
+            ?: throw ProofFailure("unknown declaration language: $language")
+        return sources.flatMap { (path, source) -> declarationsOf(path, source, sourceLanguage, parseFailure) }
+            .sortedBy(Declaration::toString)
     }
 
-    private fun skipBalanced(text: String, start: Int, open: Char, close: Char): Int? {
-        if (start >= text.length || text[start] != open) return null
-        var depth = 0
-        var i = start
-        while (i < text.length) {
-            if (text[i] == '`') {
-                i = readDeclarationIdentifier(text, i)?.second ?: return null
-                continue
-            }
-            when (text[i]) {
-                open -> depth++
-                close -> {
-                    if (close == '>' && text.getOrNull(i - 1) == '-') {
-                        i++
-                        continue
-                    }
-                    depth--
-                    if (depth == 0) return i + 1
-                }
-            }
-            i++
-        }
-        return null
-    }
-
-    private fun skipWhitespace(text: String, start: Int): Int {
-        var i = start
-        while (i < text.length && text[i].isWhitespace()) i++
-        return i
-    }
-
-    private fun readDeclarationIdentifier(text: String, start: Int): Pair<String, Int>? {
-        if (start >= text.length) return null
-        if (text[start] == '`') {
-            val end = text.indexOf('`', start + 1)
-            val nl = text.indexOf('\n', start + 1)
-            if (end == -1 || (nl != -1 && nl < end) || end == start + 1) return null
-            return text.substring(start + 1, end) to (end + 1)
-        }
-        val first = text[start]
-        if (!first.isLetter() && first != '_') return null
-        var i = start + 1
-        while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-        return text.substring(start, i) to i
-    }
-
-    private fun skipKotlinReceiverAnnotations(text: String, start: Int): Int? {
-        var i = start
-        while (text.getOrNull(i) == '@') {
-            i = skipWhitespace(text, i + 1)
-            val target = readDeclarationIdentifier(text, i)
-            if (target != null) {
-                val colon = skipWhitespace(text, target.second)
-                if (text.getOrNull(colon) == ':') i = skipWhitespace(text, colon + 1)
-            }
-            if (text.getOrNull(i) == '[') {
-                i = skipWhitespace(text, skipBalanced(text, i, '[', ']') ?: return null)
-                continue
-            }
-            i = skipWhitespace(text, readDeclarationIdentifier(text, i)?.second ?: return null)
-            while (text.getOrNull(i) == '.') {
-                val segment = readDeclarationIdentifier(text, skipWhitespace(text, i + 1)) ?: return null
-                i = skipWhitespace(text, segment.second)
-            }
-            if (text.getOrNull(i) == '<') {
-                i = skipBalanced(text, i, '<', '>') ?: return null
-            }
-            i = skipWhitespace(text, i)
-            if (text.getOrNull(i) == '(') {
-                i = skipWhitespace(text, skipBalanced(text, i, '(', ')') ?: return null)
-            }
-        }
-        return i
-    }
-
-    private fun extractKotlinDeclarations(path: String, masked: String): List<String> {
-        val results = mutableListOf<String>()
-        for (match in kotlinDeclarationKeyword.findAll(masked)) {
-            val start = match.range.first
-            if (start >= 2 && masked[start - 1] == ':' && masked[start - 2] == ':') continue
-            if (start >= 1 && masked[start - 1] == '.') continue
-            val kind = match.groupValues[1].replace(Regex("\\s+"), " ")
-            var i = skipWhitespace(masked, match.range.last + 1)
-            if (kind in setOf("fun", "val", "var") && i < masked.length && masked[i] == '<') {
-                i = skipBalanced(masked, i, '<', '>') ?: continue
-                i = skipWhitespace(masked, i)
-            }
-            var name: String? = null
-            if (kind in setOf("fun", "val", "var")) {
-                i = skipKotlinReceiverAnnotations(masked, i) ?: continue
-                while (i < masked.length) {
-                    if (masked[i] == '(') {
-                        val afterParen = skipBalanced(masked, i, '(', ')') ?: break
-                        var next = skipWhitespace(masked, afterParen)
-                        while (next < masked.length && masked[next] == '?') {
-                            next = skipWhitespace(masked, next + 1)
-                        }
-                        if (next < masked.length && masked[next] == '.') {
-                            i = skipWhitespace(masked, next + 1)
-                            continue
-                        }
-                        break
-                    } else {
-                        val ident = readDeclarationIdentifier(masked, i) ?: break
-                        i = skipWhitespace(masked, ident.second)
-                        if (i < masked.length && masked[i] == '<') {
-                            val afterGeneric = skipBalanced(masked, i, '<', '>') ?: break
-                            i = skipWhitespace(masked, afterGeneric)
-                        }
-                        while (i < masked.length && masked[i] == '?') {
-                            i = skipWhitespace(masked, i + 1)
-                        }
-                        if (i < masked.length && masked[i] == '.') {
-                            i = skipWhitespace(masked, i + 1)
-                            continue
-                        }
-                        name = ident.first
-                        break
-                    }
-                }
-            } else {
-                val ident = readDeclarationIdentifier(masked, i)
-                if (ident != null) name = ident.first
-            }
-            if (name != null) {
-                results += "$path:$kind:$name"
-            }
-        }
-        return results
-    }
-
-    private fun nextSwiftBinding(text: String, start: Int): Int? {
-        var i = start
-        var previous = ' '
-        while (i < text.length) {
-            val ch = text[i]
-            when (ch) {
-                '`' -> {
-                    i = readSwiftIdentifier(text, i)?.second ?: return null
-                    previous = '`'
-                    continue
-                }
-                ',' -> return skipWhitespace(text, i + 1)
-                ';', ')', ']', '}' -> return null
-                '\n' -> {
-                    val next = text.getOrNull(skipWhitespace(text, i + 1))
-                    if (next != ',' && previous !in "=:") return null
-                }
-                '(', '[', '{' -> {
-                    val close = when (ch) {
-                        '(' -> ')'
-                        '[' -> ']'
-                        else -> '}'
-                    }
-                    i = skipBalanced(text, i, ch, close) ?: return null
-                    previous = close
-                    continue
-                }
-                '<' -> {
-                    if (text.getOrNull(i - 1)?.isWhitespace() == false) {
-                        val end = skipBalanced(text, i, '<', '>')
-                        if (end != null) {
-                            i = end
-                            previous = '>'
-                            continue
-                        }
-                    }
-                }
-            }
-            if (!ch.isWhitespace()) previous = ch
-            i++
-        }
-        return null
-    }
-
-    private fun isSwiftConditionalBinding(text: String, start: Int): Boolean {
-        var i = start - 1
-        while (i >= 0 && text[i].isWhitespace()) i--
-        if (text.getOrNull(i) == ',') return true
-        val end = i + 1
-        while (i >= 0 && (text[i].isLetterOrDigit() || text[i] == '_')) i--
-        return text.substring(i + 1, end) in setOf("if", "guard", "while", "case", "for")
-    }
-
-    private fun readSwiftBindingPattern(text: String, start: Int): Pair<List<String>, Int>? {
-        if (text.getOrNull(start) != '(') {
-            val (name, end) = readSwiftIdentifier(text, start) ?: return null
-            return listOfNotNull(name.takeUnless { it == "_" }) to end
-        }
-
-        val names = mutableListOf<String>()
-        var i = skipWhitespace(text, start + 1)
-        while (true) {
-            val label = readSwiftIdentifier(text, i)
-            if (label != null) {
-                val colon = skipWhitespace(text, label.second)
-                if (text.getOrNull(colon) == ':') i = skipWhitespace(text, colon + 1)
-            }
-            val (elementNames, end) = readSwiftBindingPattern(text, i) ?: return null
-            names += elementNames
-            i = skipWhitespace(text, end)
-            when (text.getOrNull(i)) {
-                ')' -> return names to i + 1
-                ',' -> i = skipWhitespace(text, i + 1)
-                else -> return null
-            }
-        }
-    }
-
-    private fun skipSwiftEnumRawValue(text: String, start: Int, limit: Int): Int {
-        var i = start
-        while (i < limit) {
-            val ch = text[i]
-            when (ch) {
-                '`' -> {
-                    i = readSwiftIdentifier(text, i)?.second ?: return limit
-                    continue
-                }
-                ',', ';', '\n', '}' -> return i
-                '(', '[', '{' -> {
-                    val close = when (ch) {
-                        '(' -> ')'
-                        '[' -> ']'
-                        else -> '}'
-                    }
-                    i = skipBalanced(text, i, ch, close) ?: return limit
-                    continue
-                }
-            }
-            i++
-        }
-        return i
-    }
-
-    private fun extractSwiftEnumCases(path: String, masked: String, afterName: Int): List<String> = buildList {
-        var i = afterName
-        while (i < masked.length) {
-            when (masked[i]) {
-                '{' -> break
-                ';', '}' -> return@buildList
-                '<' -> i = skipBalanced(masked, i, '<', '>') ?: return@buildList
-                '(' -> i = skipBalanced(masked, i, '(', ')') ?: return@buildList
-                '[' -> i = skipBalanced(masked, i, '[', ']') ?: return@buildList
-                '`' -> i = readSwiftIdentifier(masked, i)?.second ?: return@buildList
-                else -> i++
-            }
-        }
-        if (i >= masked.length || masked[i] != '{') return@buildList
-        val bodyEnd = skipBalanced(masked, i, '{', '}') ?: return@buildList
-        var cursor = i + 1
-        val limit = bodyEnd - 1
-        while (cursor < limit) {
-            val ch = masked[cursor]
-            when (ch) {
-                '`' -> {
-                    cursor = readSwiftIdentifier(masked, cursor)?.second ?: break
-                    continue
-                }
-                '{' -> {
-                    cursor = skipBalanced(masked, cursor, '{', '}') ?: break
-                    continue
-                }
-                '(' -> {
-                    cursor = skipBalanced(masked, cursor, '(', ')') ?: break
-                    continue
-                }
-                '[' -> {
-                    cursor = skipBalanced(masked, cursor, '[', ']') ?: break
-                    continue
-                }
-            }
-            if (cursor + 4 < limit && masked.startsWith("case", cursor)) {
-                val prevOk = cursor == i + 1 || (
-                    masked[cursor - 1] != '.' &&
-                        swiftIdentifierCharacter.none { masked.codePointBefore(cursor) in it }
-                    )
-                val nextCh = masked[cursor + 4]
-                if (prevOk && nextCh.isWhitespace()) {
-                    var pos = skipWhitespace(masked, cursor + 4)
-                    while (pos < limit) {
-                        val caseIdent = readSwiftIdentifier(masked, pos) ?: break
-                        add("$path:case:${caseIdent.first}")
-                        pos = skipWhitespace(masked, caseIdent.second)
-                        if (pos < limit && masked[pos] == '(') {
-                            pos = skipBalanced(masked, pos, '(', ')') ?: break
-                            pos = skipWhitespace(masked, pos)
-                        }
-                        if (pos < limit && masked[pos] == '=') {
-                            pos = skipSwiftEnumRawValue(masked, pos + 1, limit)
-                        }
-                        if (pos < limit && masked[pos] == ',') {
-                            pos = skipWhitespace(masked, pos + 1)
-                            continue
-                        }
-                        break
-                    }
-                    cursor = pos
-                    continue
-                }
-            }
-            cursor++
-        }
-    }
-
-    private fun extractSwiftDeclarations(path: String, masked: String): List<String> = buildList {
-        for (match in swiftDeclarationPattern.findAll(masked)) {
-            val keyword = match.groups[1] ?: match.groups[2] ?: continue
-            if (match.range.first > 0) {
-                if (masked[match.range.first - 1] == '.') continue
-                val previous = masked.codePointBefore(match.range.first)
-                if (swiftIdentifierCharacter.any { previous in it }) continue
-            }
-            val kind = keyword.value.replace(Regex("\\s+"), " ")
-            val start = skipWhitespace(masked, match.range.last + 1)
-            if (kind.substringAfterLast(' ') !in setOf("let", "var")) {
-                val identifier = readSwiftIdentifier(masked, start) ?: continue
-                add("$path:$kind:${identifier.first}")
-                if (kind == "enum") {
-                    addAll(extractSwiftEnumCases(path, masked, identifier.second))
-                }
-                continue
-            }
-            val (names, firstEnd) = readSwiftBindingPattern(masked, start) ?: continue
-            names.forEach { add("$path:$kind:$it") }
-            if (isSwiftConditionalBinding(masked, match.range.first)) continue
-
-            var end = firstEnd
-            while (true) {
-                val sibling = nextSwiftBinding(masked, end) ?: break
-                val (bindingNames, bindingEnd) = readSwiftBindingPattern(masked, sibling) ?: break
-                val separator = masked.getOrNull(skipWhitespace(masked, bindingEnd))
-                if (separator !in listOf(':', '=', ',')) break
-                bindingNames.forEach { add("$path:$kind:$it") }
-                end = bindingEnd
-            }
-        }
-    }
-
-    private fun extractJavaDeclarations(path: String, source: String): List<String> {
-        val compiler = ToolProvider.getSystemJavaCompiler() ?: throw ProofFailure("ANDROID_JAVA_COMPILER_MISSING")
-        val input = object : SimpleJavaFileObject(URI.create("string:///WalletSource.java"), JavaFileObject.Kind.SOURCE) {
-            override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = source
-        }
-        val diagnostics = DiagnosticCollector<JavaFileObject>()
-        return compiler.getStandardFileManager(diagnostics, null, null).use { files ->
-            val task = compiler.getTask(null, files, diagnostics, listOf("-proc:none"), null, listOf(input)) as JavacTask
-            val units = task.parse().toList()
-            prove(diagnostics.diagnostics.none { it.kind == Diagnostic.Kind.ERROR }, "ANDROID_JAVA_DECLARATION_PARSE_FAILED $path")
-            buildList {
-                val visitor = object : TreeScanner<Unit, Unit>() {
-                    override fun visitClass(node: ClassTree, context: Unit) {
-                        if (node.simpleName.isNotEmpty()) add("$path:${node.kind.name.lowercase()}:${node.simpleName}")
-                        super.visitClass(node, context)
-                    }
-
-                    override fun visitMethod(node: MethodTree, context: Unit) {
-                        if (node.returnType != null) add("$path:method:${node.name}")
-                        super.visitMethod(node, context)
-                    }
-
-                    override fun visitVariable(node: VariableTree, context: Unit) {
-                        add("$path:variable:${node.name}")
-                        super.visitVariable(node, context)
-                    }
-                }
-                units.forEach { visitor.scan(it, Unit) }
-            }
-        }
-    }
-
-    fun declarationInventory(sources: Map<String, String>, language: String): List<String> = when (language) {
-        "kotlin" -> sources.flatMap { (path, source) ->
-            extractKotlinDeclarations(path, code(source, SourceLanguage.KOTLIN, maskStrings = true))
-        }.sorted()
-        "java" -> sources.flatMap { (path, source) -> extractJavaDeclarations(path, source) }.sorted()
-        "swift" -> sources.flatMap { (path, source) ->
-            extractSwiftDeclarations(path, code(source, SourceLanguage.SWIFT, maskStrings = true))
-        }.sorted()
-        else -> throw ProofFailure("unknown declaration language: $language")
-    }
+    fun declarationInventory(sources: Map<String, String>, language: String): List<String> =
+        declarations(sources, language).map(Declaration::toString)
 
     fun inspectWalletSourceAllowlists(androidSources: Map<String, String>, iosSources: Map<String, String>) {
+        val disabledName = disabledWalletDeclaration
+        fun disabled(declarations: List<Declaration>) =
+            declarations.filter { disabledName.containsMatchIn(it.name) }.map(Declaration::toString)
         val java = androidSources.filterKeys { it.endsWith(".java") }
-        val android = declarationInventory(androidSources - java.keys, "kotlin") + declarationInventory(java, "java")
-        val disabledAndroid = android.filter { disabledWalletDeclaration.containsMatchIn(it.substringAfterLast(':')) }
+        val disabledAndroid = disabled(declarations(androidSources - java.keys, "kotlin") + declarations(java, "java"))
         prove(disabledAndroid.isEmpty(), "ANDROID_DISABLED_DECLARATION_PRESENT actual=$disabledAndroid")
-        val disabledIos = iosSources.flatMap { (path, source) ->
-            extractSwiftDeclarations(path, code(source, SourceLanguage.SWIFT, maskStrings = true)).filter {
-                disabledWalletDeclaration.containsMatchIn(it.removePrefix("$path:").substringAfter(':'))
-            }
-        }.sorted()
+        val disabledIos = disabled(declarations(iosSources, "swift"))
         prove(disabledIos.isEmpty(), "IOS_DISABLED_DECLARATION_PRESENT actual=$disabledIos")
     }
 
@@ -2342,6 +1598,17 @@ internal object DisabledCapabilitiesOracle {
     }
 
     private val coordinateFields = listOf("group", "name", "file")
+    private val inlineFlagGroup = Regex("""\?[idmsuxU-]+""")
+    private val boundedQuantifier = Regex("""(\d+)(?:,(\d*))?""")
+    private val probePrefixes = listOf("", "adp-", "eidas-", "vendor-", "custom-", "my-")
+    private val probeSuffixes = listOf("", "-client", "-adapter", "-provider", "-runtime", "-sdk")
+    private val probeBaseVersions = listOf(
+        "1", "2026", "1234",
+        "1.0", "1.0.0", "1.2.3.4",
+        "2.0", "2.0.0", "0.1.0",
+        "2026.01", "2026.01.01",
+        "1.0.0-rc1", "1.0.0-alpha.1",
+    )
     private val coordinateProbeText = Regex("""[A-Za-z0-9_.-]+""")
     private val literalSingletonClass = Regex("""\[((?:\\)?[.-]|[A-Za-z0-9_])\]""")
     private val literalProbeClass = Regex("""\[([a-zA-Z0-9])[a-zA-Z0-9]*\]""")
@@ -2557,7 +1824,7 @@ internal object DisabledCapabilitiesOracle {
                         val inner = when {
                             innerRaw.startsWith("?:") -> innerRaw.substring(2)
                             innerRaw.startsWith("?=") || innerRaw.startsWith("?<=") -> ""
-                            innerRaw.matches(Regex("""\?[idmsuxU-]+""")) -> ""
+                            inlineFlagGroup.matches(innerRaw) -> ""
                             innerRaw.startsWith("?") && ':' in innerRaw -> innerRaw.substringAfter(':')
                             else -> innerRaw
                         }
@@ -2596,7 +1863,7 @@ internal object DisabledCapabilitiesOracle {
                             val closeBrace = expr.indexOf('}', i + 1)
                             if (closeBrace > i + 1) {
                                 val q = expr.substring(i + 1, closeBrace)
-                                val matchQ = Regex("""^(\d+)(?:,(\d*))?$""").matchEntire(q)
+                                val matchQ = boundedQuantifier.matchEntire(q)
                                 if (matchQ != null) {
                                     minRep = matchQ.groupValues[1].toIntOrNull()?.coerceAtMost(32) ?: 1
                                     val upper = matchQ.groupValues[2]
@@ -2644,26 +1911,16 @@ internal object DisabledCapabilitiesOracle {
                 require(value.length <= 512) { "regex exceeds the pattern length limit" }
                 Regex(value)
             }
-            val prefixes = listOf("", "adp-", "eidas-", "vendor-", "custom-", "my-")
-            val suffixes = listOf("", "-client", "-adapter", "-provider", "-runtime", "-sdk")
             fun caseVariants(word: String) = listOf(word, word.uppercase(), word.replaceFirstChar { it.uppercaseChar() })
             val names = disabledCoordinateTokens.flatMap(::caseVariants).flatMap { token ->
-                prefixes.flatMap { prefix -> suffixes.map { suffix -> "$prefix$token$suffix" } }
+                probePrefixes.flatMap { prefix -> probeSuffixes.map { suffix -> "$prefix$token$suffix" } }
             }.flatMap(::caseVariants).distinct()
             val groups = names.flatMap { listOf(it, "bg.openwallet.$it", "bg.openwallet.adapters.$it", "com.vendor.$it") }
             fun normalizeLiteralClasses(pattern: String) = literalSingletonClass.replace(pattern) {
                 it.groupValues[1].removePrefix("\\")
             }.replace("\\.", ".")
             val versions = buildSet {
-                addAll(
-                    listOf(
-                        "1", "2026", "1234",
-                        "1.0", "1.0.0", "1.2.3.4",
-                        "2.0", "2.0.0", "0.1.0",
-                        "2026.01", "2026.01.01",
-                        "1.0.0-rc1", "1.0.0-alpha.1",
-                    ),
-                )
+                addAll(probeBaseVersions)
                 for (field in coordinateFields) {
                     val normalizedField = normalizeLiteralClasses(attributes.getValue(field))
                     versionProbeText.findAll(normalizedField).forEach { add(it.value) }

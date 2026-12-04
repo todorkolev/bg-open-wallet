@@ -52,7 +52,7 @@ class IssuerNonceTokens(
         Jose.exact(jws.header, setOf("alg", "typ"), FailureReason.INVALID_NONCE)
         Jose.exact(jws.payload, setOf("iss", "jti", "iat", "exp"), FailureReason.INVALID_NONCE)
         require(jws.header["alg"].asString() == "ES256" && jws.header["typ"].asString() == "bgow-issuer-nonce+jwt" &&
-            jws.payload["iss"].asString() == issuer && isB64(jws.payload["jti"].asString(), 16))
+            jws.payload["iss"].asString() == issuer && isCanonicalB64Octets(jws.payload["jti"].asString(), 16))
         Jose.verify(jws, signer.public)
         true
     }.getOrDefault(false)

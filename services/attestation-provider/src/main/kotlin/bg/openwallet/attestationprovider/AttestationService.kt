@@ -142,7 +142,7 @@ internal class AttestationService(
         val id = randomB64(32, random)
         val nonce = signing?.let { (issuer, signer) -> signer.issue(issuer, id, now, expiry) } ?: id
         val purpose = if (signing == null) NoncePurpose.POA else NoncePurpose.EXTENDED
-        return NonceState(nonce, now, expiry, source = source, purpose = purpose).also { store.createNonce(it, teardown) }
+        return NonceState(nonce, now, expiry, source = source, purpose = purpose).also(store::createNonce)
     }
 
     fun credential(command: CredentialRequest, deadline: Long? = null): IssuanceResult {
@@ -320,7 +320,7 @@ internal class AttestationService(
 
     private fun commitBatch(grantJti: String) {
         try {
-            store.commit(grantJti, teardown)
+            store.commit(grantJti)
         } catch (failure: ProtocolFailure) {
             if (failure.reason == FailureReason.TERMINAL_GONE) store.findByGrant(grantJti)?.let(::terminalizeUnclaimed)
             throw failure
@@ -387,6 +387,7 @@ internal class AttestationService(
     }
 
     internal fun state(): List<BatchRecord> = store.snapshot()
+    internal fun teardownTombstones(): List<TeardownTombstone> = store.teardownTombstones()
     internal fun nonceCount(): Int = store.nonceCount()
     internal fun nonceState(value: String): NonceState? = store.nonce(value)
     internal fun dpopReserved(jkt: String, jti: String): Boolean = store.dpopReserved(jkt, jti)
@@ -849,24 +850,19 @@ internal class AttestationService(
         return completeInvalidNonceCleanup(record, now)
     }
 
+    /** Runs each still-pending cleanup leg in order, durably recording it before moving to the next. */
     private fun completeInvalidNonceCleanup(record: InvalidNonceRecord, now: Instant): InvalidNonceRecord {
-        var current = record
-        if (current.complete) return current
-        val command = current.command(runId)
+        val command = record.command(runId)
         val digest = terminalizationDigest(command)
-        if (!current.pidCleaned) {
-            val pid = terminalizer.terminalizePid(command)
-            verifyEvidence(pid.commandDigest, pid.committedAt, pid.signature, digest, pidTerminalizationKey)
-            if (pid.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-            current = store.markInvalidNonceCleanupStep(current.familyJkt, current.epochId, pidCleaned = true)
+        return record.pendingSteps.fold(record) { current, step ->
+            val (evidence, key) = when (step) {
+                CleanupStep.PID -> terminalizer.terminalizePid(command) to pidTerminalizationKey
+                CleanupStep.WALLET -> terminalizer.invalidateWalletAttestations(command) to walletTerminalizationKey
+            }
+            verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, key)
+            if (evidence.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+            store.markInvalidNonceCleanupStep(current.familyJkt, current.epochId, step)
         }
-        if (!current.walletCleaned) {
-            val wallet = terminalizer.invalidateWalletAttestations(command)
-            verifyEvidence(wallet.commandDigest, wallet.committedAt, wallet.signature, digest, walletTerminalizationKey)
-            if (wallet.committedAt.isAfter(now.plusSeconds(5))) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-            current = store.markInvalidNonceCleanupStep(current.familyJkt, current.epochId, walletCleaned = true)
-        }
-        return current
     }
 
     private fun validateReferences(refs: List<StatusReference>, validUntil: Instant) {

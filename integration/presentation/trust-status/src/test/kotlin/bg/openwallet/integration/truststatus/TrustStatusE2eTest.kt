@@ -33,7 +33,6 @@ import bg.openwallet.statusservice.TombstoneCoverage
 import bg.openwallet.statusservice.UpstreamState
 import bg.openwallet.statusservice.ExactBytes as StatusBytes
 import bg.openwallet.trustpublication.ChainRecovery
-import bg.openwallet.trustpublication.FinalStatusPublicationSource
 import bg.openwallet.trustpublication.InMemoryChainPersistence
 import bg.openwallet.trustpublication.Jcs as TrustJcs
 import bg.openwallet.trustpublication.MutableClock as TrustClock
@@ -442,13 +441,7 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
     val coverages = statusSigners.associate { it.logicalKeyId to coverage }
     val tombstone = finalizer.createFinal(PLANNED_TEARDOWN, uris, coverages)
     val reader = R2dbcFinalPublicationReader(PROFILE_ID, RUN_ID, database.database)
-    trust.bindFinalStatusSource(object : FinalStatusPublicationSource {
-        override fun expectedLists(): Map<String, String> = lists.associate { uris.getValue(it.id) to it.type.name }
-        override fun fetchList(uri: String, digest: String): ByteArray? =
-            reader.statusObjects()[uri]?.bytes()?.takeIf { digest(it) == digest }
-        override fun fetchPidSnapshot(digest: String): ByteArray? =
-            runCatching { reader.pidSnapshot().bytes() }.getOrNull()?.takeIf { digest(it) == digest }
-    })
+    trust.bindFinalStatusSource(strictFinalStatusSource(lists, uris, reader))
     val finalStatusRows = lists.map { list ->
         val uri = uris.getValue(list.id)
         FinalStatusListDigest(list.type.name, uri, digest(tombstone.statusObjects.getValue(uri).bytes()))

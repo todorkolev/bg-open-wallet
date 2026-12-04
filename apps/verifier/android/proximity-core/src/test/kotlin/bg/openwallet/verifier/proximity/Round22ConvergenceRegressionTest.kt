@@ -119,7 +119,7 @@ class Round22ConvergenceRegressionTest {
         assertEquals(iat.plusSeconds(86_400), verified.admissibleUntil)
 
         val bundle = VerifierStatusListBundle.parse(token.toString(Charsets.US_ASCII))
-        val checker = OfflineTokenStatusListChecker({ trust }, { bundle }, maxOfflineAge = Duration.ofHours(24))
+        val checker = OfflineTokenStatusListChecker({ trust }, maxOfflineAge = Duration.ofHours(24)) { bundle }
         // At iat + 901s (past ttl=900s) and at iat + 23h59m, LOW offline check MUST remain admissible!
         assertEquals(CredentialStatus.VALID, checker.status(MsoStatusReference(1, statusUri), iat.plusSeconds(901), docPki.iaca))
         assertEquals(CredentialStatus.REVOKED, checker.status(MsoStatusReference(2, statusUri), iat.plusSeconds(86_399), docPki.iaca))

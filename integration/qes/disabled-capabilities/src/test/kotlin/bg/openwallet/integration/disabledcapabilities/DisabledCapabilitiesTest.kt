@@ -395,6 +395,7 @@ private fun mutationLoadBearing() {
     androidSourceSetRegressions()
     swiftIdentifierRegressions()
     gradleAarRegressions()
+    sourceScannerRegressions()
     val modelPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Model.kt")
     val validationPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/ValidationService.kt")
     val outcomePath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Outcome.kt")
@@ -1846,6 +1847,53 @@ private fun gradleAarRegressions() {
         expectRedWith(label, "DISABLED_GRADLE_COORDINATE_PRESENT") {
             DisabledCapabilitiesOracle.inspectVerificationMetadata(metadata("mobile-13.7.aar", trustRule))
         }
+    }
+}
+
+/** The shared lexer and the iterative declaration scanners: structural forms, enum members and the fail-closed bounds. */
+private fun sourceScannerRegressions() {
+    fun names(source: String, language: String, file: String) =
+        DisabledCapabilitiesOracle.declarationInventory(mapOf(file to source), language).map { it.substringAfter("$file:") }
+    for ((source, expected) in listOf(
+        "fun @receiver : Suppress(\"x\") String.qesSign() {}" to listOf("fun:qesSign"),
+        "class Holder(@get : JvmName(\"x\") val qsealKey: Int)" to listOf("class:Holder", "val:qsealKey"),
+        "fun\n  <T>\n  List<T>\n  .qualifiedSign(\n  ) {}" to listOf("fun:qualifiedSign"),
+        "enum class Mode(val raw: Int) { OPEN(1), QES_SIGN(2) { }; fun run() {} }" to
+            listOf("enum class:Mode", "entry:OPEN", "entry:QES_SIGN", "fun:run", "val:raw"),
+        "val (first, qtspClient) = pair" to listOf("val:first", "val:qtspClient"),
+        "val text = \"\${\"\${ \"fun qesHidden() {}\" }\"}\"\n/* /* fun qesNested() */ */ fun open() {}" to
+            listOf("fun:open", "val:text"),
+    )) {
+        val actual = names(source, "kotlin", "P.kt")
+        checkThat(actual == expected.sorted(), "Kotlin scanner inventory for $source: $actual")
+    }
+    val java = "class A { int a = 1, qesSigner; enum M { OPEN, QES } void run() { list.forEach((x, qualifiedSign) -> {}); } }"
+    val javaNames = names(java, "java", "A.java")
+    checkThat(
+        listOf(
+            "class:A", "variable:a", "variable:qesSigner", "enum:M", "variable:OPEN", "variable:QES", "method:run",
+            "variable:x", "variable:qualifiedSign",
+        ).all { it in javaNames },
+        "Java scanner inventory: $javaNames",
+    )
+    expectRedWith("AC4_ANDROID_JAVA_ENUM_CONSTANT_RED", "ANDROID_DISABLED_DECLARATION_PRESENT") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(mapOf("core/java/p/A.java" to java), emptyMap())
+    }
+    for ((language, file, code) in listOf(
+        Triple("kotlin", "P.kt", "ANDROID_KOTLIN_DECLARATION_PARSE_FAILED"),
+        Triple("java", "A.java", "ANDROID_JAVA_DECLARATION_PARSE_FAILED"),
+        Triple("swift", "P.swift", "IOS_SWIFT_DECLARATION_PARSE_FAILED"),
+    )) {
+        expectRedWith("AC4_${language.uppercase()}_UNTERMINATED_LITERAL_RED", code) {
+            names("val s = \"open\nfunc qesSign() {}", language, file)
+        }
+        expectRedWith("AC4_${language.uppercase()}_UNBALANCED_BRACKET_RED", code) { names("fun f() { (", language, file) }
+        expectRedWith("AC4_${language.uppercase()}_BRACKET_NESTING_BOUND_RED", "SOURCE_NESTING_TOO_DEEP") {
+            names("(".repeat(300) + ")".repeat(300), language, file)
+        }
+    }
+    expectRedWith("AC4_KOTLIN_TEMPLATE_NESTING_BOUND_RED", "SOURCE_NESTING_TOO_DEEP") {
+        names("val s = " + "\"\${".repeat(200) + "1" + "}\"".repeat(200), "kotlin", "P.kt")
     }
 }
 

@@ -5561,7 +5561,7 @@ private fun testExtendedScopeTokenContract() {
         check(payload["wia_sha256"].asString() == sha256Hex(flow.wia.toByteArray(Charsets.US_ASCII)))
         check(payload["profile_id"].asString() == CanonicalPidProfile.poaProfileId)
         check(payload["epoch_id"].isString && payload["epoch_id"].asString().isNotBlank())
-        check(isB64(payload["jti"].asString(), 16) && payload["sub"].asString().isNotBlank())
+        check(isCanonicalB64Octets(payload["jti"].asString(), 16) && payload["sub"].asString().isNotBlank())
         val iat = payload["iat"].asLong()
         val exp = payload["exp"].asLong()
         check(iat == f.clock.instant().epochSecond && exp - iat in 1..900 && exp - iat == expiresIn)
