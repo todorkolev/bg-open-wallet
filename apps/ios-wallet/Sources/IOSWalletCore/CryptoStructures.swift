@@ -477,11 +477,12 @@ public enum DerEncoding {
     public static func boolean(_ value: Bool) -> Data { self.value(tag: 0x01, Data([value ? 0xff : 0])) }
     public static func utf8(_ value: String) -> Data { self.value(tag: 0x0c, Data(value.utf8)) }
     public static func utcTime(_ date: Date) -> Data {
+        let wholeSecond = Date(timeIntervalSince1970: floor(date.timeIntervalSince1970))
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyMMddHHmmss'Z'"
-        return value(tag: 0x17, Data(formatter.string(from: date).utf8))
+        return value(tag: 0x17, Data(formatter.string(from: wholeSecond).utf8))
     }
     public static func context(_ tag: UInt8, _ content: Data) -> Data { value(tag: 0xa0 + tag, content) }
     public static func join(_ values: [Data]) -> Data { values.reduce(into: Data()) { $0.append($1) } }
@@ -602,7 +603,7 @@ public enum X509SyntheticIssuer {
         try requireContract(options.validityDays > 0 && options.serialOctets > 0, "certificate validity or serial is invalid")
         let issuerKey = try WalletECDSA.generate()
         let issuerName = options.purpose == .documentSigning ? "synthetic-signing-ca-v1" : "rp-access-ca-v1"
-        let notBefore = now.addingTimeInterval(-60)
+        let notBefore = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970)).addingTimeInterval(-60)
         let root = try certificate(
             publicKey: issuerKey.publicKey, signingKey: issuerKey,
             issuerName: issuerName, subjectName: issuerName,
