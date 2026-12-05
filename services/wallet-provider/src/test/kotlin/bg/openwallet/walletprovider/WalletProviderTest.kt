@@ -2900,6 +2900,45 @@ private fun testReadinessInFlightProbeCountIsBoundedAcross128Evaluations() {
     }
 }
 
+private fun testConcurrentHealthyReadinessProbesCoalesceWithoutSpuriousFailure() {
+    val started = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val calls = java.util.concurrent.atomic.AtomicInteger(0)
+    val repository = object : WalletRepository by InMemoryWalletRepository() {
+        override fun ping(): Boolean {
+            calls.incrementAndGet()
+            started.countDown()
+            release.await(2, TimeUnit.SECONDS)
+            return true
+        }
+    }
+    val context = TestContext()
+    val service = context.newService(repository, FakeKeyOperations())
+    val gate = CountDownLatch(1)
+    val results = java.util.concurrent.atomic.AtomicReferenceArray<Boolean>(8)
+    val callers = List(8) { index ->
+        Thread {
+            gate.await()
+            results.set(index, service.ready())
+        }.also(Thread::start)
+    }
+    try {
+        gate.countDown()
+        check(started.await(1, TimeUnit.SECONDS)) { "coalesced healthy readiness probe did not start" }
+        Thread.sleep(50)
+        release.countDown()
+        callers.forEach { it.join(WalletProviderService.READINESS_TOTAL_TIMEOUT_MILLIS + 1_000) }
+        check(callers.none(Thread::isAlive)) { "coalesced healthy readiness callers hung" }
+        check((0 until 8).all { results.get(it) == true }) {
+            "overlapping healthy readiness probes returned spurious not-ready"
+        }
+        check(calls.get() == 1) { "expected single-flight coalescing (1 ping), got ${calls.get()}" }
+    } finally {
+        release.countDown()
+        callers.forEach { it.join(1_000) }
+    }
+}
+
 private fun testWusRouteHasNoStatefulFallback() {
     val context = TestContext()
     refused { context.service.rejectWusInvocation() }
@@ -4110,6 +4149,7 @@ fun main(args: Array<String>) {
         "readiness-five-dependency-states" to ::testReadinessFiveDependencyStatesStayWithinDeadline,
         "readiness-abandoned-probe-isolation" to ::testAbandonedReadinessProbesDoNotExhaustLaterEvaluations,
         "readiness-in-flight-bound-128-evaluations" to ::testReadinessInFlightProbeCountIsBoundedAcross128Evaluations,
+        "readiness-concurrent-healthy-coalescing" to ::testConcurrentHealthyReadinessProbesCoalesceWithoutSpuriousFailure,
         "wus-no-route" to ::testWusRouteHasNoStatefulFallback,
         "api-defensive-copies" to ::testEveryByteArrayBoundaryDefensivelyCopies,
         "post-terminal-issuance-gate" to ::testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation,

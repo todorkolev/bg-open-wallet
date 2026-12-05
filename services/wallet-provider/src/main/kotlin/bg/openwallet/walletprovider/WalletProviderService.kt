@@ -7,10 +7,11 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReferenceArray
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -167,8 +168,8 @@ class WalletProviderService(
     }
     internal val verifierStatusPublisher = config.verifierWalletProvisioning?.let { VerifierStatusPublisher(::signVerifierStatus) }
 
-    private val repositoryReadinessInFlight = AtomicBoolean()
-    private val keyReadinessInFlight = AtomicBoolean()
+    private val repositoryReadinessInFlight = AtomicReference<InFlightReadinessProbe?>(null)
+    private val keyReadinessInFlight = AtomicReference<InFlightReadinessProbe?>(null)
     private val hsmChallengeReplayGuard: EvidenceReplayStore = hsmChallengeReplayStore ?: HsmChallengeReplayGuard(clock = clock)
     private val appleAppAttestReplayGuard: EvidenceReplayStore = appleAppAttestReplayStore ?: HsmChallengeReplayGuard(clock = clock)
 
@@ -1498,34 +1499,60 @@ class WalletProviderService(
             },
             ReadinessProbe(keyReadinessInFlight) { keys.ready() },
         )
-        val results = AtomicReferenceArray<Boolean>(probes.size)
-        val completed = CountDownLatch(probes.size)
+        if (probes.any { it.inFlight.get()?.timedOut?.get() == true }) return false
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(READINESS_TOTAL_TIMEOUT_MILLIS)
-        val threads = probes.mapIndexed { index, probe ->
-            if (!probe.inFlight.compareAndSet(false, true)) {
-                results.set(index, false)
-                completed.countDown()
-                return@mapIndexed null
-            }
-            Thread.ofVirtual().name("wallet-provider-readiness-$index").unstarted {
-                try {
-                    results.set(index, runCatching(probe.call).getOrDefault(false))
-                } finally {
-                    probe.inFlight.set(false)
-                    completed.countDown()
+        val active = probes.mapIndexed { index, probe ->
+            var flight: InFlightReadinessProbe? = null
+            var started = false
+            while (flight == null) {
+                val existing = probe.inFlight.get()
+                if (existing != null) {
+                    flight = existing
+                } else {
+                    val created = InFlightReadinessProbe()
+                    if (probe.inFlight.compareAndSet(null, created)) {
+                        flight = created
+                        started = true
+                    }
                 }
             }
+            if (started) {
+                val worker = Thread.ofVirtual().name("wallet-provider-readiness-$index").unstarted {
+                    var outcome = false
+                    try {
+                        outcome = runCatching(probe.call).getOrDefault(false)
+                    } finally {
+                        flight.result.complete(outcome)
+                        probe.inFlight.compareAndSet(flight, null)
+                    }
+                }
+                flight.thread = worker
+                worker.start()
+            }
+            flight
         }
-        threads.filterNotNull().forEach(Thread::start)
-        val finished = try {
+        var allReady = true
+        for (flight in active) {
+            if (flight.timedOut.get()) {
+                allReady = false
+                continue
+            }
             val remaining = (deadline - System.nanoTime()).coerceAtLeast(0)
-            completed.await(remaining, TimeUnit.NANOSECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+            val probeReady = try {
+                flight.result.get(remaining, TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                flight.timedOut.set(true)
+                flight.thread?.interrupt()
+                false
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            } catch (_: Exception) {
+                false
+            }
+            if (!probeReady) allReady = false
         }
-        if (!finished) threads.filterNotNull().forEach(Thread::interrupt)
-        return finished && probes.indices.all { results.get(it) == true }
+        return allReady
     }
 
     fun rejectWusInvocation(): Nothing = throw WalletProviderException("WUA_WUS_DISABLED")
@@ -1731,7 +1758,13 @@ class WalletProviderService(
         )
     }
 
-    private data class ReadinessProbe(val inFlight: AtomicBoolean, val call: () -> Boolean)
+    private class InFlightReadinessProbe(
+        val result: CompletableFuture<Boolean> = CompletableFuture(),
+        val timedOut: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var thread: Thread? = null,
+    )
+
+    private data class ReadinessProbe(val inFlight: AtomicReference<InFlightReadinessProbe?>, val call: () -> Boolean)
 }
 
 private fun isOpaquePoaNonce(value: String): Boolean =
